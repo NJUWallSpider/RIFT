@@ -62,6 +62,11 @@ impl SessionPaths {
     pub fn status(&self) -> PathBuf {
         self.input.join("status.json")
     }
+
+    #[cfg(target_os = "linux")]
+    pub fn report_mailbox(&self) -> PathBuf {
+        self.adaptive.join("reports")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -160,6 +165,8 @@ impl Manifest {
 pub fn target() -> String {
     let platform = if cfg!(target_os = "macos") {
         "apple-darwin"
+    } else if cfg!(target_env = "musl") {
+        "unknown-linux-musl"
     } else {
         "unknown-linux-gnu"
     };

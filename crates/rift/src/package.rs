@@ -27,6 +27,38 @@ struct Wheel {
     blake3: String,
 }
 
+pub fn index(directory: &Path) -> Result<String> {
+    let mut wheels = Vec::new();
+    let mut names = BTreeSet::new();
+    for file in fs::read_dir(directory)? {
+        let file = file?;
+        let path = file.path();
+        if path.extension().is_none_or(|extension| extension != "whl") {
+            continue;
+        }
+        ensure!(
+            file.file_type()?.is_file(),
+            "{} must be a regular wheel",
+            path.display()
+        );
+        let filename = file
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("wheel filename is not UTF-8: {}", path.display()))?;
+        let name = wheel_name(&filename)?;
+        ensure!(names.insert(name.clone()), "more than one wheel for {name}");
+        let digest = blake3::hash(&fs::read(&path)?).to_hex().to_string();
+        wheels.push(Wheel {
+            name,
+            file: filename,
+            blake3: digest,
+        });
+    }
+    ensure!(!wheels.is_empty(), "catalog contains no wheels");
+    wheels.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    Ok(toml::to_string_pretty(&Catalog { wheel: wheels })?)
+}
+
 pub fn freeze(
     source: &Path,
     target: &Path,
@@ -39,14 +71,9 @@ pub fn freeze(
     let mut installed = Vec::new();
     let mut names = BTreeSet::new();
     for wheel in catalog.wheel {
-        ensure!(valid_name(&wheel.name), "invalid name in package catalog");
         ensure!(
-            Path::new(&wheel.file)
-                .file_name()
-                .and_then(|name| name.to_str())
-                == Some(&wheel.file)
-                && wheel.file.ends_with(".whl"),
-            "invalid wheel filename"
+            wheel.name == wheel_name(&wheel.file)?,
+            "wheel name does not match the catalog"
         );
         ensure!(
             names.insert(wheel.name.clone()),
@@ -104,6 +131,10 @@ pub async fn install(name: &str) -> Result<()> {
         .into_iter()
         .find(|entry| entry.name == name)
         .with_context(|| format!("package {name} is outside this session's catalog"))?;
+    ensure!(
+        wheel.name == wheel_name(&wheel.file)?,
+        "wheel name does not match the catalog"
+    );
     let file = repo.join(&wheel.file);
     ensure!(
         blake3::hash(&fs::read(&file)?).to_hex().as_str() == wheel.blake3,
@@ -138,6 +169,24 @@ fn valid_name(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn wheel_name(filename: &str) -> Result<String> {
+    ensure!(
+        Path::new(filename)
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some(filename)
+            && filename.ends_with(".whl"),
+        "invalid wheel filename"
+    );
+    let distribution = filename
+        .split_once('-')
+        .context("wheel filename has no version")?
+        .0;
+    let name = distribution.replace('_', "-").to_ascii_lowercase();
+    ensure!(valid_name(&name), "invalid distribution name in {filename}");
+    Ok(name)
+}
+
 fn permitted(name: &str, policy: &BackendPolicy, baseline: Backend) -> bool {
     let enables = |backend: &str| match policy {
         BackendPolicy::BaselineOnly => baseline.name() == backend,
@@ -154,5 +203,51 @@ fn permitted(name: &str, policy: &BackendPolicy, baseline: Backend) -> bool {
         | "protobuf" | "typing-extensions" | "pandas" | "python-dateutil" | "six" | "tzdata"
         | "immutabledict" => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_catalog_freezes_approved_wheels_and_rejects_changed_bytes() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("wheels");
+        fs::create_dir(&source)?;
+        let math = "mpmath-1.3.0-py3-none-any.whl";
+        let solver = "highspy-1.15.1-cp312-cp312-manylinux_x86_64.whl";
+        fs::write(source.join(math), "verified sample")?;
+        fs::write(source.join(solver), "not the chosen backend")?;
+        fs::write(source.join("packages.lock"), index(&source)?)?;
+        let target = directory.path().join("selected");
+        freeze(
+            &source,
+            &target,
+            &BackendPolicy::BaselineOnly,
+            Backend::Scip,
+        )?;
+        assert!(target.join(math).is_file());
+        assert!(!target.join(solver).exists());
+        fs::write(source.join(math), "modified sample")?;
+        let error = freeze(
+            &source,
+            &directory.path().join("changed"),
+            &BackendPolicy::Open,
+            Backend::Scip,
+        )
+        .expect_err("frozen wheel must have the indexed hash");
+        assert!(error.to_string().contains("hash mismatch"));
+        let lock = index(&source)?.replace("name = \"highspy\"", "name = \"numpy\"");
+        fs::write(source.join("packages.lock"), lock)?;
+        let error = freeze(
+            &source,
+            &directory.path().join("aliased"),
+            &BackendPolicy::BaselineOnly,
+            Backend::Scip,
+        )
+        .expect_err("a solver wheel must use its actual distribution name");
+        assert!(error.to_string().contains("wheel name does not match"));
+        Ok(())
     }
 }

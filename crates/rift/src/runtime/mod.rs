@@ -253,10 +253,18 @@ pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
         clock: Clock::start(Duration::from_secs(10)),
     };
     let socket = ReportSocket::bind()?;
+    #[cfg(target_os = "linux")]
+    let relay = crate::ipc_relay::Relay::create(
+        paths.report_mailbox(),
+        socket.path().to_owned(),
+        config.budget.disk_bytes,
+    )?;
     let environment = Environment::adaptive(&paths, &config, model.id, socket.path())?;
     std::fs::copy(&environment.report, &misplaced_tool)?;
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts, 1 << 20)?);
     let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
+    #[cfg(target_os = "linux")]
+    let relay = tokio::spawn(relay.serve(cancel.clone()));
     let mut command = environment.command(&install)?;
     command.env("RIFT_DOCTOR_PRIVATE", "sandbox fixture");
     let client = crate::agent::codex::Client::start(
@@ -298,6 +306,8 @@ pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
     let stopped = client.stop().await;
     cancel.cancel();
     ipc.await?;
+    #[cfg(target_os = "linux")]
+    relay.await?;
     verified.and(stopped)?;
     Ok(SandboxDiagnostic { executable_policy })
 }
@@ -403,6 +413,15 @@ pub async fn solve(
     let socket = ReportSocket::bind()?;
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
+    #[cfg(target_os = "linux")]
+    {
+        let relay = crate::ipc_relay::Relay::create(
+            paths.report_mailbox(),
+            socket_path.clone(),
+            config.budget.disk_bytes,
+        )?;
+        tasks.spawn(relay.serve(cancel.clone()));
+    }
     tasks.spawn(socket.serve(
         model.id,
         Arc::clone(&artifacts),

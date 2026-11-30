@@ -44,6 +44,27 @@ jobs:
           release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
           RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR="$release/bin" \
             cargo test --locked -p rift --test native -- --ignored --nocapture
+      - name: Probe macOS filesystem and network isolation
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p rift --bin rift
+          cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
+      - name: Probe Linux sandbox and report relay
+        if: runner.os == 'Linux'
+        run: |
+          codex=$(find "$RUNNER_TEMP/rift-codex/node_modules" -path '*/vendor/x86_64-unknown-linux-musl/bin/codex' -type f -print -quit)
+          test -n "$codex"
+          vendor=$(dirname "$(dirname "$codex")")
+          rift="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}/bin/rift"
+          docker run --rm --network none --cap-add SYS_ADMIN \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --mount "type=bind,src=$vendor,dst=/opt/codex,readonly" \
+            --mount "type=bind,src=$rift,dst=/usr/local/bin/rift,readonly" \
+            -e RIFT_CODEX_PATH=/opt/codex/bin/codex -e RIFT_DATA_DIR=/tmp/rift-ci \
+            ubuntu:24.04 rift doctor | tee "$RUNNER_TEMP/rift-doctor.txt"
+          rg -F 'Filesystem     restricted sandbox available' "$RUNNER_TEMP/rift-doctor.txt"
+          rg -F 'Network        offline policy available' "$RUNNER_TEMP/rift-doctor.txt"
+          rg -F 'Executables    denied outside granted locations in probe' "$RUNNER_TEMP/rift-doctor.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: rift-${{ matrix.target }}

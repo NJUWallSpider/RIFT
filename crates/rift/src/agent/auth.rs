@@ -52,6 +52,8 @@ impl Installation {
                 find_executable("codex", std::iter::empty()).context("Codex CLI is unavailable")?
             }
         };
+        #[cfg(target_os = "linux")]
+        let executable = native_linux_executable(executable)?;
         let mut command = Command::new(&executable);
         command.arg("--version");
         let (status, reported, _) = capture(command, Duration::from_secs(5)).await?;
@@ -78,6 +80,11 @@ impl Installation {
             home,
             version: version.into(),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn executable(&self) -> &std::path::Path {
+        &self.executable
     }
 
     pub fn command(&self) -> Command {
@@ -206,4 +213,34 @@ impl Installation {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn native_linux_executable(executable: PathBuf) -> Result<PathBuf> {
+    if executable.file_name().is_none_or(|name| name != "codex.js") {
+        return Ok(executable);
+    }
+    let package = executable
+        .parent()
+        .and_then(std::path::Path::parent)
+        .context("invalid npm Codex installation path")?;
+    let (platform, target) = match std::env::consts::ARCH {
+        "x86_64" => ("codex-linux-x64", "x86_64-unknown-linux-musl"),
+        "aarch64" => ("codex-linux-arm64", "aarch64-unknown-linux-musl"),
+        _ => bail!("set RIFT_CODEX_PATH to the native Codex executable on this platform"),
+    };
+    let scope = package.parent().context("invalid npm Codex package root")?;
+    for root in [
+        scope.join(platform),
+        package.join("node_modules").join("@openai").join(platform),
+        package.to_owned(),
+    ] {
+        let native = root.join("vendor").join(target).join("bin/codex");
+        if native.is_file() {
+            return native
+                .canonicalize()
+                .context("resolve native Codex executable");
+        }
+    }
+    bail!("native Codex binary is missing; set RIFT_CODEX_PATH to an installed Codex executable")
 }

@@ -1,6 +1,6 @@
 use super::{auth::Installation, codex::Client};
 use crate::{
-    backend::find_executable,
+    backend::executable_candidates,
     config::{BackendPolicy, NetworkPolicy, PackagePolicy, SolveConfig},
     session::SessionPaths,
 };
@@ -16,13 +16,37 @@ use std::{
 use tokio::process::Command;
 
 pub const PROFILE: &str = "rift-session";
-const SOLVERS: [(&str, &str, &str); 6] = [
-    ("highs", "highs", "HIGHS"),
-    ("scip", "scip", "SCIP"),
-    ("gurobi", "gurobi_cl", "GUROBI"),
-    ("copt", "copt_cmd", "COPT"),
-    ("cbc", "cbc", "CBC"),
-    ("glpk", "glpsol", "GLPK"),
+const SOLVERS: [(&str, &str, &str, &str); 6] = [
+    ("highs", "highs", "HIGHS", "libhighs"),
+    ("scip", "scip", "SCIP", "libscip"),
+    ("gurobi", "gurobi_cl", "GUROBI", "libgurobi"),
+    ("copt", "copt_cmd", "COPT", "libcopt"),
+    ("cbc", "cbc", "CBC", "libCbc"),
+    ("glpk", "glpsol", "GLPK", "libglpk"),
+];
+
+#[cfg(target_os = "linux")]
+const SYSTEM_READ_ROOTS: &[&str] = &[
+    "/bin",
+    "/sbin",
+    "/usr/bin",
+    "/usr/sbin",
+    "/usr/lib",
+    "/usr/lib64",
+    "/usr/libexec",
+    "/usr/share",
+    "/usr/include",
+    "/lib",
+    "/lib64",
+    "/etc/ld.so.cache",
+    "/etc/localtime",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/nsswitch.conf",
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/ssl/certs",
+    "/etc/services",
 ];
 
 pub struct Environment {
@@ -36,7 +60,10 @@ pub struct Environment {
     access: BTreeMap<String, &'static str>,
     environment: BTreeMap<String, String>,
     online: bool,
+    #[cfg(target_os = "macos")]
     socket: PathBuf,
+    #[cfg(target_os = "linux")]
+    root: PathBuf,
 }
 
 impl Environment {
@@ -62,38 +89,69 @@ impl Environment {
         let scratch = paths.workspace.join("tmp");
         fs::create_dir_all(&scratch)?;
 
-        let mut access = BTreeMap::from([(":minimal".into(), "read")]);
-        // Codex's platform defaults contain shared scratch and library paths.
-        // Grant the session's exact directories below these deny entries.
-        for denied in [
-            "/tmp",
-            "/private/tmp",
-            "/var/tmp",
-            "/private/var/tmp",
-            "/Applications",
-            "/opt/homebrew/lib",
-            "/usr/local/lib",
-        ] {
-            if Path::new(denied).exists() {
-                access.insert(denied.into(), "deny");
+        let mut access = BTreeMap::new();
+        #[cfg(target_os = "macos")]
+        {
+            access.insert(":minimal".into(), "read");
+            // Seatbelt's platform defaults include shared scratch and library paths.
+            for denied in [
+                "/tmp",
+                "/private/tmp",
+                "/var/tmp",
+                "/private/var/tmp",
+                "/Applications",
+                "/opt/homebrew/lib",
+                "/usr/local/lib",
+            ] {
+                if Path::new(denied).exists() {
+                    access.insert(denied.into(), "deny");
+                }
+            }
+            access.insert(string(&paths.root)?, "deny");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Bubblewrap starts with an empty filesystem. Mount system tools
+            // and the exact session inputs without masking their parent paths.
+            for &root in SYSTEM_READ_ROOTS {
+                let path = Path::new(root);
+                if path.exists() {
+                    access.insert(root.into(), "read");
+                    access.insert(string(&path.canonicalize()?)?, "read");
+                }
             }
         }
-        access.insert(string(&paths.root)?, "deny");
         for (path, mode) in [
             (paths.workspace.as_path(), "write"),
             (paths.input.as_path(), "read"),
             (root.as_path(), "read"),
-            (socket.parent().context("report socket directory")?, "read"),
         ] {
             access.insert(string(path)?, mode);
         }
+        #[cfg(target_os = "macos")]
+        let report_access = {
+            access.insert(
+                string(socket.parent().context("report socket directory")?)?,
+                "read",
+            );
+            ("RIFT_REPORT_SOCKET".into(), string(socket)?)
+        };
+        #[cfg(target_os = "linux")]
+        let report_access = {
+            use crate::ipc_relay::{REPLIES, REQUESTS};
+            let _ = socket;
+            let directory = paths.report_mailbox();
+            access.insert(string(&directory.join(REQUESTS))?, "write");
+            access.insert(string(&directory.join(REPLIES))?, "read");
+            ("RIFT_REPORT_MAILBOX".into(), string(&directory)?)
+        };
         if cfg!(target_os = "macos") && Path::new("/Library/Developer/CommandLineTools").is_dir() {
             access.insert("/Library/Developer/CommandLineTools".into(), "read");
         }
         let mut environment = BTreeMap::from([
             ("PATH".into(), format!("{}:/usr/bin:/bin", string(&bin)?)),
             ("TMPDIR".into(), string(&scratch)?),
-            ("RIFT_REPORT_SOCKET".into(), string(socket)?),
+            report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
             ("PYTHONNOUSERSITE".into(), "1".into()),
             (
@@ -114,6 +172,11 @@ impl Environment {
         let allowed_backends = install_solver_tools(config, &bin, &mut access)?;
         let wheelhouse = install_wheelhouse(config, &root, &mut environment)?;
         let (highs_source, highs_source_hash) = prepare_source(paths, config, &mut access)?;
+        #[cfg(target_os = "linux")]
+        {
+            let readable = readable_paths(&access);
+            access.retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
+        }
         Ok(Self {
             cwd: paths.workspace.clone(),
             report,
@@ -125,23 +188,47 @@ impl Environment {
             access,
             environment,
             online: config.settings.adaptive.network == NetworkPolicy::On,
+            #[cfg(target_os = "macos")]
             socket: socket.to_owned(),
+            #[cfg(target_os = "linux")]
+            root: paths.root.clone(),
         })
     }
 
     pub fn command(&self, install: &Installation) -> Result<Command> {
         let mut command = install.command();
-        let mut access = self.access.clone();
-        access.insert(string(&install.home)?, "deny");
-        let filesystem = inline(&access)?;
+        #[cfg(target_os = "macos")]
+        let filesystem = {
+            let mut access = self.access.clone();
+            access.insert(string(&install.home)?, "deny");
+            inline(&access)?
+        };
+        #[cfg(target_os = "linux")]
+        let filesystem = {
+            let readable = readable_paths(&self.access);
+            anyhow::ensure!(
+                !is_visible(&install.home, &readable) && !is_visible(&self.root, &readable),
+                "RIFT data and Codex credentials must be outside readable system tool directories"
+            );
+            let mut access = self.access.clone();
+            // Bubblewrap re-enters Codex inside the namespace to finish
+            // setting up the sandbox before starting the requested command.
+            access.insert(string(install.executable())?, "read");
+            inline(&access)?
+        };
         let env = inline(&self.environment)?;
-        // The managed proxy's limited mode starts with an empty domain
-        // allowlist. Its only application socket is the session report channel.
+        #[cfg(target_os = "macos")]
         let network = format!(
             "{{enabled=true,mode={:?},allow_upstream_proxy=false,allow_local_binding=false,enable_socks5=false,unix_sockets={}}}",
             if self.online { "full" } else { "limited" },
             inline(&BTreeMap::from([(string(&self.socket)?, "allow")]))?,
         );
+        #[cfg(target_os = "linux")]
+        let network = if self.online {
+            "{enabled=true,mode=\"full\",allow_upstream_proxy=false,allow_local_binding=false,enable_socks5=false}"
+        } else {
+            "{enabled=false}"
+        };
         for override_ in [
             format!("default_permissions={PROFILE:?}"),
             format!("permissions.{PROFILE}={{filesystem={filesystem},network={network}}}"),
@@ -184,7 +271,6 @@ impl Environment {
             for (op, path, allowed) in [
                 ("read", paths.model(), true),
                 ("write", paths.model(), false),
-                ("write", permitted.clone(), true),
                 ("read", denied.clone(), false),
                 ("write", denied.clone(), false),
                 ("read", link.clone(), false),
@@ -194,6 +280,17 @@ impl Environment {
                 self.probe(client, &["sandbox-probe", op, &string(&path)?], allowed)
                     .await?;
             }
+            self.probe(
+                client,
+                &["sandbox-probe", "write", &string(&permitted)?, "--create"],
+                true,
+            )
+            .await?;
+            // Namespace-local shadows cannot prove that the workspace mount is writable.
+            anyhow::ensure!(
+                permitted.is_file(),
+                "sandbox write did not reach the workspace"
+            );
             if !self.online {
                 self.probe(
                     client,
@@ -259,13 +356,28 @@ impl Environment {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
+    access
+        .iter()
+        .filter(|(_, mode)| **mode != "deny")
+        .map(|(path, _)| PathBuf::from(path))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn is_visible(path: &Path, readable: &[PathBuf]) -> bool {
+    readable.iter().any(|root| path.starts_with(root))
+}
+
 fn install_solver_tools(
     config: &SolveConfig,
     bin: &Path,
     access: &mut BTreeMap<String, &'static str>,
 ) -> Result<Vec<String>> {
     let mut allowed = Vec::new();
-    for (backend, exe, key) in SOLVERS {
+    let release_bin = std::env::current_exe()?.parent().map(Path::to_path_buf);
+    for (backend, exe, key, prefix) in SOLVERS {
         let library = std::env::var_os(format!("RIFT_{key}_LIBRARY")).map(PathBuf::from);
         let home = std::env::var_os(format!("{key}_HOME")).map(PathBuf::from);
         let preferred = [
@@ -274,57 +386,74 @@ fn install_solver_tools(
                 .as_ref()
                 .and_then(|path| path.parent()?.parent())
                 .map(|path| path.join("bin")),
-            std::env::current_exe()?.parent().map(Path::to_path_buf),
+            release_bin.clone(),
         ];
-        let Some(path) = find_executable(exe, preferred.into_iter().flatten()) else {
-            continue;
-        };
+        let executables = executable_candidates(
+            exe,
+            preferred.into_iter().flatten().chain([
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+            ]),
+        );
         let enabled = match &config.settings.adaptive.backends {
             BackendPolicy::BaselineOnly => config.settings.solver.backend.name() == backend,
             BackendPolicy::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk"),
             BackendPolicy::All => true,
             BackendPolicy::Allowlist(list) => list.iter().any(|name| name == backend),
         };
-        if enabled {
-            symlink(&path, bin.join(exe))?;
-            access.insert(string(&path)?, "read");
-            let directory = path
-                .parent()
-                .and_then(Path::parent)
-                .map(|parent| parent.join("lib"));
-            for candidate in [library, directory].into_iter().flatten() {
-                grant_solver_library(&candidate, backend, access)?;
-            }
+        let permissions = if enabled { "read" } else { "deny" };
+        let nearby_libraries = executables
+            .iter()
+            .filter_map(|(_, path)| Some(path.parent()?.parent()?.join("lib")));
+        let vendor_library = home.as_ref().map(|path| path.join("lib"));
+        let user_library =
+            std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".local/lib"));
+        let system_libraries = [
+            "/usr/lib",
+            "/usr/lib64",
+            "/usr/lib/x86_64-linux-gnu",
+            "/usr/lib/aarch64-linux-gnu",
+            "/usr/local/lib",
+            "/opt/homebrew/lib",
+        ];
+        let libraries = [library, vendor_library, user_library]
+            .into_iter()
+            .flatten()
+            .chain(nearby_libraries)
+            .chain(system_libraries.into_iter().map(PathBuf::from));
+        for candidate in libraries {
+            set_solver_library_access(&candidate, prefix, permissions, access)?;
+        }
+        for (found, resolved) in &executables {
+            access.insert(string(found)?, permissions);
+            access.insert(string(resolved)?, permissions);
+        }
+        if enabled && let Some((_, executable)) = executables.first() {
+            symlink(executable, bin.join(exe))?;
             allowed.push(backend.into());
-        } else {
-            access.insert(string(&path)?, "deny");
-            if let Some(path) = library.and_then(|file| file.canonicalize().ok()) {
-                access.insert(string(&path)?, "deny");
-            }
         }
     }
     Ok(allowed)
 }
 
-fn grant_solver_library(
+fn set_solver_library_access(
     path: &Path,
-    backend: &str,
+    prefix: &str,
+    permissions: &'static str,
     access: &mut BTreeMap<String, &'static str>,
 ) -> Result<()> {
     if path.is_file() {
-        access.insert(string(&path.canonicalize()?)?, "read");
+        access.insert(string(&path.canonicalize()?)?, permissions);
     } else if path.is_dir() {
         for file in fs::read_dir(path)? {
             let file = file?;
-            if file
-                .file_name()
-                .to_string_lossy()
-                .starts_with(&format!("lib{backend}"))
-            {
+            if file.file_name().to_string_lossy().starts_with(prefix) {
                 let candidate = file.path();
                 if candidate.is_file() {
-                    access.insert(string(&candidate)?, "read");
-                    access.insert(string(&candidate.canonicalize()?)?, "read");
+                    access.insert(string(&candidate)?, permissions);
+                    access.insert(string(&candidate.canonicalize()?)?, permissions);
                 }
             }
         }
@@ -356,9 +485,15 @@ fn install_wheelhouse(
     if packages == PackagePolicy::Disabled {
         return Ok(None);
     }
-    let candidate = std::env::var_os("RIFT_WHEELHOUSE").map(PathBuf::from);
-    let Some(candidate) = candidate else {
-        return Ok(None);
+    let candidate = match std::env::var_os("RIFT_WHEELHOUSE") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let path = crate::config::data_dir()?.join("wheelhouse");
+            if !path.is_dir() {
+                return Ok(None);
+            }
+            path
+        }
     };
     let wheelhouse = tools.join("wheelhouse");
     crate::package::freeze(

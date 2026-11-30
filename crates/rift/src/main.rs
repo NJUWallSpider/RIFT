@@ -5,6 +5,8 @@ mod cli;
 mod config;
 mod framing;
 mod ipc;
+#[cfg(target_os = "linux")]
+mod ipc_relay;
 mod journal;
 mod package;
 mod report;
@@ -152,6 +154,12 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             package::install(&name).await?;
             Ok(0)
         }
+        Some(Command::Package {
+            command: cli::PackageCommand::Index { directory },
+        }) => {
+            print!("{}", package::index(&directory)?);
+            Ok(0)
+        }
         Some(Command::SandboxProbe { probe }) => {
             match probe {
                 cli::SandboxProbe::Read { path } => {
@@ -160,9 +168,9 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                     let mut byte = [0_u8; 1];
                     let _ = file.read(&mut byte)?;
                 }
-                cli::SandboxProbe::Write { path } => {
+                cli::SandboxProbe::Write { path, create } => {
                     std::fs::OpenOptions::new()
-                        .create(true)
+                        .create(create)
                         .append(true)
                         .open(path)?;
                 }

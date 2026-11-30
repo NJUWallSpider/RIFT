@@ -119,18 +119,30 @@ pub fn find_executable(
     name: &str,
     preferred: impl IntoIterator<Item = PathBuf>,
 ) -> Option<PathBuf> {
+    executable_candidates(name, preferred)
+        .into_iter()
+        .next()
+        .map(|(_, resolved)| resolved)
+}
+
+pub fn executable_candidates(
+    name: &str,
+    preferred: impl IntoIterator<Item = PathBuf>,
+) -> Vec<(PathBuf, PathBuf)> {
     let search_path = std::env::var_os("PATH").unwrap_or_default();
     preferred
         .into_iter()
         .chain(std::env::split_paths(&search_path))
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
-        .find_map(|path| {
+        .filter_map(|path| {
             let metadata = path.metadata().ok()?;
-            (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-                .then(|| path.canonicalize().ok())
-                .flatten()
+            if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+                return None;
+            }
+            path.canonicalize().ok().map(|resolved| (path, resolved))
         })
+        .collect()
 }
 
 fn hash_file(path: &Path) -> Result<String> {
@@ -211,6 +223,7 @@ async fn drive(
         .current_dir(&paths.baseline)
         .env_remove("RIFT_MODEL_ID")
         .env_remove("RIFT_REPORT_SOCKET")
+        .env_remove("RIFT_REPORT_MAILBOX")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

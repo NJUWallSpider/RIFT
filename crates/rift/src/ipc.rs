@@ -26,7 +26,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_CONNECTIONS: usize = 8;
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct ReportSocket {
     listener: UnixListener,
@@ -207,13 +207,9 @@ async fn receive_evidence(
         .map(Some)
 }
 
-pub async fn connect() -> Result<(UnixStream, ModelId)> {
+pub async fn connect() -> Result<UnixStream> {
     let path = std::env::var_os("RIFT_REPORT_SOCKET").context("no active RIFT report socket")?;
-    let model = std::env::var("RIFT_MODEL_ID")
-        .context("no active RIFT model")?
-        .parse()?;
-    let socket = UnixStream::connect(path)
+    UnixStream::connect(path)
         .await
-        .context("connect to controller")?;
-    Ok((socket, model))
+        .context("connect to controller")
 }

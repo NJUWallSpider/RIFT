@@ -67,10 +67,16 @@ paused. Noninteractive replay prints the rebuilt JSON result.
 
 `--agent-backends` also accepts a comma-separated allowlist. Set
 `RIFT_HIGHS_SOURCE` to a HiGHS source tree and use `--highs-source` to expose a
-hashed read-only copy. With `RIFT_WHEELHOUSE` set, RIFT freezes approved wheels
-from `packages.lock` into the session. `--network packages-only` uses that
-catalog through `rift package install` without public network access. Each
-lock entry names one wheel with its package name and BLAKE3 digest.
+hashed read-only copy. RIFT freezes approved wheels from `packages.lock` in
+the per-user RIFT `wheelhouse` directory or a directory set by `RIFT_WHEELHOUSE`.
+`--network packages-only` uses that catalog through `rift package install`
+with public network access disabled. Prepare each catalog for the OS and
+Python version used by the adaptive workspace.
+
+```sh
+python3 -m pip download --only-binary=:all: --dest /path/to/wheelhouse mpmath==1.3.0
+rift package index /path/to/wheelhouse > /path/to/wheelhouse/packages.lock
+```
 
 `rift doctor` probes file permissions, offline TCP access, and the report
 socket using a temporary fixture. It also tests launching a binary at an
@@ -84,6 +90,11 @@ the `cpu`, `memory`, and `pids` controllers. Use `RIFT_CGROUP_ROOT` to name the
 delegated subtree or `--resource-mode best-effort` to select measured limits.
 macOS uses best-effort process-tree measurement. The file and network probes
 still gate adaptive startup on both platforms.
+
+On Linux the Codex sandbox blocks direct connections to host Unix sockets.
+`rift report` writes a complete request to a private session mailbox, and a
+trusted relay forwards it to the controller's Unix socket. Only the adaptive
+lane can write requests. The reply directory is read-only in its sandbox.
 
 ## Native backends
 

@@ -88,15 +88,31 @@ fn playback_speed(input: &str) -> Result<f64, String> {
 
 #[derive(Subcommand)]
 pub enum PackageCommand {
-    Install { name: String },
+    Install {
+        name: String,
+    },
+    /// Print a catalog for a directory of platform-compatible wheels.
+    Index {
+        directory: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
 pub enum SandboxProbe {
-    Read { path: PathBuf },
-    Write { path: PathBuf },
-    Tcp { address: std::net::SocketAddr },
-    EnvUnset { name: String },
+    Read {
+        path: PathBuf,
+    },
+    Write {
+        path: PathBuf,
+        #[arg(long)]
+        create: bool,
+    },
+    Tcp {
+        address: std::net::SocketAddr,
+    },
+    EnvUnset {
+        name: String,
+    },
 }
 
 #[derive(Clone, Args)]

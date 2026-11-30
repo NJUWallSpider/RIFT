@@ -45,7 +45,8 @@ fn serve(
     let mut output = io::stdout().lock();
     let mut turns = 0;
     let cwd = std::env::current_dir()?;
-    let observer = !environment.contains_key("RIFT_REPORT_SOCKET");
+    let observer = !environment.contains_key("RIFT_REPORT_SOCKET")
+        && !environment.contains_key("RIFT_REPORT_MAILBOX");
     let mut report: Option<PathBuf> = None;
     for line in io::stdin().lock().lines() {
         let request: Value = serde_json::from_str(&line?)?;
@@ -64,6 +65,12 @@ fn serve(
             )?,
             "initialized" => {}
             "command/exec" => {
+                if let Some(args) = params["command"].as_array()
+                    && args.last().and_then(Value::as_str) == Some("--create")
+                    && let Some(path) = args.get(3).and_then(Value::as_str)
+                {
+                    std::fs::write(path, b"")?;
+                }
                 let denied = params["command"].as_array().is_some_and(|args| {
                     let last = args.last().and_then(Value::as_str).unwrap_or_default();
                     last.contains(".rift-probe-private")

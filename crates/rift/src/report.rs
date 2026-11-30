@@ -5,14 +5,15 @@ use rift_core::{
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
     state::SolveSnapshot,
 };
+use serde::de::DeserializeOwned;
 use std::path::Path;
 use tokio::{
     fs::File,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
 };
 
 pub async fn submit(command: Report) -> Result<bool> {
-    let (operation, mut artifact) = match command {
+    let (operation, artifact) = match command {
         Report::Solution { path } => {
             let artifact = open(Some(&path)).await?;
             (
@@ -58,22 +59,8 @@ pub async fn submit(command: Report) -> Result<bool> {
         }
         Report::Retract { claim_id } => (ReportOperation::Retract { claim_id }, None),
     };
-    let (mut socket, model_id) = ipc::connect().await?;
-    let request = ReportRequest {
-        protocol_version: PROTOCOL_VERSION,
-        request_id: uuid::Uuid::new_v4().to_string(),
-        model_id,
-        operation,
-    };
-    framing::write(&mut socket, &request).await?;
-    if let Some((ref mut file, length)) = artifact {
-        let sent = tokio::io::copy(&mut file.take(length), &mut socket).await?;
-        ensure!(sent == length, "report file changed size during transfer");
-    }
-    socket.shutdown().await?;
-    let response: ReportResponse = framing::read(&mut socket)
-        .await?
-        .context("missing report response")?;
+    let request = request(operation)?;
+    let response: ReportResponse = exchange(&request, artifact).await?;
     ensure!(
         response.request_id == request.request_id,
         "report response ID does not match"
@@ -83,20 +70,7 @@ pub async fn submit(command: Report) -> Result<bool> {
 }
 
 pub async fn status(json: bool) -> Result<()> {
-    let (mut socket, model_id) = ipc::connect().await?;
-    framing::write(
-        &mut socket,
-        &ReportRequest {
-            protocol_version: PROTOCOL_VERSION,
-            request_id: uuid::Uuid::new_v4().to_string(),
-            model_id,
-            operation: ReportOperation::Status,
-        },
-    )
-    .await?;
-    let snapshot: SolveSnapshot = framing::read(&mut socket)
-        .await?
-        .context("missing status response")?;
+    let snapshot: SolveSnapshot = exchange(&request(ReportOperation::Status)?, None).await?;
     if json {
         println!("{}", serde_json::to_string(&snapshot)?);
     } else {
@@ -114,6 +88,47 @@ pub async fn status(json: bool) -> Result<()> {
             snapshot.remaining_ms / 1000,
         );
     }
+    Ok(())
+}
+
+fn request(operation: ReportOperation) -> Result<ReportRequest> {
+    Ok(ReportRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: uuid::Uuid::new_v4().to_string(),
+        model_id: std::env::var("RIFT_MODEL_ID")
+            .context("no active RIFT model")?
+            .parse()?,
+        operation,
+    })
+}
+
+async fn exchange<T: DeserializeOwned>(
+    request: &ReportRequest,
+    artifact: Option<(File, u64)>,
+) -> Result<T> {
+    #[cfg(target_os = "linux")]
+    if let Some(directory) = std::env::var_os("RIFT_REPORT_MAILBOX") {
+        return crate::ipc_relay::exchange(Path::new(&directory), request, artifact).await;
+    }
+    let mut socket = ipc::connect().await?;
+    write_request(&mut socket, request, artifact).await?;
+    socket.shutdown().await?;
+    framing::read(&mut socket)
+        .await?
+        .context("missing report response")
+}
+
+pub(crate) async fn write_request(
+    writer: &mut (impl AsyncWrite + Unpin),
+    request: &ReportRequest,
+    artifact: Option<(File, u64)>,
+) -> Result<()> {
+    framing::write(writer, request).await?;
+    if let Some((file, length)) = artifact {
+        let sent = tokio::io::copy(&mut file.take(length), writer).await?;
+        ensure!(sent == length, "report file changed size during transfer");
+    }
+    writer.flush().await?;
     Ok(())
 }
 
