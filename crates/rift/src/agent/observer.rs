@@ -28,6 +28,18 @@ use tokio_util::sync::CancellationToken;
 
 const PROMPT: &str = include_str!("../../../../prompts/observer.md");
 const PROFILE: &str = "rift-observer";
+const DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "apps",
+    "plugins",
+    "hooks",
+    "multi_agent",
+    "multi_agent_v2",
+    "code_mode",
+    "js_repl",
+    "memories",
+    "shell_snapshot",
+];
 
 pub struct Observer {
     pub install: Installation,
@@ -193,16 +205,7 @@ impl Observer {
         ] {
             command.arg("-c").arg(config);
         }
-        for feature in [
-            "shell_tool",
-            "unified_exec",
-            "apps",
-            "hooks",
-            "multi_agent",
-            "memories",
-            "shell_snapshot",
-            "apply_patch_freeform",
-        ] {
+        for feature in DISABLED_FEATURES {
             command.arg("-c").arg(format!("features.{feature}=false"));
         }
         command.arg("app-server").current_dir(&cwd);
@@ -224,7 +227,7 @@ impl Observer {
                 "thread/start",
                 json!({
                     "cwd":cwd, "permissions":PROFILE, "approvalPolicy":"never",
-                    "model":model, "ephemeral":true, "dynamicTools":[],
+                    "model":model, "ephemeral":true, "dynamicTools":[], "environments":[],
                 }),
             )
             .await?;
@@ -246,6 +249,7 @@ impl Observer {
             _ = self.cancel.cancelled() => return Ok(None),
             response = active.client.request("turn/start", json!({
                 "threadId": active.thread, "permissions":PROFILE, "input":text_input(prompt),
+                "environments":[],
                 "effort":self.config.settings.observer.effort,
             })) => response?,
         };
@@ -374,7 +378,9 @@ async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
             break;
         }
     }
-    for required in ["shell_tool", "unified_exec", "apps", "hooks", "multi_agent"] {
+    // In the pinned version UnifiedExec is a shell backend. Empty environments
+    // remove its entire tool family, including filesystem tools such as apply_patch.
+    for &required in DISABLED_FEATURES {
         if !disabled.contains(required) {
             bail!("could not confirm observer feature {required} was disabled");
         }

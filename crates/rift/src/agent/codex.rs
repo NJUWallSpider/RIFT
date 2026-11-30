@@ -247,10 +247,14 @@ async fn read_app_server(
             ) {
                 transcript.write_all(&frame).await?;
                 transcript.flush().await?;
-                if matches!(
-                    method,
-                    "turn/completed" | "error" | "thread/tokenUsage/updated"
-                ) {
+                let final_message = method == "item/completed"
+                    && notification.params["item"]["type"] == "agentMessage";
+                if final_message
+                    || matches!(
+                        method,
+                        "turn/completed" | "error" | "thread/tokenUsage/updated"
+                    )
+                {
                     let _ = notifications.send(notification).await;
                 } else {
                     let _ = notifications.try_send(notification);

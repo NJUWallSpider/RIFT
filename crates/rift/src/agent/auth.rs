@@ -83,10 +83,24 @@ impl Installation {
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.executable);
         command.env_clear().env("CODEX_HOME", &self.home);
-        // Codex owns authentication. Only its process receives the host's
-        // platform and terminal settings; tool environments are configured separately.
+        // Codex owns authentication and API transport. Tool environments are
+        // constructed by the sandbox from an empty set of inherited variables.
         for name in [
-            "HOME", "PATH", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+            "HOME",
+            "PATH",
+            "TERM",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TMPDIR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
         ] {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);

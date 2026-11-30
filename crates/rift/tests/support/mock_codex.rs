@@ -88,10 +88,22 @@ fn serve(
                 )?;
             }
             "experimentalFeature/list" if observer => {
-                let data: Vec<_> = ["shell_tool", "unified_exec", "apps", "hooks", "multi_agent"]
-                    .into_iter()
-                    .map(|name| json!({"name":name,"enabled":false}))
-                    .collect();
+                let mut data: Vec<_> = [
+                    "shell_tool",
+                    "apps",
+                    "plugins",
+                    "hooks",
+                    "multi_agent",
+                    "multi_agent_v2",
+                    "code_mode",
+                    "js_repl",
+                    "memories",
+                    "shell_snapshot",
+                ]
+                .into_iter()
+                .map(|name| json!({"name":name,"enabled":false}))
+                .collect();
+                data.push(json!({"name":"unified_exec","enabled":true}));
                 send(
                     &mut output,
                     json!({"id":id,"result":{"data":data,"nextCursor":null}}),
@@ -100,6 +112,16 @@ fn serve(
             "thread/start" | "thread/resume" => {
                 if observer && scenario == "observer_error" {
                     std::process::exit(9);
+                }
+                if observer {
+                    ensure!(
+                        params["environments"] == json!([]),
+                        "observer thread has environment access"
+                    );
+                    ensure!(
+                        params["dynamicTools"] == json!([]),
+                        "observer thread has dynamic tools"
+                    );
                 }
                 let model = if observer {
                     "fixture-observer-mini"
@@ -119,6 +141,10 @@ fn serve(
                     ensure!(
                         params["permissions"] == "rift-observer",
                         "observer must have a separate profile"
+                    );
+                    ensure!(
+                        params["environments"] == json!([]),
+                        "observer turn has environment access"
                     );
                     send(
                         &mut output,
