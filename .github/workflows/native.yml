@@ -63,6 +63,8 @@ jobs:
       - name: Probe macOS filesystem and network isolation
         if: runner.os == 'macOS'
         run: |
+          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
+          otool -l "$release/bin/highs" | rg -F '@loader_path/../lib'
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
@@ -71,7 +73,11 @@ jobs:
           codex=$(find "$RUNNER_TEMP/rift-codex/node_modules" -path '*/vendor/x86_64-unknown-linux-musl/bin/codex' -type f -print -quit)
           test -n "$codex"
           vendor=$(dirname "$(dirname "$codex")")
-          rift="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}/bin/rift"
+          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
+          docker run --rm --network none \
+            --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
+            ubuntu:24.04 /opt/rift/bin/highs --version
+          rift="$release/bin/rift"
           docker run --rm --network none --cap-add SYS_ADMIN \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --mount "type=bind,src=$vendor,dst=/opt/codex,readonly" \

@@ -28,7 +28,7 @@ bin_dir="$build_root/$host/release"
 highs_build=${RIFT_HIGHS_BUILD_DIR:-"$build_root/highs-1.15.1-$host"}
 cmake -S "$highs" -B "$highs_build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
     -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON \
-    -DBUILD_CXX_EXE=ON -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+    -DBUILD_CXX_EXE=ON -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build "$highs_build" --target highs highs-bin --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 version=$("$bin_dir/rift" --version | awk '{ print $2 }')
@@ -37,9 +37,11 @@ mkdir -p dist
 temporary=$(mktemp -d "$PWD/dist/.package.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT
 stage="$temporary/$name"
+installed_highs="$temporary/highs"
+cmake --install "$highs_build" --prefix "$installed_highs"
 mkdir -p "$stage/bin" "$stage/lib"
-install -m 755 "$bin_dir/rift" "$bin_dir/rift-worker-highs" "$highs_build/bin/highs" "$stage/bin/"
-install -m 755 "$highs_build/lib/libhighs.$extension" "$stage/lib/$soname"
+install -m 755 "$bin_dir/rift" "$bin_dir/rift-worker-highs" "$installed_highs/bin/highs" "$stage/bin/"
+install -m 755 "$installed_highs/lib/$soname" "$stage/lib/$soname"
 ln -s "$soname" "$stage/lib/libhighs.$extension"
 source_dir="$stage/share/rift/highs-source"
 mkdir -p "$source_dir"
@@ -56,7 +58,7 @@ bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
 "$cargo" metadata --format-version=1 --locked --filter-platform "$host" |
     python3 scripts/third-party-notices.py "$stage" "$highs"
 env -u RIFT_HIGHS_LIBRARY -u HIGHS_HOME "$stage/bin/rift-worker-highs" --probe
-"$stage/bin/highs" --version
+env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$stage/bin/highs" --version
 COPYFILE_DISABLE=1 tar -czf "$temporary/$name.tar.gz" -C "$temporary" "$name"
 mv "$temporary/$name.tar.gz" "dist/$name.tar.gz"
 printf '%s\n' "$PWD/dist/$name.tar.gz"
