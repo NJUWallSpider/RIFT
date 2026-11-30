@@ -2,6 +2,16 @@
 
 #[cfg(feature = "copt")]
 pub mod copt;
+#[cfg(all(
+    test,
+    any(
+        feature = "highs",
+        feature = "scip",
+        feature = "gurobi",
+        feature = "copt"
+    )
+))]
+mod differential;
 #[cfg(feature = "gurobi")]
 pub mod gurobi;
 #[cfg(feature = "highs")]

@@ -23,6 +23,9 @@ rustix = { workspace = true, features = ["stdio"] }
 serde_json.workspace = true
 signal-hook = "0.4"
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[bin]]
 name = "rift-worker-highs"
 required-features = ["highs"]

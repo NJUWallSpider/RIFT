@@ -17,6 +17,30 @@ use std::{
 type Ptr = *mut c_void;
 type Callback = unsafe extern "C" fn(Ptr, Ptr, i32, Ptr) -> i32;
 type LogCallback = unsafe extern "C" fn(*mut c_char, Ptr);
+
+#[cfg(test)]
+pub(crate) fn round_trip_mps(input: &CStr, output: &CStr) -> Result<()> {
+    api!(MpsIo {
+        read: unsafe extern "C" fn(Ptr, *const c_char) -> i32 = "COPT_ReadMps",
+        write: unsafe extern "C" fn(Ptr, *const c_char) -> i32 = "COPT_WriteMps",
+    });
+    let copt = Copt::open()?;
+    let env = Environment::open(&copt.api)?;
+    let mps = MpsIo::load(&copt._library)?;
+    let mut problem = Problem {
+        ptr: ptr::null_mut(),
+        api: &copt.api,
+    };
+    unsafe {
+        checked(
+            (copt.api.create_prob)(env.ptr, &mut problem.ptr),
+            "create problem",
+        )?;
+        checked((mps.read)(problem.ptr, input.as_ptr()), "read MPS")?;
+        checked((mps.write)(problem.ptr, output.as_ptr()), "write MPS")
+    }
+}
+
 type Load = unsafe extern "C" fn(
     Ptr,
     i32,

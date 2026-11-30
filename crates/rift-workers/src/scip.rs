@@ -8,6 +8,8 @@ use rift_core::{
     model::{Model, VariableKind},
     protocol::WorkerStatus,
 };
+#[cfg(test)]
+use std::ffi::CStr;
 use std::{
     ffi::{CString, c_char, c_void},
     path::PathBuf,
@@ -65,6 +67,27 @@ const NODE_FOCUSED: u64 = 0x0000080000;
 const DUAL_IMPROVED: u64 = 0x0001000000;
 const BEST_SOLUTION: u64 = 0x0010000000;
 const EVENTS: u64 = NODE_FOCUSED | DUAL_IMPROVED | BEST_SOLUTION;
+
+#[cfg(test)]
+pub(crate) fn round_trip_mps(input: &CStr, output: &CStr) -> Result<()> {
+    api!(MpsIo {
+        read: unsafe extern "C" fn(Ptr, *const c_char, *const c_char) -> i32 = "SCIPreadProb",
+        write: unsafe extern "C" fn(Ptr, *const c_char, *const c_char, u32) -> i32 = "SCIPwriteOrigProblem",
+    });
+    let scip = Scip::open()?;
+    let instance = Instance::new(&scip.api)?;
+    let mps = MpsIo::load(&scip._library)?;
+    unsafe {
+        checked(
+            (mps.read)(instance.ptr, input.as_ptr(), c"mps".as_ptr()),
+            "read MPS",
+        )?;
+        checked(
+            (mps.write)(instance.ptr, output.as_ptr(), c"mps".as_ptr(), 0),
+            "write MPS",
+        )
+    }
+}
 
 pub struct Scip {
     api: Api,

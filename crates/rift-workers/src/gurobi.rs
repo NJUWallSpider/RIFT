@@ -17,6 +17,28 @@ use std::{
 type Ptr = *mut c_void;
 type ProgressCallback = unsafe extern "C" fn(Ptr, Ptr, i32, Ptr) -> i32;
 
+#[cfg(test)]
+pub(crate) fn round_trip_mps(input: &CStr, output: &CStr) -> Result<()> {
+    api!(MpsIo {
+        read: unsafe extern "C" fn(Ptr, *const c_char, *mut Ptr) -> i32 = "GRBreadmodel",
+        write: unsafe extern "C" fn(Ptr, *const c_char) -> i32 = "GRBwrite",
+    });
+    let gurobi = Gurobi::open()?;
+    let env = Environment::start(&gurobi.api)?;
+    let mps = MpsIo::load(&gurobi._library)?;
+    let mut problem = Problem {
+        ptr: ptr::null_mut(),
+        env: &env,
+    };
+    unsafe {
+        env.checked(
+            (mps.read)(env.ptr, input.as_ptr(), &mut problem.ptr),
+            "read MPS",
+        )?;
+        env.checked((mps.write)(problem.ptr, output.as_ptr()), "write MPS")
+    }
+}
+
 api!(Api {
     version: unsafe extern "C" fn(*mut i32, *mut i32, *mut i32) = "GRBversion",
     empty_env: unsafe extern "C" fn(*mut Ptr) -> i32 = "GRBemptyenv",

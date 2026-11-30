@@ -428,3 +428,18 @@ fn checked(code: i32, operation: &str) -> Result<()> {
     ensure!(code >= 0, "HiGHS {operation} failed ({code})");
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) fn round_trip_mps(input: &CStr, output: &CStr) -> Result<()> {
+    api!(MpsIo {
+        read: unsafe extern "C" fn(Ptr, *const c_char) -> i32 = "Highs_readModel",
+        write: unsafe extern "C" fn(Ptr, *const c_char) -> i32 = "Highs_writeModel",
+    });
+    let highs = Highs::open()?;
+    let instance = Instance::open(&highs.api)?;
+    let mps = MpsIo::load(&highs._library)?;
+    unsafe {
+        checked((mps.read)(instance.ptr, input.as_ptr()), "read MPS")?;
+        checked((mps.write)(instance.ptr, output.as_ptr()), "write MPS")
+    }
+}
