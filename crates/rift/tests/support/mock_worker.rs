@@ -1,0 +1,98 @@
+use rift_core::{
+    bounds::Finite,
+    protocol::{PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
+    solution::Solution,
+};
+use std::{
+    io::{self, Write},
+    process::Command,
+    time::Duration,
+};
+
+const VERSION: &str = "rift-test-worker";
+
+fn main() -> anyhow::Result<()> {
+    if std::env::args_os().any(|arg| arg == "--probe") {
+        println!(
+            "{}",
+            serde_json::json!({
+                "protocol_version": PROTOCOL_VERSION,
+                "backend": "highs",
+                "version": VERSION,
+            })
+        );
+        return Ok(());
+    }
+    let mut stdout = io::stdout().lock();
+    send(
+        &mut stdout,
+        WorkerMessage::Version {
+            protocol_version: PROTOCOL_VERSION,
+            version: VERSION.into(),
+        },
+    )?;
+    send(
+        &mut stdout,
+        WorkerMessage::Log {
+            text: "test solver started\n".into(),
+        },
+    )?;
+    let scenario = std::env::var("RIFT_TEST_SCENARIO").unwrap_or_default();
+    let (status, bound) = match scenario.as_str() {
+        "infeasible" => (WorkerStatus::Infeasible, None),
+        "uncertain" => (WorkerStatus::InfeasibleOrUnbounded, None),
+        "crash" => std::process::exit(23),
+        "sleep" => {
+            let mut child = Command::new("/bin/sleep").arg("100").spawn()?;
+            std::fs::write("descendant.pid", child.id().to_string())?;
+            child.wait()?;
+            (WorkerStatus::Interrupted, None)
+        }
+        "limit" => {
+            std::thread::sleep(Duration::from_secs(100));
+            (WorkerStatus::Limit, None)
+        }
+        "cross" => {
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Optimal, Some(5.0))
+        }
+        "wide" => {
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Optimal, Some(2.0))
+        }
+        _ => {
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Optimal, Some(4.0))
+        }
+    };
+    send(
+        &mut stdout,
+        WorkerMessage::Finished {
+            status,
+            native_status: format!("mock_{status:?}"),
+            bound: bound.map(Finite::try_from).transpose()?,
+        },
+    )?;
+    Ok(())
+}
+
+fn send(output: &mut impl Write, message: WorkerMessage) -> anyhow::Result<()> {
+    let bytes = serde_json::to_vec(&message)?;
+    output.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    output.write_all(&bytes)?;
+    output.flush()?;
+    Ok(())
+}
+
+fn incumbent(output: &mut impl Write, value: f64) -> anyhow::Result<()> {
+    let solution = serde_json::to_vec(&Solution::dense(vec![value]))?;
+    send(
+        output,
+        WorkerMessage::Incumbent {
+            solution_bytes: solution.len() as u64,
+        },
+    )?;
+    output.write_all(&solution)?;
+    output.flush()?;
+    Ok(())
+}

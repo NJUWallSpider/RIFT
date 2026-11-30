@@ -1,0 +1,362 @@
+use crate::{
+    artifact::{ArtifactKind, ArtifactStore},
+    config::{Backend, ResourceBudget},
+    framing,
+    runtime::{EventSink, process::ManagedProcess},
+    session::{BaselineManifest, SessionPaths},
+};
+use anyhow::{Context, Result, bail, ensure};
+use rift_core::{
+    ClaimId,
+    claim::{Claim, ClaimDisposition},
+    event::{Event, Lane, LaneExit, LaneExitKind},
+    protocol::{PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
+};
+use serde::Deserialize;
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{self, Read},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    sync::oneshot,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug)]
+pub struct Worker {
+    pub path: PathBuf,
+    pub manifest: BaselineManifest,
+}
+
+#[derive(Deserialize)]
+struct Probe {
+    backend: String,
+    version: String,
+    protocol_version: u32,
+}
+
+impl Worker {
+    pub async fn probe(backend: Backend) -> Result<Self> {
+        let name = format!("rift-worker-{}", backend.name());
+        let preferred = [
+            std::env::var_os("RIFT_WORKER_DIR").map(PathBuf::from),
+            std::env::current_exe()?.parent().map(Path::to_path_buf),
+        ];
+        let path = find_executable(&name, preferred.into_iter().flatten())
+            .with_context(|| format!("{name} is unavailable"))?;
+        let mut command = Command::new(&path);
+        command
+            .arg("--probe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut process = ManagedProcess::spawn(command)?;
+        let mut stdout = process
+            .child
+            .stdout
+            .take()
+            .context("worker probe stdout")?
+            .take(16 * 1024);
+        let mut stderr = process
+            .child
+            .stderr
+            .take()
+            .context("worker probe stderr")?
+            .take(16 * 1024);
+        let mut result = Vec::new();
+        let mut errors = Vec::new();
+        let (status, _, _) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::try_join!(
+                process.wait(),
+                async { Ok(stdout.read_to_end(&mut result).await?) },
+                async { Ok(stderr.read_to_end(&mut errors).await?) },
+            )
+        })
+        .await
+        .context("worker probe timed out")??;
+        ensure!(
+            status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&errors).trim()
+        );
+        let probe: Probe =
+            serde_json::from_slice(&result).context("invalid worker probe response")?;
+        ensure!(
+            probe.backend == backend.name(),
+            "expected worker {name}, found {}",
+            probe.backend
+        );
+        ensure!(
+            probe.protocol_version == PROTOCOL_VERSION,
+            "incompatible worker protocol"
+        );
+        let worker_path = path.clone();
+        let worker_hash = tokio::task::spawn_blocking(move || hash_file(&worker_path)).await??;
+        Ok(Self {
+            path,
+            manifest: BaselineManifest {
+                name: probe.backend,
+                version: probe.version,
+                worker_hash,
+            },
+        })
+    }
+}
+
+pub fn find_executable(
+    name: &str,
+    preferred: impl IntoIterator<Item = PathBuf>,
+) -> Option<PathBuf> {
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    preferred
+        .into_iter()
+        .chain(std::env::split_paths(&search_path))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find_map(|path| {
+            let metadata = path.metadata().ok()?;
+            (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+                .then(|| path.canonicalize().ok())
+                .flatten()
+        })
+}
+
+fn hash_file(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = blake3::Hasher::new();
+    let mut bytes = vec![0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut bytes)?;
+        if count == 0 {
+            return Ok(hash.finalize().to_hex().to_string());
+        }
+        hash.update(&bytes[..count]);
+    }
+}
+
+pub async fn run(
+    worker: Worker,
+    paths: SessionPaths,
+    budget: ResourceBudget,
+    artifacts: Arc<ArtifactStore>,
+    sink: EventSink,
+    cancel: CancellationToken,
+) {
+    let exit = match drive(worker, &paths, budget, artifacts, &sink, &cancel).await {
+        Ok(exit) => exit,
+        Err(error) => {
+            let detail = format!("{error:#}");
+            eprintln!("baseline worker: {detail}");
+            LaneExit {
+                kind: LaneExitKind::Failed,
+                native_status: None,
+                detail: Some(detail),
+            }
+        }
+    };
+    let _ = sink
+        .event(Event::LaneExited {
+            lane: Lane::Baseline,
+            exit,
+        })
+        .await;
+}
+
+async fn drive(
+    worker: Worker,
+    paths: &SessionPaths,
+    budget: ResourceBudget,
+    artifacts: Arc<ArtifactStore>,
+    sink: &EventSink,
+    cancel: &CancellationToken,
+) -> Result<LaneExit> {
+    let remaining = sink.clock.remaining();
+    let mut command = Command::new(worker.path);
+    command
+        .arg("--model")
+        .arg(paths.model())
+        .arg("--time-limit")
+        .arg(remaining.as_secs_f64().to_string())
+        .arg("--threads")
+        .arg(budget.baseline_threads().to_string())
+        .arg("--event-channel")
+        .arg("stdout")
+        .current_dir(&paths.baseline)
+        .env_remove("RIFT_MODEL_ID")
+        .env_remove("RIFT_REPORT_SOCKET")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut process = ManagedProcess::spawn(command)?;
+    let stdout = process
+        .child
+        .stdout
+        .take()
+        .context("baseline event channel")?;
+    let mut stderr = process.child.stderr.take().context("baseline stderr")?;
+    let mut stderr_log = tokio::fs::File::create(paths.baseline.join("stderr.log")).await?;
+    let stderr_task =
+        tokio::spawn(async move { tokio::io::copy(&mut stderr, &mut stderr_log).await });
+    sink.event(Event::LaneStarted {
+        lane: Lane::Baseline,
+    })
+    .await?;
+    let read_result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => None,
+        result = read_events(stdout, paths, &worker.manifest.version, &artifacts, sink) => Some(result),
+    };
+    let (kind, native_status, detail) = match read_result {
+        None => {
+            process.terminate().await?;
+            (LaneExitKind::Cancelled, None, None)
+        }
+        Some(Ok(status)) => {
+            let waited = tokio::select! {
+                status = process.wait() => status?,
+                _ = cancel.cancelled() => process.terminate().await?,
+            };
+            if waited.success() && status.is_some() {
+                (LaneExitKind::Completed, status, None)
+            } else if cancel.is_cancelled() {
+                (LaneExitKind::Cancelled, status, None)
+            } else {
+                (
+                    LaneExitKind::Failed,
+                    status,
+                    Some(format!("worker exited with {waited}")),
+                )
+            }
+        }
+        Some(Err(error)) => {
+            process.terminate().await?;
+            (LaneExitKind::Failed, None, Some(format!("{error:#}")))
+        }
+    };
+    stderr_task.await??;
+    Ok(LaneExit {
+        kind,
+        native_status,
+        detail,
+    })
+}
+
+async fn read_events(
+    stdout: impl AsyncRead + Unpin,
+    paths: &SessionPaths,
+    version: &str,
+    artifacts: &ArtifactStore,
+    sink: &EventSink,
+) -> Result<Option<String>> {
+    let mut stdout = BufReader::new(stdout);
+    let mut log = tokio::fs::File::create(paths.baseline.join("stdout.log")).await?;
+    let mut forwarded = tokio::fs::File::create(paths.input.join("baseline.log")).await?;
+    let first = framing::read(&mut stdout).await?;
+    ensure!(
+        matches!(first, Some(WorkerMessage::Version { protocol_version: PROTOCOL_VERSION, version: ref actual }) if actual == version),
+        "worker did not confirm the expected version and protocol"
+    );
+    let mut confirmations = VecDeque::new();
+    let mut incumbent = None;
+    let mut native_status = None;
+    while let Some(message) = framing::read(&mut stdout).await? {
+        ensure!(
+            native_status.is_none(),
+            "worker emitted an event after its final state"
+        );
+        match message {
+            WorkerMessage::Version { .. } => bail!("duplicate worker version"),
+            WorkerMessage::Log { text } => {
+                log.write_all(text.as_bytes()).await?;
+                forwarded.write_all(text.as_bytes()).await?;
+            }
+            WorkerMessage::Progress { .. } => {}
+            WorkerMessage::Incumbent { solution_bytes } => {
+                if confirmations.len() == 2 {
+                    finish_incumbent(&mut confirmations, &mut incumbent).await?;
+                }
+                let solution = artifacts
+                    .receive(ArtifactKind::Solution, solution_bytes, &mut stdout)
+                    .await?;
+                let confirmation = sink
+                    .claim(Lane::Baseline, Claim::PrimalSolution { solution })
+                    .await?;
+                confirmations.push_back(confirmation);
+            }
+            WorkerMessage::DualBound { value } => {
+                sink.submit(
+                    Lane::Baseline,
+                    Claim::DualBound {
+                        value,
+                        evidence: None,
+                    },
+                )
+                .await?;
+            }
+            WorkerMessage::Finished {
+                status,
+                native_status: report,
+                bound,
+            } => {
+                if let Some(value) = bound {
+                    sink.submit(
+                        Lane::Baseline,
+                        Claim::DualBound {
+                            value,
+                            evidence: None,
+                        },
+                    )
+                    .await?;
+                }
+                while !confirmations.is_empty() {
+                    finish_incumbent(&mut confirmations, &mut incumbent).await?;
+                }
+                let claim = match status {
+                    WorkerStatus::Infeasible => Some(Claim::Infeasible { evidence: None }),
+                    WorkerStatus::Unbounded => Some(Claim::Unbounded),
+                    WorkerStatus::Optimal => {
+                        incumbent
+                            .zip(bound)
+                            .map(|(solution, bound)| Claim::Optimal {
+                                solution,
+                                bound,
+                                evidence: None,
+                            })
+                    }
+                    _ => None,
+                };
+                if let Some(claim) = claim {
+                    sink.submit(Lane::Baseline, claim).await?;
+                }
+                native_status = Some(report);
+            }
+        }
+    }
+    log.flush().await?;
+    forwarded.flush().await?;
+    Ok(native_status)
+}
+
+async fn finish_incumbent(
+    confirmations: &mut VecDeque<oneshot::Receiver<crate::runtime::ClaimReceipt>>,
+    incumbent: &mut Option<ClaimId>,
+) -> Result<()> {
+    let confirmation = confirmations
+        .pop_front()
+        .ok_or_else(|| io::Error::other("no pending incumbent"))?;
+    let receipt = confirmation
+        .await
+        .context("controller dropped baseline incumbent response")?;
+    if receipt.disposition == ClaimDisposition::Accepted {
+        *incumbent = Some(receipt.id);
+    }
+    Ok(())
+}

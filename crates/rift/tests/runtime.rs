@@ -1,0 +1,243 @@
+#![cfg(feature = "test-fixtures")]
+
+use rift_core::{result::SolveResult, state::TerminationReason};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+const MPS: &str =
+    "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n";
+
+struct Fixture {
+    temp: TempDir,
+    model: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let model = temp.path().join("input model.mps");
+        fs::write(&model, MPS).unwrap();
+        symlink(
+            env!("CARGO_BIN_EXE_rift-test-worker"),
+            temp.path().join("rift-worker-highs"),
+        )
+        .unwrap();
+        Self { temp, model }
+    }
+
+    fn rift(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rift"));
+        command
+            .env("RIFT_WORKER_DIR", self.temp.path())
+            .env("RIFT_DATA_DIR", self.temp.path())
+            .env("RIFT_CONFIG_FILE", self.temp.path().join("config.toml"));
+        command
+    }
+
+    fn solve(&self, scenario: &str, limit: f64, explicit: bool, format: &str) -> Command {
+        let mut command = self.rift();
+        if explicit {
+            command.arg("solve");
+        }
+        command
+            .arg(&self.model)
+            .args([
+                "--no-observer",
+                "--no-tui",
+                "--format",
+                format,
+                "--time-limit",
+            ])
+            .arg(limit.to_string())
+            .env("RIFT_TEST_SCENARIO", scenario);
+        command
+    }
+
+    fn root(&self) -> PathBuf {
+        fs::read_dir(self.temp.path().join("runs"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+    }
+}
+
+fn checked(output: Output, exit_code: i32) -> SolveResult {
+    assert_eq!(
+        output.status.code(),
+        Some(exit_code),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
+}
+
+#[test]
+fn solves_frozen_input_and_replays_the_same_verified_result() {
+    let fixture = Fixture::new();
+    let actual = fixture.temp.path().join("explicit-result.json");
+    let solved = checked(
+        fixture
+            .solve("", 5.0, false, "json")
+            .arg("--output")
+            .arg(&actual)
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(solved.status, TerminationReason::Optimal);
+    assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
+    assert_eq!(solved.dual_bound.unwrap().get(), 4.0);
+    let root = fixture.root();
+    let persisted: SolveResult = serde_json::from_slice(&fs::read(&actual).unwrap()).unwrap();
+    assert_eq!(solved, persisted);
+    assert_eq!(
+        fs::read_to_string(root.join("input/model.mps")).unwrap(),
+        MPS
+    );
+    assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        fs::read_to_string(root.join("input/baseline.log")).unwrap(),
+        "test solver started\n"
+    );
+    let solution = root.join(solved.solution_artifact.as_ref().unwrap());
+    let verified = fixture
+        .rift()
+        .arg("verify")
+        .arg(&fixture.model)
+        .arg(solution)
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let replayed = checked(fixture.rift().arg("replay").arg(root).output().unwrap(), 0);
+    assert_eq!(solved, replayed);
+}
+
+#[test]
+fn worker_status_and_audited_bounds_control_the_terminal_decision() {
+    for (scenario, expected, exit) in [
+        ("infeasible", TerminationReason::Infeasible, 0),
+        ("uncertain", TerminationReason::Exhausted, 0),
+        ("crash", TerminationReason::Exhausted, 0),
+        ("wide", TerminationReason::Exhausted, 0),
+        ("cross", TerminationReason::Inconsistent, 2),
+        ("limit", TerminationReason::TimeLimit, 0),
+    ] {
+        let fixture = Fixture::new();
+        let solved = checked(
+            fixture.solve(scenario, 0.7, true, "json").output().unwrap(),
+            exit,
+        );
+        assert_eq!(solved.status, expected, "{scenario}");
+    }
+}
+
+#[test]
+fn jsonl_contains_only_events_and_finishes_with_persisted_result() {
+    let fixture = Fixture::new();
+    let solved = fixture.solve("", 5.0, true, "jsonl").output().unwrap();
+    assert!(
+        solved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&solved.stderr)
+    );
+    let events: Vec<serde_json::Value> = String::from_utf8(solved.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["type"], "session_started");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "solution_verified")
+    );
+    assert_eq!(events.last().unwrap()["type"], "session_finished");
+    assert_eq!(events.last().unwrap()["status"], "optimal");
+    assert!(fixture.root().join("result.json").is_file());
+}
+
+#[test]
+fn configuration_file_is_overridden_by_explicit_flags() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.temp.path().join("config.toml"),
+        "[solver]\nbackend = \"copt\"\ntrust_agent = false\n",
+    )
+    .unwrap();
+    let solved = checked(
+        fixture
+            .solve("", 5.0, true, "json")
+            .args(["--backend", "highs", "--trust-agent"])
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert!(solved.trust_agent);
+    assert_eq!(solved.baseline.backend.as_deref(), Some("highs"));
+}
+
+#[test]
+fn cancellation_reaps_the_worker_and_its_descendant() {
+    let fixture = Fixture::new();
+    let mut child = fixture
+        .solve("sleep", 15.0, true, "json")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    let descendant = loop {
+        let root = fs::read_dir(fixture.temp.path().join("runs"))
+            .ok()
+            .and_then(|mut children| children.next())
+            .and_then(Result::ok);
+        if let Some(root) = root
+            && let Ok(pid) = fs::read_to_string(root.path().join("baseline/descendant.pid"))
+            && let Ok(pid) = pid.parse::<i32>()
+        {
+            break pid;
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("mock worker did not start its descendant");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    use rustix::process::{Pid, Signal, kill_process};
+    kill_process(Pid::from_raw(child.id() as i32).unwrap(), Signal::INT).unwrap();
+    let solved = checked(child.wait_with_output().unwrap(), 130);
+    assert_eq!(solved.status, TerminationReason::Cancelled);
+    assert!(
+        wait_for_exit(descendant),
+        "descendant {descendant} survived cancellation"
+    );
+}
+
+fn wait_for_exit(pid: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let output = Command::new(Path::new("/bin/ps"))
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        if !output.status.success() || output.stdout.first() == Some(&b'Z') {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}

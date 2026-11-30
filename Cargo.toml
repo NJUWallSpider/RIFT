@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rift-core"]
+members = ["crates/rift", "crates/rift-core"]
 resolver = "3"
 
 [workspace.package]
@@ -8,10 +8,16 @@ edition = "2024"
 rust-version = "1.96"
 
 [workspace.dependencies]
+anyhow = "1"
 blake3 = "1.8"
+clap = { version = "4", features = ["derive"] }
+rustix = { version = "1", features = ["process", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 
 [profile.release]

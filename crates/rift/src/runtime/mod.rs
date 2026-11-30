@@ -1,0 +1,681 @@
+pub mod process;
+
+use crate::{
+    artifact::{ArtifactKind, ArtifactStore},
+    backend::{self, Worker},
+    config::{SolveConfig, data_dir},
+    ipc::ReportSocket,
+    journal::Journal,
+    session::{self, Manifest, SessionPaths},
+};
+use anyhow::{Context, Result, bail};
+use rift_core::{
+    ArtifactId, ClaimId, SessionId,
+    claim::{Claim, ClaimDisposition, TrustLevel},
+    controller::{Controller, Effect},
+    event::{Event, Lane, LaneExit, LaneExitKind},
+    model::Model,
+    result::SolveResult,
+    solution::Solution,
+    state::{LaneState, SessionPhase, SolveSnapshot},
+    verifier::{Tolerances, VerificationError, VerificationResult, verify_until},
+};
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::BufReader,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    sync::{Semaphore, mpsc, oneshot, watch},
+    task::JoinSet,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy)]
+pub struct Clock {
+    start: Instant,
+    deadline: Instant,
+}
+
+impl Clock {
+    fn start(limit: Duration) -> Self {
+        let start = Instant::now();
+        // The controller uses whole milliseconds for replay; share its cutoff.
+        let deadline = start + Duration::from_millis(limit.as_millis() as u64);
+        Self { start, deadline }
+    }
+
+    fn elapsed(self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    pub fn remaining(self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    pub fn expired(self) -> bool {
+        Instant::now() >= self.deadline
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Open,
+    Reviewing,
+    Closed,
+}
+
+struct Arrival {
+    elapsed: u64,
+    event: Event,
+    respond: Option<oneshot::Sender<ClaimReceipt>>,
+}
+
+#[derive(Clone)]
+pub struct EventSink {
+    sender: mpsc::Sender<Arrival>,
+    admission: watch::Sender<Admission>,
+    pub clock: Clock,
+}
+
+pub struct ClaimReceipt {
+    pub id: ClaimId,
+    pub disposition: ClaimDisposition,
+    pub trust: TrustLevel,
+    pub detail: Option<String>,
+    pub verification_error: Option<VerificationError>,
+}
+
+impl EventSink {
+    pub async fn event(&self, event: Event) -> Result<()> {
+        self.enqueue(event, None).await
+    }
+
+    pub async fn submit(&self, lane: Lane, claim: Claim) -> Result<()> {
+        self.event(Event::ClaimReceived { lane, claim }).await
+    }
+
+    pub async fn claim(&self, lane: Lane, claim: Claim) -> Result<oneshot::Receiver<ClaimReceipt>> {
+        let (send, receive) = oneshot::channel();
+        self.enqueue(Event::ClaimReceived { lane, claim }, Some(send))
+            .await?;
+        Ok(receive)
+    }
+
+    async fn enqueue(
+        &self,
+        event: Event,
+        respond: Option<oneshot::Sender<ClaimReceipt>>,
+    ) -> Result<()> {
+        if !matches!(event, Event::ClaimReceived { .. }) {
+            let permit = self.sender.reserve().await.context("controller stopped")?;
+            permit.send(Arrival {
+                elapsed: self.clock.elapsed(),
+                event,
+                respond,
+            });
+            return Ok(());
+        }
+        let mut admission = self.admission.subscribe();
+        loop {
+            admission
+                .wait_for(|state| *state != Admission::Reviewing)
+                .await?;
+            let permit = self.sender.reserve().await.context("controller stopped")?;
+            // Holding a watch read lock across the synchronous send makes the
+            // transition to Reviewing a barrier for previously admitted claims.
+            let state = self.admission.borrow();
+            match *state {
+                Admission::Open => {
+                    permit.send(Arrival {
+                        elapsed: self.clock.elapsed(),
+                        event,
+                        respond,
+                    });
+                    return Ok(());
+                }
+                Admission::Closed => bail!("session is finalizing"),
+                Admission::Reviewing => {}
+            }
+        }
+    }
+}
+
+pub struct RunOutcome {
+    pub root: PathBuf,
+    pub result: SolveResult,
+}
+
+pub async fn solve(
+    config: SolveConfig,
+    worker: Worker,
+    requested_cancel: CancellationToken,
+) -> Result<RunOutcome> {
+    let clock = Clock::start(config.budget.time_limit);
+    let id = SessionId(uuid::Uuid::new_v4());
+    let paths = SessionPaths::create(&data_dir()?, id)?;
+    let prepared = {
+        let paths = paths.clone();
+        let source = config.mps.clone();
+        let disk = config.budget.disk_bytes;
+        let cancel = requested_cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            session::prepare_model(&source, &paths, disk, clock, &cancel)
+        })
+        .await?
+    };
+    let (model, bytes) = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
+    let manifest = Manifest::new(
+        id,
+        &model,
+        &config,
+        session::BaselineManifest {
+            name: worker.manifest.name.clone(),
+            version: worker.manifest.version.clone(),
+            worker_hash: worker.manifest.worker_hash.clone(),
+        },
+    );
+    session::write_config(&paths, &config)?;
+    session::write_json(&paths.root.join("manifest.json"), &manifest)?;
+    let model = Arc::new(model);
+    let artifacts = Arc::new(ArtifactStore::new(
+        &paths.artifacts,
+        config.budget.disk_bytes - bytes,
+    )?);
+    let controller = Controller::new(id, manifest.controller.clone())?;
+    let (snapshots, view) = watch::channel(controller.snapshot().clone());
+    let (sender, mut inbox) = mpsc::channel(64);
+    let (admission, _) = watch::channel(Admission::Open);
+    let sink = EventSink {
+        sender,
+        admission,
+        clock,
+    };
+    let cancel = CancellationToken::new();
+    let _cleanup = cancel.clone().drop_guard();
+    let stop_verifying = cancel.child_token();
+    let journal = Journal::start(paths.root.join("events.jsonl"), config.format);
+    let verifier = Verifier {
+        model: Arc::clone(&model),
+        artifacts: Arc::clone(&artifacts),
+        tolerances: manifest.controller.tolerances,
+        cancel: stop_verifying,
+        concurrency: Arc::new(Semaphore::new(config.budget.threads.min(2) as usize)),
+        tasks: JoinSet::new(),
+    };
+    let mut run = Running {
+        controller,
+        journal,
+        sink: sink.clone(),
+        snapshots,
+        verifier,
+        replies: HashMap::new(),
+    };
+    run.apply(Event::SessionStarted, 0, None).await?;
+
+    let socket = ReportSocket::bind()?;
+    let mut tasks = JoinSet::new();
+    tasks.spawn(socket.serve(
+        model.id,
+        Arc::clone(&artifacts),
+        sink.clone(),
+        view.clone(),
+        cancel.clone(),
+    ));
+    tasks.spawn(backend::run(
+        worker,
+        paths.clone(),
+        config.budget,
+        Arc::clone(&artifacts),
+        sink.clone(),
+        cancel.clone(),
+    ));
+    tasks.spawn(write_status(paths.status(), view, cancel.clone()));
+    // The runtime starts the native lane independently of the adaptive driver.
+    let unavailable = sink.clone();
+    tasks.spawn(async move {
+        let exit = LaneExit {
+            kind: LaneExitKind::Failed,
+            native_status: None,
+            detail: Some("no adaptive driver attached".into()),
+        };
+        let _ = unavailable
+            .event(Event::LaneExited {
+                lane: Lane::Adaptive,
+                exit,
+            })
+            .await;
+    });
+
+    run.drive(&mut inbox, requested_cancel).await?;
+    sink.admission.send_replace(Admission::Closed);
+    cancel.cancel();
+    while !tasks.is_empty() || !run.verifier.tasks.is_empty() {
+        tokio::select! {
+            Some(arrival) = inbox.recv() => run.arrived(arrival).await?,
+            _ = tasks.join_next(), if !tasks.is_empty() => {},
+            _ = run.verifier.tasks.join_next(), if !run.verifier.tasks.is_empty() => {},
+        }
+    }
+    while let Ok(arrival) = inbox.try_recv() {
+        run.arrived(arrival).await?;
+    }
+    if let Some(primal) = run.controller.snapshot().effective.primal {
+        let artifacts = Arc::clone(&artifacts);
+        tokio::task::spawn_blocking(move || artifacts.publish_best(primal.solution.artifact_id))
+            .await??;
+    }
+    run.apply(Event::FinalizationCompleted, clock.elapsed(), None)
+        .await?;
+    let mut result = run
+        .controller
+        .result()
+        .context("controller finished without a result")?;
+    result.baseline.backend = Some(manifest.baseline.name);
+    let final_status = Status::from_snapshot(run.controller.snapshot());
+    run.journal.finish().await?;
+
+    let root = paths.root.clone();
+    let output = config.output;
+    let result = tokio::task::spawn_blocking(move || {
+        session::write_json(&paths.status(), &final_status)?;
+        let result_path = paths.root.join("result.json");
+        session::write_json(&result_path, &result)?;
+        if let Some(path) = output
+            && path != result_path
+        {
+            session::write_json(&path, &result)?;
+        }
+        Ok::<_, anyhow::Error>(result)
+    })
+    .await??;
+    Ok(RunOutcome { root, result })
+}
+
+struct Running {
+    controller: Controller,
+    journal: Journal,
+    sink: EventSink,
+    snapshots: watch::Sender<SolveSnapshot>,
+    verifier: Verifier,
+    replies: HashMap<ClaimId, oneshot::Sender<ClaimReceipt>>,
+}
+
+impl Running {
+    async fn drive(
+        &mut self,
+        inbox: &mut mpsc::Receiver<Arrival>,
+        cancel: CancellationToken,
+    ) -> Result<()> {
+        let deadline = tokio::time::sleep_until(self.sink.clock.deadline.into());
+        tokio::pin!(deadline);
+        let mut deadline_seen = false;
+        let mut cancel_seen = false;
+        let mut review = None::<usize>;
+        loop {
+            if self.controller.snapshot().provisional.is_some() {
+                let remaining = review.get_or_insert_with(|| {
+                    self.sink.admission.send_replace(Admission::Reviewing);
+                    inbox.len()
+                });
+                if *remaining == 0 && self.controller.can_commit() {
+                    self.apply(Event::CommitDecision, self.sink.clock.elapsed(), None)
+                        .await?;
+                    if self.controller.snapshot().phase == SessionPhase::Finalizing {
+                        return Ok(());
+                    }
+                }
+            } else if review == Some(0) {
+                self.sink.admission.send_replace(Admission::Open);
+                review = None;
+            }
+            tokio::select! {
+                biased;
+                Some(arrival) = inbox.recv() => {
+                    if let Some(remaining) = &mut review {
+                        *remaining = remaining.saturating_sub(1);
+                    }
+                    self.arrived(arrival).await?;
+                }
+                _ = &mut deadline, if !deadline_seen => {
+                    deadline_seen = true;
+                    self.verifier.cancel.cancel();
+                    self.apply(Event::DeadlineReached, self.sink.clock.elapsed(), None).await?;
+                }
+                _ = cancel.cancelled(), if !cancel_seen => {
+                    cancel_seen = true;
+                    self.verifier.cancel.cancel();
+                    self.apply(Event::CancellationRequested, self.sink.clock.elapsed(), None).await?;
+                }
+            }
+        }
+    }
+
+    async fn arrived(&mut self, arrival: Arrival) -> Result<()> {
+        self.apply(arrival.event, arrival.elapsed, arrival.respond)
+            .await
+    }
+
+    async fn apply(
+        &mut self,
+        event: Event,
+        elapsed: u64,
+        respond: Option<oneshot::Sender<ClaimReceipt>>,
+    ) -> Result<()> {
+        let envelope = self.controller.envelope(event, elapsed);
+        let id = ClaimId(envelope.id.0);
+        let effects = self.controller.apply(envelope.clone())?;
+        self.journal.append(envelope, &effects).await?;
+        self.snapshots
+            .send_replace(self.controller.snapshot().clone());
+        if let Some(reply) = respond {
+            self.replies.insert(id, reply);
+        }
+        while let Some(joined) = self.verifier.tasks.try_join_next() {
+            joined.context("verification task failed")?;
+        }
+        for effect in effects {
+            match effect {
+                Effect::VerifySolution { claim_id, solution } => {
+                    self.verifier.start(claim_id, solution, self.sink.clone());
+                }
+                Effect::ClaimChanged {
+                    claim_id,
+                    verification_error,
+                    ..
+                } => {
+                    if let Some(reply) = self.replies.remove(&claim_id) {
+                        let record = self
+                            .controller
+                            .claim(claim_id)
+                            .context("claim response ledger entry")?;
+                        let _ = reply.send(ClaimReceipt {
+                            id: claim_id,
+                            disposition: record.disposition,
+                            trust: record.trust,
+                            detail: record.detail.clone(),
+                            verification_error,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Verifier {
+    model: Arc<Model>,
+    artifacts: Arc<ArtifactStore>,
+    tolerances: Tolerances,
+    cancel: CancellationToken,
+    concurrency: Arc<Semaphore>,
+    tasks: JoinSet<()>,
+}
+
+impl Verifier {
+    fn start(&mut self, claim_id: ClaimId, artifact: ArtifactId, sink: EventSink) {
+        let model = Arc::clone(&self.model);
+        let artifacts = Arc::clone(&self.artifacts);
+        let cancel = self.cancel.clone();
+        let gate = Arc::clone(&self.concurrency);
+        let tolerances = self.tolerances;
+        self.tasks.spawn(async move {
+            let permit = tokio::select! {
+                permit = gate.acquire_owned() => permit.expect("verification semaphore is open"),
+                _ = cancel.cancelled() => return,
+            };
+            let clock = sink.clock;
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let interrupted = || cancel.is_cancelled() || clock.expired();
+                verify_artifact(&model, &artifacts, artifact, tolerances, interrupted)
+            })
+            .await;
+            let result = match result {
+                Ok(Ok(solution)) => VerificationResult::Accepted { solution },
+                Ok(Err(error)) => VerificationResult::Rejected { error },
+                Err(error) => VerificationResult::Rejected {
+                    error: VerificationError::Decode {
+                        message: format!("verification worker: {error}"),
+                    },
+                },
+            };
+            let _ = sink
+                .event(Event::SolutionVerified {
+                    claim_id,
+                    submitted_artifact: artifact,
+                    result,
+                })
+                .await;
+        });
+    }
+}
+
+fn verify_artifact(
+    model: &Model,
+    artifacts: &ArtifactStore,
+    artifact: ArtifactId,
+    tolerances: Tolerances,
+    mut interrupted: impl FnMut() -> bool,
+) -> Result<rift_core::verifier::VerifiedSolution, VerificationError> {
+    let decode = |message: String| VerificationError::Decode { message };
+    if interrupted() {
+        return Err(VerificationError::Interrupted);
+    }
+    let file = File::open(artifacts.path(ArtifactKind::Solution, artifact))
+        .map_err(|error| decode(error.to_string()))?;
+    let solution =
+        serde_json::from_reader(BufReader::new(file)).map_err(|error| decode(error.to_string()))?;
+    let checked = verify_until(model, solution, tolerances, &mut interrupted)?;
+    let quality = checked.quality;
+    let model_id = checked.model_id;
+    let artifact_id = artifacts
+        .store_checked(Solution::dense(checked.values))
+        .map_err(|error| decode(error.to_string()))?;
+    Ok(rift_core::verifier::VerifiedSolution {
+        model_id,
+        artifact_id,
+        quality,
+    })
+}
+
+async fn write_status(
+    path: PathBuf,
+    snapshots: watch::Receiver<SolveSnapshot>,
+    cancel: CancellationToken,
+) {
+    let mut interval = tokio::time::interval(Duration::from_millis(500));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = None;
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => return,
+            _ = interval.tick() => {
+                let status = {
+                    let current = snapshots.borrow();
+                    if last == Some(current.last_event) { continue }
+                    last = Some(current.last_event);
+                    Status::from_snapshot(&current)
+                };
+                let path = path.clone();
+                let result = tokio::task::spawn_blocking(move || session::write_json(&path, &status)).await;
+                if let Ok(Err(error)) = result {
+                    eprintln!("write live status: {error:#}");
+                }
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Status {
+    elapsed_seconds: f64,
+    remaining_seconds: f64,
+    objective_sense: rift_core::model::ObjectiveSense,
+    baseline: LaneView,
+    adaptive: LaneView,
+    snapshot: SolveSnapshot,
+}
+
+#[derive(Serialize)]
+struct LaneView {
+    status: rift_core::state::LaneStatus,
+    primal_bound: Option<rift_core::bounds::Finite>,
+    dual_bound: Option<rift_core::bounds::Finite>,
+    dual_trust: Option<TrustLevel>,
+}
+
+impl From<&LaneState> for LaneView {
+    fn from(lane: &LaneState) -> Self {
+        Self {
+            status: lane.status,
+            primal_bound: lane.primal.map(|p| p.bound.value),
+            dual_bound: lane.dual.map(|d| d.value),
+            dual_trust: lane.dual.map(|d| d.trust),
+        }
+    }
+}
+
+impl Status {
+    fn from_snapshot(snapshot: &SolveSnapshot) -> Self {
+        Self {
+            elapsed_seconds: snapshot.elapsed_ms as f64 / 1_000.0,
+            remaining_seconds: snapshot.remaining_ms as f64 / 1_000.0,
+            objective_sense: snapshot.objective_sense,
+            baseline: (&snapshot.baseline).into(),
+            adaptive: (&snapshot.adaptive).into(),
+            snapshot: snapshot.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cli::Format, framing};
+    use rift_core::{
+        bounds::Finite,
+        claim::TrustPolicy,
+        mps::parse,
+        protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
+        state::ControllerConfig,
+    };
+    use tokio::{io::AsyncWriteExt, net::UnixStream};
+
+    #[tokio::test]
+    async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let model = Arc::new(parse(&b"ROWS\n N OBJ\nCOLUMNS\n x OBJ 3\nENDATA\n"[..])?);
+        let id = SessionId(uuid::Uuid::new_v4());
+        let controller = Controller::new(
+            id,
+            ControllerConfig {
+                model_id: model.id,
+                objective_sense: model.sense,
+                relative_gap_limit: Finite::ZERO,
+                time_limit_ms: 5_000,
+                trust_policy: TrustPolicy::Conservative,
+                tolerances: Tolerances::default(),
+            },
+        )?;
+        let (snapshots, view) = watch::channel(controller.snapshot().clone());
+        let (sender, mut inbox) = mpsc::channel(8);
+        let (admission, _) = watch::channel(Admission::Open);
+        let clock = Clock::start(Duration::from_secs(5));
+        let sink = EventSink {
+            sender,
+            admission,
+            clock,
+        };
+        let cancel = CancellationToken::new();
+        let artifacts = Arc::new(ArtifactStore::new(temp.path(), 1024 * 1024)?);
+        let listener = ReportSocket::bind()?;
+        let mut socket = UnixStream::connect(listener.path()).await?;
+        let ipc_task = tokio::spawn(listener.serve(
+            model.id,
+            Arc::clone(&artifacts),
+            sink.clone(),
+            view,
+            cancel.clone(),
+        ));
+        let mut run = Running {
+            controller,
+            journal: Journal::start(temp.path().join("test.jsonl"), Format::Json),
+            sink,
+            snapshots,
+            verifier: Verifier {
+                model: Arc::clone(&model),
+                artifacts: Arc::clone(&artifacts),
+                tolerances: Tolerances::default(),
+                cancel: cancel.clone(),
+                concurrency: Arc::new(Semaphore::new(1)),
+                tasks: JoinSet::new(),
+            },
+            replies: HashMap::new(),
+        };
+        run.apply(Event::SessionStarted, 0, None).await?;
+        run.apply(
+            Event::LaneStarted {
+                lane: Lane::Adaptive,
+            },
+            0,
+            None,
+        )
+        .await?;
+        let candidate = br#"{"schema_version":1,"format":"named_sparse","values":{"x":4}}"#;
+        let candidate_id = ArtifactId::of(candidate);
+        framing::write(
+            &mut socket,
+            &ReportRequest {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "test-solution".into(),
+                model_id: model.id,
+                operation: ReportOperation::PrimalSolution {
+                    solution_bytes: candidate.len() as u64,
+                },
+            },
+        )
+        .await?;
+        socket.write_all(candidate).await?;
+        let claim = tokio::time::timeout(Duration::from_secs(2), inbox.recv())
+            .await?
+            .context("missing claim from IPC")?;
+        assert_eq!(
+            claim.event,
+            Event::ClaimReceived {
+                lane: Lane::Adaptive,
+                claim: Claim::PrimalSolution {
+                    solution: candidate_id
+                },
+            }
+        );
+        assert_eq!(
+            std::fs::read(artifacts.path(ArtifactKind::Solution, candidate_id))?,
+            candidate
+        );
+        run.arrived(claim).await?;
+        assert!(run.controller.snapshot().effective.primal.is_none());
+        let verified = tokio::time::timeout(Duration::from_secs(2), inbox.recv())
+            .await?
+            .context("missing original-space verification")?;
+        run.arrived(verified).await?;
+        let response: ReportResponse = framing::read(&mut socket)
+            .await?
+            .context("missing IPC reply")?;
+        assert_eq!(response.request_id, "test-solution");
+        assert_eq!(response.trust, Some(TrustLevel::Verified));
+        assert!(response.accepted);
+        let incumbent = run.controller.snapshot().effective.primal.unwrap();
+        assert_eq!(incumbent.bound.value.get(), 12.0);
+        assert_ne!(incumbent.solution.artifact_id, candidate_id);
+        cancel.cancel();
+        ipc_task.await?;
+        run.journal.finish().await
+    }
+}

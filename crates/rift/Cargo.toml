@@ -1,0 +1,32 @@
+[package]
+name = "rift"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+default-run = "rift"
+
+[features]
+test-fixtures = []
+
+[[bin]]
+name = "rift-test-worker"
+path = "tests/support/mock_worker.rs"
+required-features = ["test-fixtures"]
+test = false
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+clap.workspace = true
+directories = "6"
+rift-core = { path = "../rift-core" }
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml = "1"
+uuid.workspace = true

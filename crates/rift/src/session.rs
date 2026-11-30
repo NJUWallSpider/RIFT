@@ -1,0 +1,206 @@
+use crate::{config::SolveConfig, runtime::Clock};
+use anyhow::{Context, Result, ensure};
+use rift_core::{
+    SCHEMA_VERSION, SessionId, model::Model, mps, state::ControllerConfig, verifier::Tolerances,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{DirBuilder, File, Permissions},
+    io::{BufReader, BufWriter, Read, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Debug)]
+pub struct SessionPaths {
+    pub root: PathBuf,
+    pub input: PathBuf,
+    pub baseline: PathBuf,
+    pub adaptive: PathBuf,
+    pub observer: PathBuf,
+    pub workspace: PathBuf,
+    pub artifacts: PathBuf,
+}
+
+impl SessionPaths {
+    pub fn create(data_dir: &Path, id: SessionId) -> Result<Self> {
+        let runs = data_dir.join("runs");
+        DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&runs)?;
+        let root = runs.canonicalize()?.join(id.to_string());
+        DirBuilder::new().mode(0o700).create(&root)?;
+        let paths = Self {
+            input: root.join("input"),
+            baseline: root.join("baseline"),
+            adaptive: root.join("adaptive"),
+            observer: root.join("observer"),
+            workspace: root.join("adaptive").join("workspace"),
+            artifacts: root.join("artifacts"),
+            root,
+        };
+        for path in [
+            &paths.input,
+            &paths.baseline,
+            &paths.adaptive,
+            &paths.observer,
+            &paths.workspace,
+            &paths.artifacts,
+        ] {
+            DirBuilder::new().mode(0o700).create(path)?;
+        }
+        Ok(paths)
+    }
+
+    pub fn model(&self) -> PathBuf {
+        self.input.join("model.mps")
+    }
+
+    pub fn status(&self) -> PathBuf {
+        self.input.join("status.json")
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub schema_version: u32,
+    pub rift_version: String,
+    pub target: String,
+    pub session_id: SessionId,
+    pub controller: ControllerConfig,
+    pub baseline: BaselineManifest,
+    pub resources: ResourceManifest,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BaselineManifest {
+    pub name: String,
+    pub version: String,
+    pub worker_hash: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ResourceManifest {
+    pub threads: u32,
+    pub baseline_threads: u32,
+    pub adaptive_threads: u32,
+    pub memory_mib: u64,
+    pub disk_limit_mib: u64,
+    pub token_limit: Option<u64>,
+    pub enforcement: String,
+}
+
+impl Manifest {
+    pub fn new(
+        session: SessionId,
+        model: &Model,
+        config: &SolveConfig,
+        baseline: BaselineManifest,
+    ) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            rift_version: env!("CARGO_PKG_VERSION").into(),
+            target: if cfg!(target_os = "macos") {
+                format!("{}-apple-darwin", std::env::consts::ARCH)
+            } else {
+                format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
+            },
+            session_id: session,
+            controller: ControllerConfig {
+                model_id: model.id,
+                objective_sense: model.sense,
+                relative_gap_limit: config.gap_limit,
+                time_limit_ms: config.budget.time_limit.as_millis() as u64,
+                trust_policy: config.trust_policy,
+                tolerances: Tolerances::default(),
+            },
+            baseline,
+            resources: ResourceManifest {
+                threads: config.budget.threads,
+                baseline_threads: config.budget.baseline_threads(),
+                adaptive_threads: config.budget.adaptive_threads(),
+                memory_mib: config.budget.memory_bytes >> 20,
+                disk_limit_mib: config.budget.disk_bytes >> 20,
+                token_limit: config.budget.token_limit,
+                enforcement: "best_effort".into(),
+            },
+        }
+    }
+}
+
+pub fn prepare_model(
+    source: &Path,
+    paths: &SessionPaths,
+    disk_budget: u64,
+    clock: Clock,
+    cancelled: &CancellationToken,
+) -> Result<(Model, u64)> {
+    let interrupted = || clock.expired() || cancelled.is_cancelled();
+    let mut source = File::open(source).with_context(|| format!("open {}", source.display()))?;
+    let metadata = source.metadata()?;
+    ensure!(metadata.is_file(), "MPS input must be a regular file");
+    ensure!(
+        metadata.len() <= disk_budget,
+        "frozen model exceeds the session disk budget"
+    );
+    let mut file = NamedTempFile::new_in(&paths.input)?;
+    let mut buffer = vec![0; 256 * 1024];
+    let mut copied = 0_u64;
+    loop {
+        ensure!(!interrupted(), "model preparation interrupted");
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        copied = copied.saturating_add(count as u64);
+        ensure!(
+            copied <= disk_budget,
+            "frozen model exceeds the session disk budget"
+        );
+        file.write_all(&buffer[..count])?;
+    }
+    file.as_file().sync_data()?;
+    file.as_file()
+        .set_permissions(Permissions::from_mode(0o400))?;
+    let frozen = paths.model();
+    file.persist_noclobber(&frozen)?;
+    let model = mps::parse_until(BufReader::new(File::open(frozen)?), interrupted)?;
+    write_json(&paths.input.join("model.meta.json"), &model.metadata())?;
+    Ok((model, copied))
+}
+
+pub fn write_config(paths: &SessionPaths, config: &SolveConfig) -> Result<()> {
+    let effective = toml::to_string_pretty(&config.settings)?;
+    atomic_write(&paths.root.join("config.toml"), |file| {
+        file.write_all(effective.as_bytes())
+    })
+}
+
+pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    atomic_write(path, |file| {
+        serde_json::to_writer_pretty(&mut *file, value)?;
+        file.write_all(b"\n")
+    })
+}
+
+fn atomic_write(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&File>) -> std::io::Result<()>,
+) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temp =
+        NamedTempFile::new_in(parent).with_context(|| format!("write {}", path.display()))?;
+    let mut buffer = BufWriter::new(temp.as_file());
+    write(&mut buffer)?;
+    buffer.flush()?;
+    drop(buffer);
+    temp.as_file().sync_data()?;
+    temp.persist(path)?;
+    Ok(())
+}
