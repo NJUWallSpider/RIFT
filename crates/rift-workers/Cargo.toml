@@ -1,0 +1,38 @@
+[package]
+name = "rift-workers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["highs"]
+highs = []
+scip = []
+gurobi = []
+copt = []
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libloading = "0.9"
+rift-core = { path = "../rift-core" }
+rustix = { workspace = true, features = ["stdio"] }
+serde_json.workspace = true
+signal-hook = "0.4"
+
+[[bin]]
+name = "rift-worker-highs"
+required-features = ["highs"]
+
+[[bin]]
+name = "rift-worker-scip"
+required-features = ["scip"]
+
+[[bin]]
+name = "rift-worker-gurobi"
+required-features = ["gurobi"]
+
+[[bin]]
+name = "rift-worker-copt"
+required-features = ["copt"]

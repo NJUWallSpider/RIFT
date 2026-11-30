@@ -44,6 +44,8 @@ pub struct LaneResult {
     pub primal_bound: Option<Finite>,
     pub dual_bound: Option<Finite>,
     pub native_exit: Option<LaneExit>,
+    #[serde(default)]
+    pub native_status: Option<String>,
 }
 
 impl From<&LaneState> for LaneResult {
@@ -54,6 +56,7 @@ impl From<&LaneState> for LaneResult {
             primal_bound: lane.primal.map(|p| p.bound.value),
             dual_bound: lane.dual.map(|d| d.value),
             native_exit: lane.exit.clone(),
+            native_status: lane.native_status.clone(),
         }
     }
 }

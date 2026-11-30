@@ -95,6 +95,8 @@ pub struct LaneState {
     pub dual: Option<AcceptedBound>,
     pub conclusion: Option<Conclusion>,
     pub exit: Option<LaneExit>,
+    #[serde(default)]
+    pub native_status: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

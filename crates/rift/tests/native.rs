@@ -1,0 +1,214 @@
+use rift_core::{
+    model::ObjectiveSense,
+    mps,
+    protocol::{MAX_CONTROL_FRAME, PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
+    solution::Solution,
+    verifier::{Tolerances, verify},
+};
+use std::{
+    fs,
+    io::{self, BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+const MIP: &str = "\
+NAME NATIVE_MIP
+OBJSENSE
+ MAX
+ROWS
+ N OBJ
+ G BAND
+ L CAP
+ E EMPTY
+COLUMNS
+ m0 'MARKER' 'INTORG'
+ z OBJ 3 BAND 2
+ y OBJ 4 BAND 1
+ m1 'MARKER' 'INTEND'
+ x OBJ 1 BAND 1
+ x CAP 1
+RHS
+ rhs OBJ -7 BAND 2
+ rhs CAP 1.5
+RANGES
+ range BAND 2
+BOUNDS
+ BV b z
+ LI b y 0
+ UI b y 2
+ UP b x 1.5
+ENDATA
+";
+
+const LP: &str = "\
+NAME NATIVE_LP
+OBJSENSE MAX
+ROWS
+ N COST
+ G BAND
+COLUMNS
+ x COST 2 BAND 1
+ y COST -1 BAND 1
+RHS
+ rhs COST -7 BAND 1
+RANGES
+ range BAND 2
+ENDATA
+";
+
+const INFEASIBLE: &str = "\
+NAME NATIVE_INFEASIBLE
+ROWS
+ N OBJ
+ G MUST
+COLUMNS
+ x OBJ 1 MUST 1
+RHS
+ rhs MUST 2
+BOUNDS
+ BV b x
+ENDATA
+";
+
+#[test]
+#[ignore = "requires compiled native workers and installed SDK libraries"]
+fn installed_backends_agree_in_original_model_space() {
+    let worker_dir = std::env::var_os("RIFT_WORKER_DIR").map_or_else(
+        || {
+            Path::new(env!("CARGO_BIN_EXE_rift"))
+                .parent()
+                .unwrap()
+                .to_owned()
+        },
+        PathBuf::from,
+    );
+    let backends =
+        std::env::var("RIFT_TEST_BACKENDS").unwrap_or_else(|_| "highs,scip,gurobi,copt".into());
+    let root = tempfile::tempdir().unwrap();
+    for backend in backends.split(',') {
+        let worker = worker_dir.join(format!("rift-worker-{backend}"));
+        for (name, mps, expected, values) in [
+            ("integer", MIP, 18.0, &[1.0, 2.0, 0.0][..]),
+            ("linear", LP, 13.0, &[3.0, 0.0][..]),
+        ] {
+            let result = solve(&worker, root.path(), name, mps);
+            assert_eq!(result.status, WorkerStatus::Optimal, "{backend}/{name}");
+            assert_eq!(result.bound, Some(expected), "{backend}/{name}");
+            assert_eq!(result.objective, Some(expected), "{backend}/{name}");
+            for (actual, expected) in result.values.iter().zip(values) {
+                assert!(
+                    (actual - expected).abs() <= 1e-6,
+                    "{backend}/{name}: {:?}",
+                    result.values
+                );
+            }
+            let model = mps::parse(mps.as_bytes()).unwrap();
+            assert_eq!(result.values.len(), model.columns.len(), "{backend}/{name}");
+            assert_eq!(model.sense, ObjectiveSense::Maximize);
+            assert_eq!(model.objective_offset, 7.0);
+        }
+        let result = solve(&worker, root.path(), "infeasible", INFEASIBLE);
+        assert_eq!(result.status, WorkerStatus::Infeasible, "{backend}");
+        assert!(result.objective.is_none(), "{backend}");
+    }
+}
+
+struct NativeResult {
+    status: WorkerStatus,
+    bound: Option<f64>,
+    values: Vec<f64>,
+    objective: Option<f64>,
+}
+
+fn solve(worker: &Path, root: &Path, name: &str, input: &str) -> NativeResult {
+    let path = root.join(format!("{name}.mps"));
+    fs::write(&path, input).unwrap();
+    let model = mps::parse(input.as_bytes()).unwrap();
+    let stderr = root.join("worker.stderr");
+    let mut child = Command::new(worker)
+        .current_dir(root)
+        .args(["--model"])
+        .arg(path)
+        .args([
+            "--time-limit",
+            "10",
+            "--threads",
+            "1",
+            "--event-channel",
+            "stdout",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{}: {error}", worker.display()));
+    let mut stream = BufReader::new(child.stdout.take().unwrap());
+    let mut version = None;
+    let mut status = None;
+    let mut bound = None;
+    let mut objective = None;
+    let mut values = vec![];
+    while let Some(message) = frame(&mut stream).unwrap() {
+        match message {
+            WorkerMessage::Version {
+                protocol_version,
+                version: native_version,
+            } => {
+                assert_eq!(protocol_version, PROTOCOL_VERSION);
+                assert!(!native_version.is_empty());
+                version = Some(native_version);
+            }
+            WorkerMessage::Incumbent { solution_bytes } => {
+                let mut bytes = vec![0_u8; solution_bytes as usize];
+                stream.read_exact(&mut bytes).unwrap();
+                let solution: Solution = serde_json::from_slice(&bytes).unwrap();
+                let checked = verify(&model, solution, Tolerances::default())
+                    .unwrap_or_else(|error| panic!("{} {name}: {error}", worker.display()));
+                objective = Some(checked.quality.objective.get());
+                values = checked.values;
+            }
+            WorkerMessage::Finished {
+                status: native_status,
+                bound: native_bound,
+                ..
+            } => {
+                status = Some(native_status);
+                bound = native_bound.map(|number| number.get());
+            }
+            _ => {}
+        }
+    }
+    let exit = child.wait().unwrap();
+    assert!(
+        exit.success(),
+        "{} {name}: {}",
+        worker.display(),
+        fs::read_to_string(stderr).unwrap()
+    );
+    eprintln!(
+        "{} {name}: {}",
+        worker.file_name().unwrap().to_string_lossy(),
+        version.as_deref().unwrap_or("?")
+    );
+    NativeResult {
+        status: status.expect("native terminal status"),
+        bound,
+        values,
+        objective,
+    }
+}
+
+fn frame(stream: &mut impl Read) -> io::Result<Option<WorkerMessage>> {
+    let mut length = [0_u8; 4];
+    if stream.read(&mut length[..1])? == 0 {
+        return Ok(None);
+    }
+    stream.read_exact(&mut length[1..])?;
+    let length = u32::from_be_bytes(length) as usize;
+    assert!((1..=MAX_CONTROL_FRAME).contains(&length));
+    let mut bytes = vec![0; length];
+    stream.read_exact(&mut bytes)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(io::Error::other)
+}

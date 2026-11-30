@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rift", "crates/rift-core"]
+members = ["crates/rift", "crates/rift-core", "crates/rift-workers"]
 resolver = "3"
 
 [workspace.package]

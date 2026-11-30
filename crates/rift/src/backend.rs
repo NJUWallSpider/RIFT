@@ -306,6 +306,10 @@ async fn read_events(
                 native_status: report,
                 bound,
             } => {
+                sink.event(Event::BaselineStatusReported {
+                    native_status: report.clone(),
+                })
+                .await?;
                 if let Some(value) = bound {
                     sink.submit(
                         Lane::Baseline,
@@ -321,7 +325,7 @@ async fn read_events(
                 }
                 let claim = match status {
                     WorkerStatus::Infeasible => Some(Claim::Infeasible { evidence: None }),
-                    WorkerStatus::Unbounded => Some(Claim::Unbounded),
+                    WorkerStatus::Unbounded if incumbent.is_some() => Some(Claim::Unbounded),
                     WorkerStatus::Optimal => {
                         incumbent
                             .zip(bound)

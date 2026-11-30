@@ -204,6 +204,9 @@ impl Controller {
                     state.exit = Some(exit);
                 }
             }
+            Event::BaselineStatusReported { native_status } => {
+                self.snapshot.baseline.native_status = Some(native_status);
+            }
             Event::ResourceSample { usage } => {
                 self.snapshot.resources = usage;
                 self.snapshot.statistics.peak_memory_bytes = self

@@ -81,6 +81,9 @@ pub enum Event {
         lane: Lane,
         exit: LaneExit,
     },
+    BaselineStatusReported {
+        native_status: String,
+    },
     ResourceSample {
         usage: ResourceUsage,
     },
