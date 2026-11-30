@@ -204,8 +204,7 @@ pub struct SandboxDiagnostic {
 enum SandboxFixture {
     #[cfg(target_os = "linux")]
     LinuxTools(PathBuf),
-    #[cfg(target_os = "macos")]
-    MacHighsSource,
+    HighsSource,
     ResearchPackages,
     OpenPackages,
 }
@@ -227,7 +226,10 @@ async fn probe_sandbox_inner(
     let id = SessionId(uuid::Uuid::new_v4());
     let paths = SessionPaths::create(temp.path(), id)?;
     let model_path = paths.model();
-    std::fs::write(&model_path, b"ROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n")?;
+    std::fs::write(
+        &model_path,
+        b"NAME RIFT_PROBE\nROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n",
+    )?;
     #[cfg(test)]
     let (profile, network) = match fixture.as_ref() {
         Some(SandboxFixture::OpenPackages) => ("open", "packages-only"),
@@ -249,10 +251,10 @@ async fn probe_sandbox_inner(
         "--resource-mode",
         "best-effort",
     ];
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(test)]
     let args = args
         .into_iter()
-        .chain(matches!(fixture, Some(SandboxFixture::MacHighsSource)).then_some("--highs-source"));
+        .chain(matches!(fixture, Some(SandboxFixture::HighsSource)).then_some("--highs-source"));
     let args = crate::cli::Cli::try_parse_from(args)?;
     let config = crate::config::Settings::default().resolve(args.solve)?;
     let model = rift_core::mps::parse_path(&model_path)?;
@@ -334,9 +336,8 @@ async fn probe_sandbox_inner(
             Some(SandboxFixture::LinuxTools(unapproved)) => {
                 probe_linux_toolchain(&environment, &client, unapproved).await?;
             }
-            #[cfg(target_os = "macos")]
-            Some(SandboxFixture::MacHighsSource) => {
-                probe_mac_highs_source(&environment, &client).await?;
+            Some(SandboxFixture::HighsSource) => {
+                probe_highs_source(&environment, &client).await?;
             }
             Some(SandboxFixture::ResearchPackages) => {
                 probe_research_packages(&environment, &client).await?;
@@ -375,8 +376,8 @@ async fn probe_sandbox_inner(
     Ok(SandboxDiagnostic { executable_policy })
 }
 
-#[cfg(all(test, target_os = "macos"))]
-async fn probe_mac_highs_source(
+#[cfg(test)]
+async fn probe_highs_source(
     environment: &Environment,
     client: &crate::agent::codex::Client,
 ) -> Result<()> {
@@ -385,6 +386,7 @@ async fn probe_mac_highs_source(
         .as_ref()
         .context("expected the HiGHS source")?;
     let cmake_file = source.path.join("CMakeLists.txt");
+    let model_file = environment.input.join("model.mps");
     environment
         .probe(
             client,
@@ -406,7 +408,9 @@ async fn probe_mac_highs_source(
 cp -R "$1" highs
 chmod -R u+w highs
 printf '\n# sandbox copy\n' >> highs/CMakeLists.txt
-cmake -S highs -B build -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON > configure.log 2>&1 || {
+cmake -S highs -B build \
+    -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF > configure.log 2>&1 || {
     tail -20 configure.log >&2
     exit 1
 }
@@ -415,12 +419,18 @@ cmake --build build --target highs-bin --parallel 2 > build.log 2>&1 || {
     exit 1
 }
 ./build/bin/highs --version
+./build/bin/highs "$2" > solve.log 2>&1 || {
+    tail -12 solve.log >&2
+    exit 1
+}
+grep -Ei 'model status[[:space:]]*:[[:space:]]*optimal' solve.log
 "#,
                 "build-highs",
                 source.path.to_str().context("source path is not UTF-8")?,
+                model_file.to_str().context("model path is not UTF-8")?,
             ],
             true,
-            300_000,
+            600_000,
         )
         .await
 }
@@ -1314,11 +1324,10 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
     #[tokio::test]
-    #[ignore = "requires the pinned Codex binary, Command Line Tools, CMake and the shipped HiGHS source"]
+    #[ignore = "requires the pinned Codex binary, C/C++ toolchain, CMake and the shipped HiGHS source"]
     async fn real_codex_builds_a_writable_copy_of_the_frozen_highs_source() -> Result<()> {
-        probe_sandbox_inner(Some(SandboxFixture::MacHighsSource)).await?;
+        probe_sandbox_inner(Some(SandboxFixture::HighsSource)).await?;
         Ok(())
     }
 
