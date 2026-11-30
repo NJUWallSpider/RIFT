@@ -1,0 +1,96 @@
+use crate::{
+    ArtifactId, ModelId, SCHEMA_VERSION, SessionId,
+    bounds::{Finite, Gap},
+    claim::{TrustLevel, TrustPolicy},
+    event::{Lane, LaneExit},
+    model::ObjectiveSense,
+    state::{
+        LaneState, LaneStatus, SolveSnapshot, SolveStatistics, Termination, TerminationReason,
+    },
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SolveResult {
+    pub schema_version: u32,
+    pub session_id: SessionId,
+    pub model_id: ModelId,
+    pub status: TerminationReason,
+    pub termination: Termination,
+    pub elapsed_seconds: f64,
+    pub cleanup_seconds: f64,
+    pub objective_sense: ObjectiveSense,
+    pub primal_bound: Option<Finite>,
+    pub dual_bound: Option<Finite>,
+    pub relative_gap: Option<Finite>,
+    pub gap: Gap,
+    pub primal_source: Option<Lane>,
+    pub dual_source: Option<Lane>,
+    pub primal_trust: Option<TrustLevel>,
+    pub dual_trust: Option<TrustLevel>,
+    pub optimality_independently_verified: bool,
+    pub trust_agent: bool,
+    pub solution_artifact: Option<String>,
+    pub solution_hash: Option<ArtifactId>,
+    pub baseline: LaneResult,
+    pub adaptive: LaneResult,
+    pub statistics: SolveStatistics,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LaneResult {
+    pub status: LaneStatus,
+    pub backend: Option<String>,
+    pub primal_bound: Option<Finite>,
+    pub dual_bound: Option<Finite>,
+    pub native_exit: Option<LaneExit>,
+}
+
+impl From<&LaneState> for LaneResult {
+    fn from(lane: &LaneState) -> Self {
+        Self {
+            status: lane.status,
+            backend: None,
+            primal_bound: lane.primal.map(|p| p.bound.value),
+            dual_bound: lane.dual.map(|d| d.value),
+            native_exit: lane.exit.clone(),
+        }
+    }
+}
+
+impl SolveResult {
+    pub(crate) fn from_snapshot(snapshot: &SolveSnapshot) -> Option<Self> {
+        let termination = snapshot.termination.clone()?;
+        let effective = snapshot.effective;
+        let primal = effective.primal.map(|p| p.bound);
+        let dual = effective.dual;
+        Some(Self {
+            schema_version: SCHEMA_VERSION,
+            session_id: snapshot.session_id,
+            model_id: snapshot.model_id,
+            status: termination.reason,
+            elapsed_seconds: termination.elapsed_ms as f64 / 1_000.0,
+            cleanup_seconds: snapshot.elapsed_ms.saturating_sub(termination.elapsed_ms) as f64
+                / 1_000.0,
+            termination,
+            objective_sense: snapshot.objective_sense,
+            primal_bound: primal.map(|p| p.value),
+            dual_bound: dual.map(|d| d.value),
+            relative_gap: effective.gap.finite(),
+            gap: effective.gap,
+            primal_source: primal.map(|p| p.source),
+            dual_source: dual.map(|d| d.source),
+            primal_trust: primal.map(|p| p.trust),
+            dual_trust: dual.map(|d| d.trust),
+            optimality_independently_verified: false,
+            trust_agent: snapshot.trust_policy == TrustPolicy::AgentTrusted,
+            solution_artifact: effective
+                .primal
+                .map(|_| "artifacts/solutions/best.json".into()),
+            solution_hash: effective.primal.map(|p| p.solution.artifact_id),
+            baseline: (&snapshot.baseline).into(),
+            adaptive: (&snapshot.adaptive).into(),
+            statistics: snapshot.statistics,
+        })
+    }
+}

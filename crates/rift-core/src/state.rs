@@ -1,0 +1,186 @@
+use crate::{
+    ClaimId, EventId, ModelId, SessionId,
+    bounds::{Finite, Gap},
+    claim::{TrustLevel, TrustPolicy},
+    event::{Lane, LaneExit, LaneExitKind, ResourceUsage, TokenUsage},
+    model::ObjectiveSense,
+    verifier::{Tolerances, VerifiedSolution},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ControllerConfig {
+    pub model_id: ModelId,
+    pub objective_sense: ObjectiveSense,
+    pub relative_gap_limit: Finite,
+    pub time_limit_ms: u64,
+    pub trust_policy: TrustPolicy,
+    pub tolerances: Tolerances,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionPhase {
+    #[default]
+    Preparing,
+    Running,
+    Finalizing,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneStatus {
+    #[default]
+    Starting,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    ResourceLimited,
+}
+
+impl LaneStatus {
+    pub fn has_exited(self) -> bool {
+        !matches!(self, Self::Starting | Self::Running)
+    }
+}
+
+impl From<LaneExitKind> for LaneStatus {
+    fn from(value: LaneExitKind) -> Self {
+        match value {
+            LaneExitKind::Completed => Self::Completed,
+            LaneExitKind::Failed => Self::Failed,
+            LaneExitKind::Cancelled => Self::Cancelled,
+            LaneExitKind::ResourceLimited => Self::ResourceLimited,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AcceptedBound {
+    pub value: Finite,
+    pub source: Lane,
+    pub trust: TrustLevel,
+    pub claim_id: ClaimId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Incumbent {
+    pub bound: AcceptedBound,
+    pub solution: VerifiedSolution,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConclusionKind {
+    Optimal,
+    Infeasible,
+    Unbounded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conclusion {
+    pub kind: ConclusionKind,
+    pub claim_id: ClaimId,
+    pub trust: TrustLevel,
+}
+
+/// Outward-facing lane state in original objective units. Adaptive math is shown
+/// here even when the conservative policy excludes it from effective bounds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaneState {
+    pub status: LaneStatus,
+    pub primal: Option<Incumbent>,
+    pub dual: Option<AcceptedBound>,
+    pub conclusion: Option<Conclusion>,
+    pub exit: Option<LaneExit>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EffectiveBounds {
+    pub primal: Option<Incumbent>,
+    pub dual: Option<AcceptedBound>,
+    pub gap: Gap,
+    pub corrected_dual: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminationReason {
+    Optimal,
+    GapLimit,
+    Infeasible,
+    Unbounded,
+    TimeLimit,
+    ResourceLimit,
+    Inconsistent,
+    Cancelled,
+    Exhausted,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Termination {
+    pub reason: TerminationReason,
+    pub elapsed_ms: u64,
+    pub trust: Option<TrustLevel>,
+    pub supporting_claims: Vec<ClaimId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Termination {
+    pub(crate) fn new(reason: TerminationReason, elapsed_ms: u64) -> Self {
+        Self {
+            reason,
+            elapsed_ms,
+            trust: None,
+            supporting_claims: Vec::new(),
+            detail: None,
+        }
+    }
+
+    pub(crate) fn supported_by(
+        mut self,
+        trust: TrustLevel,
+        claims: impl IntoIterator<Item = ClaimId>,
+    ) -> Self {
+        self.trust = Some(trust);
+        self.supporting_claims.extend(claims);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SolveStatistics {
+    pub accepted_solutions: u64,
+    pub accepted_dual_bounds: u64,
+    pub revoked_claims: u64,
+    pub conflicts: u64,
+    pub adaptive_tokens: u64,
+    pub observer_tokens: u64,
+    pub peak_memory_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SolveSnapshot {
+    pub session_id: SessionId,
+    pub model_id: ModelId,
+    pub objective_sense: ObjectiveSense,
+    pub trust_policy: TrustPolicy,
+    pub phase: SessionPhase,
+    pub baseline: LaneState,
+    pub adaptive: LaneState,
+    pub effective: EffectiveBounds,
+    pub resources: ResourceUsage,
+    pub adaptive_token_usage: TokenUsage,
+    pub observer_token_usage: TokenUsage,
+    pub statistics: SolveStatistics,
+    pub elapsed_ms: u64,
+    pub remaining_ms: u64,
+    pub last_event: EventId,
+    pub pending_verifications: usize,
+    pub provisional: Option<Termination>,
+    pub termination: Option<Termination>,
+}

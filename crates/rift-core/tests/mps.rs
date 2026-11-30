@@ -1,0 +1,222 @@
+use rift_core::{
+    ModelId,
+    model::{Model, ObjectiveSense, VariableKind},
+    mps::{MpsError, parse, parse_until},
+};
+
+fn model(input: &str) -> Model {
+    parse(input.as_bytes()).expect("valid MPS")
+}
+
+#[test]
+fn parses_original_matrix_and_named_maximization_objective() {
+    let input = "\
+NAME test FREE
+OBJNAME cost
+OBJSENSE
+ MAX
+ROWS
+ N ignored
+ N cost
+ E eq_negative
+ E eq_positive
+ L limit
+ G floor
+ E empty
+COLUMNS
+ z ignored 111 cost 2.5D+1
+ z eq_negative 2 eq_positive 5
+ a eq_negative 1 limit -7
+ z eq_negative 3 limit 1e-25
+ z floor 4
+ zero
+ a cost -7
+RHS
+ group cost -3.5 eq_negative 10
+ group eq_positive 10 limit 10
+ group floor -2
+RANGES
+ group eq_negative -2 eq_positive 3
+ group limit -4 floor -1
+BOUNDS
+ FR group z
+ENDATA
+";
+    let model = model(input);
+    assert_eq!(model.id, ModelId::of(input.as_bytes()));
+    assert_eq!(model.name.as_ref(), "test");
+    assert_eq!(model.sense, ObjectiveSense::Maximize);
+    assert_eq!(model.objective_offset, 3.5);
+    assert_eq!(model.objective, [25.0, -7.0, 0.0]);
+    assert_eq!(model.metadata().column_order, ["z", "a", "zero"]);
+    let bounds: Vec<_> = model
+        .rows
+        .iter()
+        .map(|row| (row.lower, row.upper))
+        .collect();
+    assert_eq!(
+        bounds,
+        [
+            (8.0, 10.0),
+            (10.0, 13.0),
+            (6.0, 10.0),
+            (-2.0, -1.0),
+            (0.0, 0.0)
+        ]
+    );
+    assert_eq!(model.matrix.offsets, [0, 2, 3, 5, 6, 6]);
+    assert_eq!(model.matrix.indices, [0, 1, 0, 0, 1, 0]);
+    assert_eq!(model.matrix.values, [5.0, 1.0, 5.0, 1e-25, -7.0, 4.0]);
+}
+
+#[test]
+fn parses_fixed_cards_with_spaces_and_empty_group_field() {
+    let card = |name: &str, r1: &str, v1: &str, r2: &str, v2: &str| {
+        format!("    {name:<8}  {r1:<8}  {v1:>12}   {r2:<8}  {v2:>12}\n")
+    };
+    let input = [
+        "NAME FIXED\nROWS\n N  MY COST\n L  MY ROW\nCOLUMNS\n".to_owned(),
+        card("col one", "MY COST", "2", "MY ROW", "5"),
+        "RHS\n".into(),
+        card("", "MY ROW", "7", "MY COST", "-3"),
+        "BOUNDS\n FR           col one\nENDATA\n".into(),
+    ]
+    .concat();
+    let model = model(&input);
+    assert_eq!(model.metadata().column_order, ["col one"]);
+    assert_eq!(&*model.rows[0].name, "MY ROW");
+    assert_eq!(model.rows[0].upper, 7.0);
+    assert_eq!(model.matrix.values, [5.0]);
+    assert_eq!(model.objective, [2.0]);
+    assert_eq!(model.objective_offset, 3.0);
+    assert_eq!(model.columns[0].lower, f64::NEG_INFINITY);
+}
+
+#[test]
+fn integer_defaults_and_explicit_bound_types() {
+    let model = model(
+        "\
+ROWS
+ N obj
+COLUMNS
+ mark0 'MARKER' 'INTORG'
+ implicit obj 1
+ lower_only obj 1
+ mark1 'MARKER' 'INTEND'
+ plain obj 1
+ free obj 1
+ minus obj 1
+ plus obj 1
+ fixed obj 1
+ binary obj 1
+ ints obj 1
+ negative obj 1
+BOUNDS
+ LO b lower_only 2
+ FR b free
+ MI b minus
+ PL b plus
+ FX b fixed 3
+ BV b binary
+ LI b ints -2
+ UI b ints 5
+ UP b negative -1
+ENDATA",
+    );
+    let bounds: Vec<_> = model
+        .columns
+        .iter()
+        .map(|col| (col.lower, col.upper, col.kind))
+        .collect();
+    use VariableKind::{Continuous as C, Integer as I};
+    let inf = f64::INFINITY;
+    assert_eq!(
+        bounds,
+        [
+            (0.0, 1.0, I),
+            (2.0, inf, I),
+            (0.0, inf, C),
+            (-inf, inf, C),
+            (-inf, inf, C),
+            (0.0, inf, C),
+            (3.0, 3.0, C),
+            (0.0, 1.0, I),
+            (-2.0, 5.0, I),
+            (-inf, -1.0, C),
+        ]
+    );
+}
+
+#[test]
+fn handles_zero_variables_and_cancelling_duplicates() {
+    let empty = model("NAME Z\nROWS\n E empty\nCOLUMNS\nENDATA\n");
+    assert!(empty.columns.is_empty());
+    assert_eq!(empty.matrix.offsets, [0, 0]);
+    let model = model(
+        "ROWS\n N cost\n E row\nCOLUMNS\n x cost 1e16 row 8\n y row 0\n x cost 1 row -8\n x cost -1e16\nENDATA",
+    );
+    assert_eq!(model.metadata().column_order, ["x", "y"]);
+    assert_eq!(model.matrix.offsets, [0, 0]);
+    assert_eq!(model.objective, [1.0, 0.0]);
+}
+
+#[test]
+fn rejects_unsupported_and_ambiguous_models() {
+    let prefix = "ROWS\n N obj\n L r\nCOLUMNS\n x obj 0 r 1\n";
+    for section in [
+        "SOS\n",
+        "QCMATRIX r\n",
+        "INDICATORS\n",
+        "GENCONS\n",
+        "BOUNDS\n SC b x 3\n",
+        "BOUNDS\n SI b x 3\n",
+        "RHS\n a obj 0\n b r 1\n",
+        "RANGES\n a r 0\n b r 1\n",
+        "BOUNDS\n LO a x 0\n UP b x 1\n",
+    ] {
+        let input = format!("{prefix}{section}ENDATA\n");
+        assert!(
+            matches!(parse(input.as_bytes()), Err(MpsError::Unsupported { .. })),
+            "{input}"
+        );
+    }
+    assert!(matches!(
+        parse(&b"ROWS\n N obj 1 1 0 0\nCOLUMNS\nENDATA\n"[..]),
+        Err(MpsError::Unsupported { .. })
+    ));
+}
+
+#[test]
+fn rejects_invalid_references_syntax_and_numbers() {
+    for input in [
+        "ROWS\n N o\nCOLUMNS\n x bad 1\nENDATA",
+        "ROWS\n N o\nCOLUMNS\n x o 1\nBOUNDS\n BV B bad\nENDATA",
+        "ROWS\n N o\nCOLUMNS\n m 'MARKER' 'INTORG'\n x o 1\nENDATA",
+        "ROWS\n N o\nCOLUMNS\n x o 1\nRHS\n b bad 1\nENDATA",
+        "OBJNAME missing\nROWS\n N o\nCOLUMNS\nENDATA",
+        "ROWS\n N o\nCOLUMNS\n x o 1\n",
+        "ROWS\n N o\nCOLUMNS\n x o 1\nENDATA\nROWS\n",
+        "ROWS\n N o\nCOLUMNS\n x o 1e308\n x o 1e308\nENDATA",
+        "ROWS\n G r\nCOLUMNS\n x r 1\nRHS\n b r 1e308\nRANGES\n b r 1e308\nENDATA",
+    ] {
+        assert!(
+            matches!(parse(input.as_bytes()), Err(MpsError::Invalid { .. })),
+            "{input}"
+        );
+    }
+    for value in ["nan", "inf", "1e310", "xyz", "1e-9999", "12d"] {
+        let text = format!("ROWS\n N o\nCOLUMNS\n x o {value}\nENDATA");
+        assert!(
+            matches!(parse(text.as_bytes()), Err(MpsError::Invalid { .. })),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn parsing_can_be_interrupted() {
+    assert!(matches!(
+        parse_until(&b"NAME X\n"[..], || true),
+        Err(MpsError::Interrupted)
+    ));
+}

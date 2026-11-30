@@ -1,0 +1,111 @@
+use crate::{ArtifactId, ClaimId, EventId, SessionId, claim::Claim, verifier::VerificationResult};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lane {
+    Baseline,
+    Adaptive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneExitKind {
+    Completed,
+    Failed,
+    Cancelled,
+    ResourceLimited,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaneExit {
+    pub kind: LaneExitKind,
+    pub native_status: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    Adaptive,
+    Observer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub cached_input: u64,
+    pub output: u64,
+    pub reasoning: Option<u64>,
+}
+
+impl TokenUsage {
+    pub fn total(self) -> u64 {
+        self.input.saturating_add(self.output)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProcessUsage {
+    pub cpu_percent: Option<crate::bounds::Finite>,
+    pub memory_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ResourceUsage {
+    pub baseline: ProcessUsage,
+    pub adaptive: ProcessUsage,
+    pub observer: ProcessUsage,
+    pub controller: ProcessUsage,
+    pub memory_bytes: u64,
+    pub disk_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    SessionStarted,
+    LaneStarted {
+        lane: Lane,
+    },
+    ClaimReceived {
+        lane: Lane,
+        claim: Claim,
+    },
+    SolutionVerified {
+        claim_id: ClaimId,
+        submitted_artifact: ArtifactId,
+        result: VerificationResult,
+    },
+    LaneExited {
+        lane: Lane,
+        exit: LaneExit,
+    },
+    ResourceSample {
+        usage: ResourceUsage,
+    },
+    TokenUsageUpdated {
+        agent: AgentKind,
+        usage: TokenUsage,
+    },
+    DeadlineReached,
+    CancellationRequested,
+    ResourceLimitReached {
+        detail: String,
+    },
+    RuntimeFailed {
+        detail: String,
+    },
+    /// Emitted after draining the events already queued at the provisional decision.
+    CommitDecision,
+    FinalizationCompleted,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventEnvelope {
+    pub id: EventId,
+    pub session_id: SessionId,
+    pub elapsed_ms: u64,
+    #[serde(flatten)]
+    pub event: Event,
+}
