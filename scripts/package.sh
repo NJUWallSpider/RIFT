@@ -41,8 +41,17 @@ mkdir -p "$stage/bin" "$stage/lib"
 install -m 755 "$bin_dir/rift" "$bin_dir/rift-worker-highs" "$highs_build/bin/highs" "$stage/bin/"
 install -m 755 "$highs_build/lib/libhighs.$extension" "$stage/lib/$soname"
 ln -s "$soname" "$stage/lib/libhighs.$extension"
+source_dir="$stage/share/rift/highs-source"
+mkdir -p "$source_dir"
+COPYFILE_DISABLE=1 tar -C "$highs" --exclude=.git --exclude=.DS_Store --exclude=build --exclude=_build -cf - . |
+    tar -xf - -C "$source_dir"
+wheel_cache=${RIFT_WHEEL_CACHE:-"$build_root/rift-wheel-cache"}
+wheelhouse=$(python3 scripts/prepare-wheelhouse.py "$host" "$stage/share/rift/wheelhouse" "$wheel_cache")
+"$stage/bin/rift" package index "$wheelhouse" > "$wheelhouse/packages.lock"
 cp -R prompts schemas "$stage/"
 cp LICENSE THIRD_PARTY_NOTICES README.md "$stage/"
+printf '\nThe bundled Python wheels retain their original PyPI license files and metadata.\nWheel filenames and SHA-256 digests are in %s.\n' \
+    "${wheelhouse#"$stage/"}/pypi.sha256" >> "$stage/THIRD_PARTY_NOTICES"
 bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
 "$cargo" metadata --format-version=1 --locked --filter-platform "$host" |
     python3 scripts/third-party-notices.py "$stage" "$highs"

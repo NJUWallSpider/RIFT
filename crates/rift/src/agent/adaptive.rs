@@ -127,7 +127,9 @@ impl Adaptive {
                     "report_transport": if cfg!(target_os = "linux") { "linux_mailbox_to_unix" } else { "unix" },
                     "allowed_backends": self.environment.allowed_backends,
                     "wheelhouse": self.environment.wheelhouse.is_some(),
-                    "highs_source_hash": self.environment.highs_source_hash,
+                    "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
+                    "highs_source_hash": self.environment.highs_source.as_ref().map(|source| &source.hash),
+                    "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
             let resumed = if let Some(thread) = &state.thread {
@@ -314,8 +316,8 @@ impl Adaptive {
                 "package_policy": config.settings.adaptive.packages,
                 "backend_policy": config.settings.adaptive.backends,
             "allowed_backends": self.environment.allowed_backends,
-            "wheelhouse_path": self.environment.wheelhouse,
-            "highs_source_path": self.environment.highs_source,
+            "wheelhouse_path": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.path),
+            "highs_source_path": self.environment.highs_source.as_ref().map(|source| &source.path),
                 "cpu_threads": config.budget.adaptive_threads(), "memory_bytes": config.budget.memory_bytes,
                 "remaining_seconds": self.sink.clock.remaining().as_secs_f64(),
                 "trust_policy": config.trust_policy,

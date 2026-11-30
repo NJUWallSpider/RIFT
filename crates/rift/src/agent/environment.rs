@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
 pub const PROFILE: &str = "rift-session";
 const SOLVERS: [(&str, &str, &str, &str); 6] = [
@@ -54,9 +55,8 @@ pub struct Environment {
     pub report: PathBuf,
     pub input: PathBuf,
     pub allowed_backends: Vec<String>,
-    pub highs_source: Option<PathBuf>,
-    pub highs_source_hash: Option<String>,
-    pub wheelhouse: Option<PathBuf>,
+    pub highs_source: Option<HighsSource>,
+    pub wheelhouse: Option<Wheelhouse>,
     access: BTreeMap<String, &'static str>,
     environment: BTreeMap<String, String>,
     online: bool,
@@ -66,12 +66,24 @@ pub struct Environment {
     root: PathBuf,
 }
 
+pub struct HighsSource {
+    pub path: PathBuf,
+    pub hash: String,
+    pub version: Option<String>,
+}
+
+pub struct Wheelhouse {
+    pub path: PathBuf,
+    pub hash: String,
+}
+
 impl Environment {
     pub fn adaptive(
         paths: &SessionPaths,
         config: &SolveConfig,
         model: ModelId,
         socket: &Path,
+        cancel: &CancellationToken,
     ) -> Result<Self> {
         let root = paths.root.join("tools");
         let bin = root.join("bin");
@@ -170,8 +182,11 @@ impl Environment {
             environment.insert(name.into(), config.budget.adaptive_threads().to_string());
         }
         let allowed_backends = install_solver_tools(config, &bin, &mut access)?;
-        let wheelhouse = install_wheelhouse(config, &root, &mut environment)?;
-        let (highs_source, highs_source_hash) = prepare_source(paths, config, &mut access)?;
+        let wheelhouse = install_wheelhouse(config, &root, &mut environment, cancel)?;
+        let highs_source = prepare_source(paths, config, cancel)?;
+        if let Some(source) = &highs_source {
+            access.insert(string(&source.path)?, "read");
+        }
         #[cfg(target_os = "linux")]
         {
             let readable = readable_paths(&access);
@@ -183,7 +198,6 @@ impl Environment {
             input: paths.input.clone(),
             allowed_backends,
             highs_source,
-            highs_source_hash,
             wheelhouse,
             access,
             environment,
@@ -465,7 +479,8 @@ fn install_wheelhouse(
     config: &SolveConfig,
     tools: &Path,
     environment: &mut BTreeMap<String, String>,
-) -> Result<Option<PathBuf>> {
+    cancel: &CancellationToken,
+) -> Result<Option<Wheelhouse>> {
     let packages = config.settings.adaptive.packages;
     environment.insert(
         "RIFT_PACKAGE_POLICY".into(),
@@ -489,47 +504,137 @@ fn install_wheelhouse(
         Some(path) => PathBuf::from(path),
         None => {
             let path = crate::config::data_dir()?.join("wheelhouse");
-            if !path.is_dir() {
+            if path.is_dir() {
+                path
+            } else if let Some(bundled) = bundled_wheelhouse(cancel)? {
+                bundled
+            } else {
                 return Ok(None);
             }
-            path
         }
     };
     let wheelhouse = tools.join("wheelhouse");
-    crate::package::freeze(
+    let hash = crate::package::freeze(
         &candidate,
         &wheelhouse,
         &config.settings.adaptive.backends,
         config.settings.solver.backend,
+        cancel,
     )?;
     environment.insert("PIP_FIND_LINKS".into(), string(&wheelhouse)?);
     environment.insert("RIFT_PACKAGE_REPOSITORY".into(), string(&wheelhouse)?);
-    Ok(Some(wheelhouse))
+    Ok(Some(Wheelhouse {
+        path: wheelhouse,
+        hash,
+    }))
+}
+
+fn bundled_wheelhouse(cancel: &CancellationToken) -> Result<Option<PathBuf>> {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    let root = release_assets()?.join("wheelhouse");
+    if !root.is_dir() || !Path::new("/usr/bin/python3").is_file() {
+        return Ok(None);
+    }
+    let mut child = std::process::Command::new("/usr/bin/python3")
+        .args([
+            "-I",
+            "-S",
+            "-c",
+            "import sys; print('cp%d%d' % sys.version_info[:2])",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while child.try_wait()?.is_none() {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output()?;
+    let tag = String::from_utf8(output.stdout)?;
+    let directory = root.join(tag.trim());
+    Ok((output.status.success() && directory.join("packages.lock").is_file()).then_some(directory))
 }
 
 fn prepare_source(
     paths: &SessionPaths,
     config: &SolveConfig,
-    access: &mut BTreeMap<String, &'static str>,
-) -> Result<(Option<PathBuf>, Option<String>)> {
+    cancel: &CancellationToken,
+) -> Result<Option<HighsSource>> {
     if !config.settings.adaptive.highs_source {
-        return Ok((None, None));
+        return Ok(None);
     }
-    let source = std::env::var_os("RIFT_HIGHS_SOURCE")
-        .map(PathBuf::from)
-        .context("--highs-source needs a HiGHS source tree in RIFT_HIGHS_SOURCE")?;
+    let source = match std::env::var_os("RIFT_HIGHS_SOURCE") {
+        Some(path) => PathBuf::from(path),
+        None => release_assets()?.join("highs-source"),
+    };
+    anyhow::ensure!(
+        source.is_dir(),
+        "HiGHS source is unavailable at {}. Set RIFT_HIGHS_SOURCE to a source tree",
+        source.display()
+    );
+    let source = source.canonicalize()?;
     let target = paths.root.join("references").join("highs-source");
+    anyhow::ensure!(
+        !target.starts_with(&source),
+        "HiGHS source contains its session destination"
+    );
     fs::create_dir_all(&target)?;
     let mut hash = blake3::Hasher::new();
-    copy_source(&source, &source, &target, &mut hash)?;
-    access.insert(string(&target)?, "read");
-    Ok((Some(target), Some(hash.finalize().to_hex().to_string())))
+    copy_source(&source, &source, &target, &mut hash, cancel)?;
+    Ok(Some(HighsSource {
+        version: highs_version(&target),
+        path: target,
+        hash: hash.finalize().to_hex().to_string(),
+    }))
 }
 
-fn copy_source(root: &Path, source: &Path, target: &Path, hash: &mut blake3::Hasher) -> Result<()> {
+fn highs_version(source: &Path) -> Option<String> {
+    let text = fs::read_to_string(source.join("Version.txt")).ok()?;
+    let mut parts = Vec::with_capacity(3);
+    for prefix in ["HIGHS_MAJOR=", "HIGHS_MINOR=", "HIGHS_PATCH="] {
+        let part = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(prefix))?;
+        let number: u32 = part.parse().ok()?;
+        parts.push(number.to_string());
+    }
+    Some(parts.join("."))
+}
+
+fn release_assets() -> Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let prefix = executable
+        .parent()
+        .and_then(Path::parent)
+        .context("find the RIFT installation prefix")?;
+    Ok(prefix.join("share/rift"))
+}
+
+fn copy_source(
+    root: &Path,
+    source: &Path,
+    target: &Path,
+    hash: &mut blake3::Hasher,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    use std::io::{Read, Write};
     let mut files = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
     files.sort_by_key(std::fs::DirEntry::file_name);
     for file in files {
+        anyhow::ensure!(
+            !cancel.is_cancelled(),
+            "HiGHS source preparation interrupted"
+        );
         let meta = file.file_type()?;
         let path = file.path();
         let name = file.file_name();
@@ -542,16 +647,35 @@ fn copy_source(root: &Path, source: &Path, target: &Path, hash: &mut blake3::Has
         let destination = target.join(path.strip_prefix(root)?);
         if meta.is_dir() {
             fs::create_dir(&destination)?;
-            copy_source(root, &path, target, hash)?;
+            copy_source(root, &path, target, hash, cancel)?;
         } else if meta.is_file() {
-            let contents = fs::read(&path)?;
+            let mut input = fs::File::open(&path)?;
+            let metadata = input.metadata()?;
+            let mut output = fs::File::create(&destination)?;
             let key = string(path.strip_prefix(root)?)?;
             hash.update(&(key.len() as u64).to_le_bytes());
             hash.update(key.as_bytes());
-            hash.update(&(contents.len() as u64).to_le_bytes());
-            hash.update(&contents);
-            fs::write(&destination, contents)?;
-            fs::set_permissions(destination, Permissions::from_mode(0o400))?;
+            hash.update(&metadata.len().to_le_bytes());
+            let mut buffer = [0u8; 64 * 1024];
+            let mut remaining = metadata.len();
+            while remaining != 0 {
+                anyhow::ensure!(
+                    !cancel.is_cancelled(),
+                    "HiGHS source preparation interrupted"
+                );
+                let length = remaining.min(buffer.len() as u64) as usize;
+                input.read_exact(&mut buffer[..length])?;
+                hash.update(&buffer[..length]);
+                output.write_all(&buffer[..length])?;
+                remaining -= length as u64;
+            }
+            anyhow::ensure!(
+                input.read(&mut buffer[..1])? == 0,
+                "HiGHS source changed during preparation"
+            );
+            output.set_permissions(Permissions::from_mode(
+                0o400 | metadata.permissions().mode() & 0o100,
+            ))?;
         }
     }
     Ok(())

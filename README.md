@@ -65,13 +65,20 @@ paused. Noninteractive replay prints the rebuilt JSON result.
 | `open` | Installed open-source backends | Offline |
 | `performance` | Installed, authorized backends | Configured by the user |
 
-`--agent-backends` also accepts a comma-separated allowlist. Set
-`RIFT_HIGHS_SOURCE` to a HiGHS source tree and use `--highs-source` to expose a
-hashed read-only copy. RIFT freezes approved wheels from `packages.lock` in
-the per-user RIFT `wheelhouse` directory or a directory set by `RIFT_WHEELHOUSE`.
-`--network packages-only` uses that catalog through `rift package install`
-with public network access disabled. Prepare each catalog for the OS and
-Python version used by the adaptive workspace.
+`--agent-backends` also accepts a comma-separated allowlist. `--highs-source`
+freezes the bundled HiGHS sources into a read-only session reference. Set
+`RIFT_HIGHS_SOURCE` to use a different source tree. The manifest records the
+source version and hash.
+
+The release includes a locked offline wheelhouse for system CPython 3.9 on
+Apple Silicon macOS and CPython 3.12 on x86-64 GNU/Linux. RIFT selects the catalog
+for the system Python version and freezes the wheels authorized for that session.
+The manifest records the effective catalog hash. `rift package install` installs
+the requested package and its dependencies from those approved, hash-checked
+wheels. `--network packages-only` keeps public network access disabled.
+
+To use another Python version or package set, put a platform-compatible wheelhouse
+in the per-user RIFT `wheelhouse` directory or set `RIFT_WHEELHOUSE` to its path.
 
 ```sh
 python3 -m pip download --only-binary=:all: --dest /path/to/wheelhouse mpmath==1.3.0
@@ -146,6 +153,8 @@ cargo test --locked --workspace --all-features
 bash scripts/package.sh /path/to/HiGHS-1.15.1
 ```
 
-The archive under `dist` contains `rift`, the bundled HiGHS worker and CLI,
-its shared library, prompts, schemas and license notices. Build the optional
-workers separately for the SDKs you have installed. [HiGHS source release](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)
+The archive under `dist` contains `rift`, the HiGHS worker, CLI, library and
+source, the platform wheelhouse, prompts, schemas and license notices.
+Packaging fetches the pinned PyPI wheels and verifies their SHA-256 digests.
+Set `RIFT_WHEEL_CACHE` to reuse a populated cache. Build the optional workers
+separately for the SDKs you have installed. [HiGHS source release](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)

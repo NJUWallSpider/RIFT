@@ -259,7 +259,7 @@ pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
         socket.path().to_owned(),
         config.budget.disk_bytes,
     )?;
-    let environment = Environment::adaptive(&paths, &config, model.id, socket.path())?;
+    let environment = Environment::adaptive(&paths, &config, model.id, socket.path(), &cancel)?;
     std::fs::copy(&environment.report, &misplaced_tool)?;
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts, 1 << 20)?);
     let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
@@ -491,11 +491,30 @@ pub async fn solve(
             let prepared = {
                 let paths = paths.clone();
                 let config = Arc::clone(&config);
+                let prepare_cancel = cancel.clone();
                 tokio::task::spawn_blocking(move || {
-                    Environment::adaptive(&paths, &config, model, &socket_path)
+                    Environment::adaptive(&paths, &config, model, &socket_path, &prepare_cancel)
                 })
                 .await
             };
+            if cancel.is_cancelled() {
+                let kind = if resources.control(Role::Adaptive).limited() {
+                    LaneExitKind::ResourceLimited
+                } else {
+                    LaneExitKind::Cancelled
+                };
+                let _ = sink
+                    .event(Event::LaneExited {
+                        lane: Lane::Adaptive,
+                        exit: LaneExit {
+                            kind,
+                            native_status: None,
+                            detail: None,
+                        },
+                    })
+                    .await;
+                return;
+            }
             match prepared {
                 Ok(Ok(environment)) => {
                     Adaptive {

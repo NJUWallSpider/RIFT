@@ -44,6 +44,18 @@ jobs:
           release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
           RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR="$release/bin" \
             cargo test --locked -p rift --test native -- --ignored --nocapture
+      - name: Check bundled HiGHS sources and offline wheel dependencies
+        run: |
+          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
+          test -f "$release/share/rift/highs-source/CMakeLists.txt"
+          mkdir "$RUNNER_TEMP/rift-wheel-test"
+          cd "$RUNNER_TEMP/rift-wheel-test"
+          python_tag=$(/usr/bin/python3 -c "import sys; print('cp%d%d' % sys.version_info[:2])")
+          export RIFT_PACKAGE_POLICY=offline
+          export RIFT_PACKAGE_REPOSITORY="$release/share/rift/wheelhouse/$python_tag"
+          test -f "$RIFT_PACKAGE_REPOSITORY/packages.lock"
+          PATH=/usr/bin:/bin "$release/bin/rift" package install ortools
+          PYTHONPATH=.rift-python /usr/bin/python3 -c 'from ortools.sat.python import cp_model; import pandas; assert cp_model.CpModel()'
       - name: Probe macOS filesystem and network isolation
         if: runner.os == 'macOS'
         run: |
