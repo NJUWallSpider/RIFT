@@ -52,6 +52,21 @@ fn main() -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_secs(100));
             (WorkerStatus::Limit, None)
         }
+        "bound_hold" => {
+            send(
+                &mut stdout,
+                WorkerMessage::DualBound {
+                    value: 4.0.try_into()?,
+                },
+            )?;
+            std::thread::sleep(Duration::from_secs(100));
+            (WorkerStatus::Limit, None)
+        }
+        "incumbent_hold" => {
+            incumbent(&mut stdout, 4.0)?;
+            std::thread::sleep(Duration::from_secs(100));
+            (WorkerStatus::Limit, None)
+        }
         "cross" => {
             incumbent(&mut stdout, 4.0)?;
             (WorkerStatus::Optimal, Some(5.0))

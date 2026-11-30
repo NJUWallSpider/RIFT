@@ -108,6 +108,7 @@ impl Controller {
             resources: Default::default(),
             adaptive_token_usage: Default::default(),
             observer_token_usage: Default::default(),
+            adaptive_model: None,
             statistics: Default::default(),
             elapsed_ms: 0,
             remaining_ms: config.time_limit_ms,
@@ -230,6 +231,9 @@ impl Controller {
                     *previous = usage;
                     *count = usage.total();
                 }
+            }
+            Event::AdaptiveModelSelected { model } => {
+                self.snapshot.adaptive_model = Some(model);
             }
             Event::DeadlineReached => {}
             Event::CancellationRequested => {

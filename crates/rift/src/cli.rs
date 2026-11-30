@@ -21,6 +21,15 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     Solve(Box<SolveArgs>),
+    /// Sign in using Codex's official authentication flow.
+    Login {
+        #[arg(long, conflicts_with = "device_auth")]
+        with_api_key: bool,
+        #[arg(long)]
+        device_auth: bool,
+    },
+    /// Sign out of RIFT's Codex profile.
+    Logout,
     /// Check a solution independently against an original MPS model.
     Verify {
         model: PathBuf,

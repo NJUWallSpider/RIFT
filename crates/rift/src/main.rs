@@ -1,3 +1,4 @@
+mod agent;
 mod artifact;
 mod backend;
 mod cli;
@@ -37,6 +38,20 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
         Some(Command::Solve(args)) => solve(*args).await,
+        Some(Command::Login {
+            with_api_key,
+            device_auth,
+        }) => {
+            agent::auth::Installation::locate()
+                .await?
+                .login(with_api_key, device_auth)
+                .await?;
+            Ok(0)
+        }
+        Some(Command::Logout) => {
+            agent::auth::Installation::locate().await?.logout().await?;
+            Ok(0)
+        }
         Some(Command::Verify { model, solution }) => verify_solution(&model, &solution),
         Some(Command::Replay { session_directory }) => {
             println!(
@@ -60,6 +75,17 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 std::env::consts::ARCH,
                 std::env::consts::OS
             );
+            match agent::auth::Installation::locate().await {
+                Ok(codex) => {
+                    println!("Codex          {}", codex.version);
+                    let auth = codex.authenticated().await.unwrap_or(false);
+                    println!(
+                        "Authentication {}",
+                        if auth { "authenticated" } else { "required" }
+                    );
+                }
+                Err(error) => println!("Codex          {error:#}"),
+            }
             print_backends().await;
             for (name, command) in [("Python", "python3"), ("C++ compiler", "clang++")] {
                 let available = backend::find_executable(command, std::iter::empty()).is_some();
@@ -96,10 +122,15 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         "hard CPU and memory enforcement is unavailable"
     );
     let worker = backend::Worker::probe(config.settings.solver.backend).await?;
+    let codex = agent::auth::Installation::locate().await?;
+    codex.require_login(config.settings.ui.enabled).await?;
+    if config.settings.solver.trust_agent {
+        codex.announce_trust_policy()?;
+    }
     let format = config.format;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
-    let outcome = runtime::solve(config, worker, requested_cancel).await;
+    let outcome = runtime::solve(config, worker, codex, requested_cancel).await;
     signal.abort();
     let outcome = outcome?;
     match format {

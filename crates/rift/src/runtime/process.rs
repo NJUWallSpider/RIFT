@@ -1,7 +1,14 @@
 use anyhow::{Context, Result};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{path::Path, process::ExitStatus, time::Duration};
-use tokio::process::{Child, Command};
+use std::{
+    path::Path,
+    process::{ExitStatus, Stdio},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+};
 
 pub const GRACE: Duration = Duration::from_millis(900);
 
@@ -61,4 +68,43 @@ impl Drop for ManagedProcess {
     fn drop(&mut self) {
         self.cleanup_remaining();
     }
+}
+
+pub async fn capture(
+    mut command: Command,
+    deadline: Duration,
+) -> Result<(ExitStatus, String, String)> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut process = ManagedProcess::spawn(command)?;
+    let mut out = process
+        .child
+        .stdout
+        .take()
+        .context("subprocess stdout")?
+        .take(16 * 1024);
+    let mut err = process
+        .child
+        .stderr
+        .take()
+        .context("subprocess stderr")?
+        .take(16 * 1024);
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let (status, _, _) = tokio::time::timeout(deadline, async {
+        tokio::try_join!(
+            process.wait(),
+            async { Ok(out.read_to_end(&mut stdout).await?) },
+            async { Ok(err.read_to_end(&mut stderr).await?) },
+        )
+    })
+    .await
+    .context("subprocess timed out")??;
+    Ok((
+        status,
+        String::from_utf8_lossy(&stdout).into_owned(),
+        String::from_utf8_lossy(&stderr).into_owned(),
+    ))
 }

@@ -73,6 +73,8 @@ pub struct Manifest {
     pub controller: ControllerConfig,
     pub baseline: BaselineManifest,
     pub resources: ResourceManifest,
+    #[serde(default)]
+    pub adaptive: Option<AdaptiveManifest>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -91,6 +93,17 @@ pub struct ResourceManifest {
     pub disk_limit_mib: u64,
     pub token_limit: Option<u64>,
     pub enforcement: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdaptiveManifest {
+    pub codex_version: String,
+    pub model: Option<String>,
+    pub effort: String,
+    pub backend_policy: crate::config::BackendPolicy,
+    pub network_policy: crate::config::NetworkPolicy,
+    pub trust_agent: bool,
+    pub prompt_hash: String,
 }
 
 impl Manifest {
@@ -127,6 +140,7 @@ impl Manifest {
                 token_limit: config.budget.token_limit,
                 enforcement: "best_effort".into(),
             },
+            adaptive: None,
         }
     }
 }

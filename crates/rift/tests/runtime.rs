@@ -35,6 +35,7 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rift"));
         command
             .env("RIFT_WORKER_DIR", self.temp.path())
+            .env("RIFT_CODEX_PATH", env!("CARGO_BIN_EXE_rift-test-codex"))
             .env("RIFT_DATA_DIR", self.temp.path())
             .env("RIFT_CONFIG_FILE", self.temp.path().join("config.toml"));
         command
@@ -240,4 +241,65 @@ fn wait_for_exit(pid: i32) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     false
+}
+
+#[test]
+fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
+    let fixture = Fixture::new();
+    let trace = fixture.temp.path().join("codex.trace");
+    let result = checked(
+        fixture
+            .solve("bound_hold", 8.0, true, "json")
+            .env("RIFT_TEST_CODEX_SCENARIO", "cooperate")
+            .env("RIFT_TEST_CODEX_TRACE", &trace)
+            .output()
+            .unwrap(),
+        0,
+    );
+    use rift_core::event::Lane;
+    assert_eq!(result.status, TerminationReason::Optimal);
+    assert_eq!(result.primal_source, Some(Lane::Adaptive));
+    assert_eq!(result.dual_source, Some(Lane::Baseline));
+    assert_eq!(result.statistics.adaptive_tokens, 34);
+    assert!(
+        fs::read_to_string(trace)
+            .unwrap()
+            .contains("turn/interrupt")
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.root().join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["adaptive"]["model"], "fixture-model");
+}
+
+#[test]
+fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
+    let fixture = Fixture::new();
+    let trace = fixture.temp.path().join("codex.trace");
+    let result = checked(
+        fixture
+            .solve("incumbent_hold", 8.0, true, "json")
+            .env("RIFT_TEST_CODEX_SCENARIO", "steer")
+            .env("RIFT_TEST_CODEX_TRACE", &trace)
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(result.status, TerminationReason::Optimal);
+    assert_eq!(result.statistics.conflicts, 1);
+    assert_eq!(result.statistics.revoked_claims, 1);
+    assert!(fs::read_to_string(trace).unwrap().contains("turn/steer"));
+}
+
+#[test]
+fn headless_solve_with_no_credentials_stops_in_preflight() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .solve("", 5.0, false, "json")
+        .env("RIFT_TEST_CODEX_SCENARIO", "unauthenticated")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("AUTH_REQUIRED"));
+    assert!(!fixture.temp.path().join("runs").exists());
 }

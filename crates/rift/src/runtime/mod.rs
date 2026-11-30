@@ -1,6 +1,11 @@
 pub mod process;
 
 use crate::{
+    agent::{
+        Environment,
+        adaptive::{self, Adaptive},
+        auth::Installation,
+    },
     artifact::{ArtifactKind, ArtifactStore},
     backend::{self, Worker},
     config::{SolveConfig, data_dir},
@@ -12,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use rift_core::{
     ArtifactId, ClaimId, SessionId,
     claim::{Claim, ClaimDisposition, TrustLevel},
-    controller::{Controller, Effect},
+    controller::{AdaptiveFeedback, Controller, Effect},
     event::{Event, Lane, LaneExit, LaneExitKind},
     model::Model,
     result::SolveResult,
@@ -153,8 +158,10 @@ pub struct RunOutcome {
 pub async fn solve(
     config: SolveConfig,
     worker: Worker,
+    codex: Installation,
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
+    let config = Arc::new(config);
     let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
     let paths = SessionPaths::create(&data_dir()?, id)?;
@@ -169,7 +176,7 @@ pub async fn solve(
         .await?
     };
     let (model, bytes) = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
-    let manifest = Manifest::new(
+    let mut manifest = Manifest::new(
         id,
         &model,
         &config,
@@ -179,6 +186,15 @@ pub async fn solve(
             worker_hash: worker.manifest.worker_hash.clone(),
         },
     );
+    manifest.adaptive = Some(session::AdaptiveManifest {
+        codex_version: codex.version.clone(),
+        model: None,
+        effort: config.settings.adaptive.effort.clone(),
+        backend_policy: config.settings.adaptive.backends.clone(),
+        network_policy: config.settings.adaptive.network,
+        trust_agent: config.settings.solver.trust_agent,
+        prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
+    });
     session::write_config(&paths, &config)?;
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
     let model = Arc::new(model);
@@ -188,6 +204,7 @@ pub async fn solve(
     )?);
     let controller = Controller::new(id, manifest.controller.clone())?;
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
+    let (feedback, feedback_view) = watch::channel(None);
     let (sender, mut inbox) = mpsc::channel(64);
     let (admission, _) = watch::channel(Admission::Open);
     let sink = EventSink {
@@ -212,12 +229,14 @@ pub async fn solve(
         journal,
         sink: sink.clone(),
         snapshots,
+        feedback,
         verifier,
         replies: HashMap::new(),
     };
     run.apply(Event::SessionStarted, 0, None).await?;
 
     let socket = ReportSocket::bind()?;
+    let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
     tasks.spawn(socket.serve(
         model.id,
@@ -234,22 +253,59 @@ pub async fn solve(
         sink.clone(),
         cancel.clone(),
     ));
-    tasks.spawn(write_status(paths.status(), view, cancel.clone()));
-    // The runtime starts the native lane independently of the adaptive driver.
-    let unavailable = sink.clone();
-    tasks.spawn(async move {
-        let exit = LaneExit {
-            kind: LaneExitKind::Failed,
-            native_status: None,
-            detail: Some("no adaptive driver attached".into()),
-        };
-        let _ = unavailable
-            .event(Event::LaneExited {
-                lane: Lane::Adaptive,
-                exit,
-            })
-            .await;
-    });
+    tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
+    {
+        let config = Arc::clone(&config);
+        let paths = paths.clone();
+        let cancel = cancel.clone();
+        let sink = sink.clone();
+        let model = model.id;
+        tasks.spawn(async move {
+            let prepared = {
+                let paths = paths.clone();
+                let config = Arc::clone(&config);
+                tokio::task::spawn_blocking(move || {
+                    Environment::adaptive(&paths, &config, model, &socket_path)
+                })
+                .await
+            };
+            match prepared {
+                Ok(Ok(environment)) => {
+                    Adaptive {
+                        install: codex,
+                        environment,
+                        paths,
+                        config,
+                        sink,
+                        snapshots: view,
+                        feedback: feedback_view,
+                        cancel,
+                    }
+                    .run()
+                    .await
+                }
+                error => {
+                    let message = match error {
+                        Ok(Err(error)) => format!("{error:#}"),
+                        Err(error) => error.to_string(),
+                        Ok(Ok(_)) => unreachable!(),
+                    };
+                    eprintln!("adaptive environment: {message}");
+                    let exit = LaneExit {
+                        kind: LaneExitKind::Failed,
+                        native_status: None,
+                        detail: Some(message),
+                    };
+                    let _ = sink
+                        .event(Event::LaneExited {
+                            lane: Lane::Adaptive,
+                            exit,
+                        })
+                        .await;
+                }
+            }
+        });
+    }
 
     run.drive(&mut inbox, requested_cancel).await?;
     sink.admission.send_replace(Admission::Closed);
@@ -275,14 +331,18 @@ pub async fn solve(
         .controller
         .result()
         .context("controller finished without a result")?;
-    result.baseline.backend = Some(manifest.baseline.name);
+    result.baseline.backend = Some(manifest.baseline.name.clone());
+    if let Some(adaptive) = &mut manifest.adaptive {
+        adaptive.model = run.controller.snapshot().adaptive_model.clone();
+    }
     let final_status = Status::from_snapshot(run.controller.snapshot());
     run.journal.finish().await?;
 
     let root = paths.root.clone();
-    let output = config.output;
+    let output = config.output.clone();
     let result = tokio::task::spawn_blocking(move || {
         session::write_json(&paths.status(), &final_status)?;
+        session::write_json(&paths.root.join("manifest.json"), &manifest)?;
         let result_path = paths.root.join("result.json");
         session::write_json(&result_path, &result)?;
         if let Some(path) = output
@@ -301,6 +361,7 @@ struct Running {
     journal: Journal,
     sink: EventSink,
     snapshots: watch::Sender<SolveSnapshot>,
+    feedback: watch::Sender<Option<AdaptiveFeedback>>,
     verifier: Verifier,
     replies: HashMap<ClaimId, oneshot::Sender<ClaimReceipt>>,
 }
@@ -380,6 +441,9 @@ impl Running {
         }
         for effect in effects {
             match effect {
+                Effect::NotifyAdaptive { feedback } => {
+                    self.feedback.send_replace(Some(feedback));
+                }
                 Effect::VerifySolution { claim_id, solution } => {
                     self.verifier.start(claim_id, solution, self.sink.clone());
                 }
@@ -585,6 +649,7 @@ mod tests {
             },
         )?;
         let (snapshots, view) = watch::channel(controller.snapshot().clone());
+        let (feedback, _) = watch::channel(None);
         let (sender, mut inbox) = mpsc::channel(8);
         let (admission, _) = watch::channel(Admission::Open);
         let clock = Clock::start(Duration::from_secs(5));
@@ -609,6 +674,7 @@ mod tests {
             journal: Journal::start(temp.path().join("test.jsonl"), Format::Json),
             sink,
             snapshots,
+            feedback,
             verifier: Verifier {
                 model: Arc::clone(&model),
                 artifacts: Arc::clone(&artifacts),

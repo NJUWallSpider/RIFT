@@ -91,6 +91,9 @@ pub enum Event {
         agent: AgentKind,
         usage: TokenUsage,
     },
+    AdaptiveModelSelected {
+        model: String,
+    },
     DeadlineReached,
     CancellationRequested,
     ResourceLimitReached {

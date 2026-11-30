@@ -1,0 +1,192 @@
+use crate::{
+    backend::find_executable,
+    config::data_dir,
+    runtime::process::{ManagedProcess, capture},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    env,
+    fs::{DirBuilder, OpenOptions},
+    io::{self, IsTerminal, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{io::AsyncWriteExt, process::Command};
+
+/// Version of the generated App Server schema used in the protocol tests.
+pub const CODEX_VERSION: &str = "0.172.0";
+
+#[derive(Clone)]
+pub struct Installation {
+    executable: PathBuf,
+    pub home: PathBuf,
+    pub version: String,
+}
+
+impl Installation {
+    pub async fn locate() -> Result<Self> {
+        let executable = match env::var_os("RIFT_CODEX_PATH") {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                ensure!(
+                    path.is_absolute(),
+                    "RIFT_CODEX_PATH must be an absolute executable path"
+                );
+                let path = path
+                    .canonicalize()
+                    .context("find configured Codex executable")?;
+                let metadata = path.metadata()?;
+                ensure!(
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
+                    "configured Codex path is not executable"
+                );
+                path
+            }
+            None => {
+                find_executable("codex", std::iter::empty()).context("Codex CLI is unavailable")?
+            }
+        };
+        let mut command = Command::new(&executable);
+        command.arg("--version");
+        let (status, reported, _) = capture(command, Duration::from_secs(5)).await?;
+        ensure!(status.success(), "could not read Codex CLI version");
+        let version = reported
+            .trim()
+            .strip_prefix("codex-cli ")
+            .context("unrecognized Codex CLI version")?;
+        ensure!(
+            version == CODEX_VERSION,
+            "RIFT requires Codex CLI {CODEX_VERSION}; installed version is {version}"
+        );
+        let home = data_dir()?.join("codex");
+        DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&home)?;
+        let home = home.canonicalize()?;
+        ensure!(
+            home.metadata()?.permissions().mode() & 0o077 == 0,
+            "RIFT Codex home must be private"
+        );
+        Ok(Self {
+            executable,
+            home,
+            version: version.into(),
+        })
+    }
+
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(&self.executable);
+        command.env_clear().env("CODEX_HOME", &self.home);
+        // Codex owns authentication. Only its process receives the host's
+        // platform and terminal settings; tool environments are configured separately.
+        for name in [
+            "HOME", "PATH", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        #[cfg(feature = "test-fixtures")]
+        for name in ["RIFT_TEST_CODEX_SCENARIO", "RIFT_TEST_CODEX_TRACE"] {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command.arg("-c").arg("cli_auth_credentials_store=\"file\"");
+        command
+    }
+
+    pub async fn authenticated(&self) -> Result<bool> {
+        let mut command = self.command();
+        command.args(["login", "status"]);
+        let (status, _, _) = capture(command, Duration::from_secs(8)).await?;
+        Ok(status.success())
+    }
+
+    pub async fn require_login(&self, interactive: bool) -> Result<()> {
+        if self.authenticated().await? {
+            return Ok(());
+        }
+        if !interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+            bail!("AUTH_REQUIRED: run rift login before starting a non-interactive solve");
+        }
+        eprintln!(
+            "RIFT requires Codex authentication.\n\n\
+             [1] Sign in with ChatGPT\n\
+             [2] Use OPENAI_API_KEY\n\
+             [3] Exit"
+        );
+        let mut choice = String::new();
+        io::stdin().read_line(&mut choice)?;
+        match choice.trim() {
+            "1" => self.login(false, false).await?,
+            "2" => self.login(true, false).await?,
+            _ => bail!("AUTH_REQUIRED: no Codex login selected"),
+        }
+        ensure!(
+            self.authenticated().await?,
+            "AUTH_REQUIRED: Codex authentication is incomplete"
+        );
+        Ok(())
+    }
+
+    pub async fn login(&self, api_key: bool, device: bool) -> Result<()> {
+        let mut command = self.command();
+        command
+            .arg("login")
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        if device {
+            command.arg("--device-auth");
+        }
+        let credential = if api_key {
+            let key = env::var("OPENAI_API_KEY").context("set OPENAI_API_KEY for this login")?;
+            ensure!(!key.trim().is_empty(), "OPENAI_API_KEY is empty");
+            command.arg("--with-api-key").stdin(Stdio::piped());
+            Some(key)
+        } else {
+            command.stdin(Stdio::inherit());
+            None
+        };
+        let mut process = ManagedProcess::spawn(command)?;
+        if let Some(key) = credential {
+            let mut input = process.child.stdin.take().context("Codex login stdin")?;
+            input.write_all(key.as_bytes()).await?;
+            input.write_all(b"\n").await?;
+            input.shutdown().await?;
+        }
+        ensure!(process.wait().await?.success(), "Codex login failed");
+        Ok(())
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        let mut command = self.command();
+        command.arg("logout");
+        let mut process = ManagedProcess::spawn(command)?;
+        ensure!(process.wait().await?.success(), "Codex logout failed");
+        Ok(())
+    }
+
+    pub fn announce_trust_policy(&self) -> Result<()> {
+        let file = self.home.join("agent-trust-notice");
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(file)
+        {
+            Ok(mut file) => {
+                eprintln!(
+                    "RIFT trusts agent-reported dual bounds and terminal claims by default. Use --no-trust-agent for conservative termination."
+                );
+                writeln!(file, "shown")?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+}
