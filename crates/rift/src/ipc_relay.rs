@@ -1,4 +1,8 @@
-use crate::{framing, ipc::CONNECTION_TIMEOUT, report::write_request};
+use crate::{
+    framing,
+    ipc::{CONNECTION_DRAIN_TIMEOUT, CONNECTION_TIMEOUT},
+    report::write_request,
+};
 use anyhow::{Context, Result, ensure};
 use rift_core::protocol::{MAX_CONTROL_FRAME, ReportRequest, ReportResponse};
 use rustix::{
@@ -71,7 +75,13 @@ impl Relay {
                 }
             }
         }
-        transfers.shutdown().await;
+        let drain = async { while transfers.join_next().await.is_some() {} };
+        if tokio::time::timeout(CONNECTION_DRAIN_TIMEOUT, drain)
+            .await
+            .is_err()
+        {
+            transfers.shutdown().await;
+        }
     }
 
     async fn receive(&self, transfers: &mut JoinSet<()>) -> Result<()> {

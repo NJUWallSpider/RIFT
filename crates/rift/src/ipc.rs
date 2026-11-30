@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_CONNECTIONS: usize = 8;
 pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub struct ReportSocket {
     listener: UnixListener,
@@ -96,7 +97,7 @@ impl ReportSocket {
             }
         }
         let drain = async { while connections.join_next().await.is_some() {} };
-        if tokio::time::timeout(Duration::from_millis(250), drain)
+        if tokio::time::timeout(CONNECTION_DRAIN_TIMEOUT, drain)
             .await
             .is_err()
         {
