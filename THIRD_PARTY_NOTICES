@@ -1,0 +1,8 @@
+RIFT distributions include HiGHS and Rust dependencies. The packaging script
+appends the component versions, licenses, and applicable notices to this file.
+Source required by a bundled dependency's license is in third-party-source/.
+
+HiGHS project: https://github.com/ERGO-Code/HiGHS
+Rust dependency versions: Cargo.lock
+Generated App Server schemas depend on Codex CLI 0.172.0 (Apache-2.0).
+The objc2 framework bindings use the upstream MIT notice from madsmtm/objc2.

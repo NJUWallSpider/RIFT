@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:rift:result:1",
+  "title": "RIFT solve result",
+  "type": "object",
+  "required": [
+    "schema_version", "session_id", "model_id", "status", "termination", "elapsed_seconds",
+    "cleanup_seconds", "objective_sense", "primal_bound", "dual_bound", "relative_gap", "gap",
+    "primal_source", "dual_source", "primal_trust", "dual_trust", "optimality_independently_verified",
+    "trust_agent", "solution_artifact", "solution_hash", "baseline", "adaptive", "statistics"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "session_id": { "type": "string", "format": "uuid" },
+    "model_id": { "$ref": "#/$defs/hash" },
+    "status": { "$ref": "#/$defs/status" },
+    "termination": {
+      "type": "object",
+      "required": ["reason", "elapsed_ms", "trust", "supporting_claims"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/status" },
+        "elapsed_ms": { "$ref": "#/$defs/unsigned" },
+        "trust": { "$ref": "#/$defs/trust" },
+        "supporting_claims": { "type": "array", "items": { "$ref": "#/$defs/unsigned" } },
+        "detail": { "type": "string" }
+      }
+    },
+    "elapsed_seconds": { "type": "number", "minimum": 0 },
+    "cleanup_seconds": { "type": "number", "minimum": 0 },
+    "objective_sense": { "enum": ["minimize", "maximize"] },
+    "primal_bound": { "type": ["number", "null"] },
+    "dual_bound": { "type": ["number", "null"] },
+    "relative_gap": { "type": ["number", "null"], "minimum": 0 },
+    "gap": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["unknown", "finite", "infinite"] },
+        "value": { "type": "number", "minimum": 0 }
+      },
+      "if": { "properties": { "kind": { "const": "finite" } } },
+      "then": { "required": ["value"] }
+    },
+    "primal_source": { "$ref": "#/$defs/source" },
+    "dual_source": { "$ref": "#/$defs/source" },
+    "primal_trust": { "$ref": "#/$defs/trust" },
+    "dual_trust": { "$ref": "#/$defs/trust" },
+    "optimality_independently_verified": { "type": "boolean" },
+    "trust_agent": { "type": "boolean" },
+    "solution_artifact": { "type": ["string", "null"] },
+    "solution_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
+    "baseline": { "$ref": "#/$defs/lane" },
+    "adaptive": { "$ref": "#/$defs/lane" },
+    "statistics": {
+      "type": "object",
+      "required": ["accepted_solutions", "accepted_dual_bounds", "revoked_claims", "conflicts", "adaptive_tokens", "observer_tokens", "peak_memory_bytes"],
+      "additionalProperties": { "$ref": "#/$defs/unsigned" }
+    }
+  },
+  "$defs": {
+    "unsigned": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+    "source": { "enum": ["adaptive", "baseline", null] },
+    "trust": { "enum": ["verified", "solver_reported", "agent_reported", null] },
+    "status": { "enum": ["optimal", "gap_limit", "infeasible", "unbounded", "time_limit", "resource_limit", "inconsistent", "cancelled", "exhausted", "error"] },
+    "lane": {
+      "type": "object",
+      "required": ["status", "backend", "primal_bound", "dual_bound", "native_exit"],
+      "properties": {
+        "status": { "enum": ["starting", "running", "completed", "failed", "cancelled", "resource_limited"] },
+        "backend": { "type": ["string", "null"] },
+        "primal_bound": { "type": ["number", "null"] },
+        "dual_bound": { "type": ["number", "null"] },
+        "native_status": { "type": ["string", "null"] },
+        "native_exit": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "enum": ["completed", "failed", "cancelled", "resource_limited"] },
+            "native_status": { "type": ["string", "null"] },
+            "detail": { "type": ["string", "null"] }
+          },
+          "required": ["kind", "native_status", "detail"]
+        }
+      }
+    }
+  }
+}

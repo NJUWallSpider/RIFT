@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:rift:solution:1",
+  "title": "RIFT candidate solution",
+  "type": "object",
+  "required": ["schema_version", "format", "values"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "format": { "enum": ["dense", "named_sparse"] },
+    "values": {},
+    "default_value": { "type": ["number", "null"], "enum": [0, null] }
+  },
+  "additionalProperties": false,
+  "if": { "properties": { "format": { "const": "dense" } } },
+  "then": {
+    "properties": {
+      "values": { "type": "array", "items": { "type": "number" } },
+      "default_value": false
+    }
+  },
+  "else": {
+    "properties": { "values": { "type": "object", "additionalProperties": { "type": "number" } } }
+  }
+}

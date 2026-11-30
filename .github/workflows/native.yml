@@ -1,0 +1,51 @@
+name: Native build and tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check compiler and test workspace
+        run: |
+          test "$(rustc -vV | awk '/^host: / { print $2 }')" = '${{ matrix.target }}'
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features
+      - name: Install pinned Codex CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rift-codex" --no-audit --no-fund '@openai/codex@0.172.0'
+          echo "$RUNNER_TEMP/rift-codex/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Build release archive
+        run: |
+          git init "$RUNNER_TEMP/HiGHS"
+          git -C "$RUNNER_TEMP/HiGHS" fetch --depth=1 https://github.com/ERGO-Code/HiGHS.git 04024d701f79feb8e2f18bc3df0dffc04ef05088
+          git -C "$RUNNER_TEMP/HiGHS" checkout --detach FETCH_HEAD
+          bash scripts/package.sh "$RUNNER_TEMP/HiGHS"
+      - name: Test worker from extracted archive
+        run: |
+          mkdir "$RUNNER_TEMP/rift-package"
+          tar -xzf dist/"rift-v0.1.0-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/rift-package"
+          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
+          RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR="$release/bin" \
+            cargo test --locked -p rift --test native -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rift-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error

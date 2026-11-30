@@ -4,6 +4,87 @@ RIFT runs a native LP/MILP solver and a Codex session against the same frozen MP
 
 The [v0.1 engineering specification](https://chatgpt.com/s/t_6b0d6d7c89ec8191873505749c57e566) describes the runtime, security policies, and release requirements.
 
+## Run RIFT
+
+RIFT supports Apple Silicon macOS and x86-64 GNU/Linux. Put the extracted
+release's `bin` directory on your `PATH` and keep the adjacent `lib` directory
+with it. The release includes HiGHS. Install Codex CLI 0.172.0 separately.
+
+```sh
+rift doctor
+rift login
+rift problem.mps --backend highs --threads 4 --memory-mib 4096 --time-limit 600
+```
+
+The first interactive solve can open Codex login automatically. RIFT uses its
+own private Codex configuration and accepts `rift login --device-auth` for a
+remote terminal. A noninteractive solve with missing credentials reports
+`AUTH_REQUIRED`. Offline tool settings still allow Codex to contact its model
+service. Standard host proxy settings are used by that service client.
+
+The baseline solver runs in its own process and publishes logs and candidates.
+The adaptive lane can use approved local tools and submit claims through the
+controller. When solving continues past seven seconds, the observer summarizes
+read-only progress. The terminal supports `--theme auto`, `dark`, and `light`.
+
+The controller checks each primal assignment against the frozen original MPS.
+Use `--no-trust-agent` to require baseline support for dual-bound and conclusion
+decisions. `result.json` records the source and trust of the bounds and the
+evidence used to stop. The end-to-end time budget includes model preparation
+and verification. CPU, memory, disk, token, and relative gap options are shown
+by `rift solve --help`.
+
+## Headless runs and replay
+
+```sh
+rift solve problem.mps --profile research --no-observer --no-tui \
+    --threads 4 --time-limit 3600 --relative-gap 1e-4 --format json
+rift solve problem.mps --no-tui --format jsonl
+rift replay /path/to/runs/session-id --speed 4
+rift replay /path/to/runs/session-id --json
+rift verify /path/to/model.mps /path/to/solution.json
+```
+
+Headless JSONL includes claim acceptance, provenance and the persisted result.
+Sessions include `manifest.json`, `config.toml`, `events.jsonl`, `result.json`,
+the frozen model, and retained solutions. They live under `RIFT_DATA_DIR/runs`,
+which defaults to the platform's per-user RIFT data directory. Set
+`RIFT_CONFIG_FILE` to use a particular TOML file, or run `rift config show` to
+inspect the settings. Explicit flags override settings for a run.
+
+Replay validates recorded controller effects using the original timestamps.
+In a terminal, use Space to pause and resume, the arrow keys to step between
+events, and `+` or `-` to change speed. `--from-event` opens a particular event
+paused. Noninteractive replay prints the rebuilt JSON result.
+
+## Adaptive environment
+
+| Profile | Solver tools | Network and packages |
+| --- | --- | --- |
+| `research` | Selected baseline only | Offline |
+| `open` | Installed open-source backends | Offline |
+| `performance` | Installed, authorized backends | Configured by the user |
+
+`--agent-backends` also accepts a comma-separated allowlist. Set
+`RIFT_HIGHS_SOURCE` to a HiGHS source tree and use `--highs-source` to expose a
+hashed read-only copy. With `RIFT_WHEELHOUSE` set, RIFT freezes approved wheels
+from `packages.lock` into the session. `--network packages-only` uses that
+catalog through `rift package install` without public network access. Each
+lock entry names one wheel with its package name and BLAKE3 digest.
+
+`rift doctor` probes file permissions, offline TCP access, and the report
+socket using a temporary fixture. It also tests launching a binary at an
+ungranted path. The pinned macOS sandbox restricts file access and RIFT restricts
+the tool PATH. Execution by absolute path can succeed for standalone binaries
+on this platform, so backend policy is recorded as advisory. Online sessions
+also record backend policy as advisory.
+
+Linux hard CPU and memory enforcement uses a delegated cgroup v2 subtree with
+the `cpu`, `memory`, and `pids` controllers. Use `RIFT_CGROUP_ROOT` to name the
+delegated subtree or `--resource-mode best-effort` to select measured limits.
+macOS uses best-effort process-tree measurement. The file and network probes
+still gate adaptive startup on both platforms.
+
 ## Native backends
 
 The default worker target is HiGHS. Build the open and commercial adapters with their Cargo features and configure their dynamic library locations as needed.
@@ -43,3 +124,17 @@ RIFT_MIPLIB_DIR=/path/to/instances \
 RIFT_MIPLIB_SET=/path/to/benchmark-v2.test \
 cargo test --release --locked -p rift-core --test miplib -- --ignored
 ```
+
+## Build release archives
+
+Use Rust 1.96.0, CMake, Python 3, Codex CLI 0.172.0 and the official HiGHS
+1.15.1 source. Run on each target architecture.
+
+```sh
+cargo test --locked --workspace --all-features
+bash scripts/package.sh /path/to/HiGHS-1.15.1
+```
+
+The archive under `dist` contains `rift`, the bundled HiGHS worker and CLI,
+its shared library, prompts, schemas and license notices. Build the optional
+workers separately for the SDKs you have installed. [HiGHS source release](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)
