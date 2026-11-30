@@ -156,6 +156,86 @@ fn replay_detects_an_altered_claim_disposition() {
 }
 
 #[test]
+fn benchmark_counts_conclusion_provenance_from_committed_journals() {
+    let solver_reported = Fixture::new();
+    let agent_reported = Fixture::new();
+    let inconsistent = Fixture::new();
+    for (fixture, worker, codex, status, exit) in [
+        (
+            &solver_reported,
+            "bound_hold",
+            "cooperate",
+            TerminationReason::Optimal,
+            0,
+        ),
+        (
+            &agent_reported,
+            "incumbent_hold",
+            "steer",
+            TerminationReason::Optimal,
+            0,
+        ),
+        (
+            &inconsistent,
+            "cross",
+            "",
+            TerminationReason::Inconsistent,
+            2,
+        ),
+    ] {
+        let result = checked(
+            fixture
+                .solve(worker, 8.0, true, "json")
+                .env("RIFT_TEST_CODEX_SCENARIO", codex)
+                .output()
+                .unwrap(),
+            exit,
+        );
+        assert_eq!(result.status, status);
+    }
+    let roots = [
+        solver_reported.root(),
+        agent_reported.root(),
+        inconsistent.root(),
+    ];
+    fs::write(roots[0].join("result.json"), "{}").unwrap();
+    let output = solver_reported
+        .rift()
+        .args(["benchmark", "summarize"])
+        .args(&roots)
+        .env_remove("RIFT_CODEX_PATH")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        serde_json::json!({
+            "schema_version": 1,
+            "sessions": 3,
+            "conclusions": {
+                "agent_reported": 1,
+                "solver_reported": 1,
+                "independently_verified": 0,
+                "without_mathematical_conclusion": 1,
+            }
+        })
+    );
+    let duplicate = solver_reported
+        .rift()
+        .args(["benchmark", "summarize"])
+        .args([&roots[0], &roots[0]])
+        .output()
+        .unwrap();
+    assert!(!duplicate.status.success());
+    assert!(duplicate.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("duplicate benchmark session"));
+}
+
+#[test]
 fn worker_status_and_audited_bounds_control_the_terminal_decision() {
     for (scenario, expected, exit) in [
         ("infeasible", TerminationReason::Infeasible, 0),

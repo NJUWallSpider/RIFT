@@ -1,6 +1,7 @@
 mod agent;
 mod artifact;
 mod backend;
+mod benchmark;
 mod cli;
 mod config;
 mod framing;
@@ -16,7 +17,7 @@ mod tui;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
+use cli::{BenchmarkCommand, Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
 use rift_core::{
     mps,
@@ -79,6 +80,15 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 let replayed = journal::replay(&session_directory, |_, _| {})?;
                 println!("{}", serde_json::to_string_pretty(&replayed.result)?);
             }
+            Ok(0)
+        }
+        Some(Command::Benchmark {
+            command:
+                BenchmarkCommand::Summarize {
+                    session_directories,
+                },
+        }) => {
+            benchmark::summarize(&session_directories)?;
             Ok(0)
         }
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),

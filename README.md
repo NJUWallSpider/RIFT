@@ -58,6 +58,13 @@ In a terminal, use Space to pause and resume, the arrow keys to step between
 events, and `+` or `-` to change speed. `--from-event` opens a particular event
 paused. Noninteractive replay prints the rebuilt JSON result.
 
+Use `rift benchmark summarize <session-directory>...` to count completed
+benchmark runs. The command replays each journal and reports separate counts for
+agent-reported, solver-reported, and independently verified conclusions. A
+verified feasible solution paired with a reported dual bound retains the
+provenance of the dual bound. Time limits and other runs without a mathematical
+conclusion have their own count.
+
 ## Adaptive environment
 
 | Profile | Solver tools | Network and packages |

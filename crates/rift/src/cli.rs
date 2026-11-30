@@ -48,6 +48,11 @@ pub enum Command {
         #[arg(long, conflicts_with = "json")]
         from_event: Option<u64>,
     },
+    /// Summarize recorded benchmark results.
+    Benchmark {
+        #[command(subcommand)]
+        command: BenchmarkCommand,
+    },
     /// Submit a mathematical claim from the adaptive workspace.
     Report {
         #[command(subcommand)]
@@ -94,6 +99,15 @@ pub enum PackageCommand {
     /// Print a catalog for a directory of platform-compatible wheels.
     Index {
         directory: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BenchmarkCommand {
+    /// Count completed sessions by the provenance of their mathematical conclusion.
+    Summarize {
+        #[arg(required = true, value_name = "SESSION_DIRECTORY")]
+        session_directories: Vec<PathBuf>,
     },
 }
 
