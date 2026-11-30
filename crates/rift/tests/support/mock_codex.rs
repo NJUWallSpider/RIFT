@@ -26,10 +26,11 @@ fn main() -> Result<()> {
         .find_map(|arg| arg.strip_prefix("shell_environment_policy="))
         .context("missing mock shell environment")?;
     let toml: toml::Table = format!("policy={overrides}").parse()?;
-    let environment = toml["policy"]["set"]
-        .as_table()
-        .context("missing tool environment")?
-        .clone();
+    let environment = toml["policy"]
+        .get("set")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
     let trace = std::env::var_os("RIFT_TEST_CODEX_TRACE")
         .map(|path| OpenOptions::new().append(true).create(true).open(path))
         .transpose()?;
@@ -44,6 +45,7 @@ fn serve(
     let mut output = io::stdout().lock();
     let mut turns = 0;
     let cwd = std::env::current_dir()?;
+    let observer = !environment.contains_key("RIFT_REPORT_SOCKET");
     let mut report: Option<PathBuf> = None;
     for line in io::stdin().lock().lines() {
         let request: Value = serde_json::from_str(&line?)?;
@@ -77,17 +79,68 @@ fn serve(
                     }}),
                 )?;
             }
-            "thread/start" | "thread/resume" => {
+            "model/list" if observer => {
                 send(
                     &mut output,
-                    json!({"id":id,"result":{"thread":{"id":"test-thread"},"model":"fixture-model"}}),
+                    json!({"id":id,"result":{"data":[
+                        {"model":"fixture-observer-mini","isDefault":true}
+                    ]}}),
+                )?;
+            }
+            "experimentalFeature/list" if observer => {
+                let data: Vec<_> = ["shell_tool", "unified_exec", "apps", "hooks", "multi_agent"]
+                    .into_iter()
+                    .map(|name| json!({"name":name,"enabled":false}))
+                    .collect();
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"data":data,"nextCursor":null}}),
+                )?;
+            }
+            "thread/start" | "thread/resume" => {
+                if observer && scenario == "observer_error" {
+                    std::process::exit(9);
+                }
+                let model = if observer {
+                    "fixture-observer-mini"
+                } else {
+                    "fixture-model"
+                };
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"thread":{"id":"test-thread"},"model":model}}),
                 )?;
             }
             "turn/start" => {
                 turns += 1;
                 let turn = format!("turn-{turns}");
                 send(&mut output, json!({"id":id,"result":{"turn":{"id":turn}}}))?;
-                if turns == 1 && matches!(scenario.as_str(), "cooperate" | "steer") {
+                if observer {
+                    ensure!(
+                        params["permissions"] == "rift-observer",
+                        "observer must have a separate profile"
+                    );
+                    send(
+                        &mut output,
+                        json!({"method":"item/completed","params":{
+                            "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
+                        }}),
+                    )?;
+                    send(
+                        &mut output,
+                        json!({"method":"thread/tokenUsage/updated","params":{
+                            "threadId":"test-thread","turnId":turn,"tokenUsage":{
+                                "total":{"inputTokens":9,"cachedInputTokens":0,"outputTokens":4,"reasoningOutputTokens":1}
+                            }
+                        }}),
+                    )?;
+                    send(
+                        &mut output,
+                        json!({"method":"turn/completed","params":{
+                            "threadId":"test-thread","turn":{"id":turn,"status":"completed"}
+                        }}),
+                    )?;
+                } else if turns == 1 && matches!(scenario.as_str(), "cooperate" | "steer") {
                     let prompt = params["input"][0]["text"]
                         .as_str()
                         .context("initial prompt")?;

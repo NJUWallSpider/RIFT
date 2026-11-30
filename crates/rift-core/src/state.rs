@@ -180,6 +180,8 @@ pub struct SolveSnapshot {
     pub observer_token_usage: TokenUsage,
     #[serde(default)]
     pub adaptive_model: Option<String>,
+    #[serde(default)]
+    pub observer_model: Option<String>,
     pub statistics: SolveStatistics,
     pub elapsed_ms: u64,
     pub remaining_ms: u64,

@@ -318,3 +318,94 @@ fn disk_budget_ends_a_session_and_records_resource_usage() {
     assert_eq!(result.status, TerminationReason::ResourceLimit);
     assert!(result.termination.detail.unwrap().contains("disk bytes"));
 }
+
+#[test]
+fn observer_starts_at_seven_seconds_and_reports_without_forming_claims() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .rift()
+        .arg("solve")
+        .arg(&fixture.model)
+        .args([
+            "--no-tui",
+            "--format",
+            "jsonl",
+            "--time-limit",
+            "9",
+            "--resource-mode",
+            "best-effort",
+        ])
+        .env("RIFT_TEST_SCENARIO", "limit")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let started = events
+        .iter()
+        .find(|event| event["type"] == "observer_started")
+        .unwrap();
+    assert!((7_000..8_100).contains(&started["elapsed_ms"].as_u64().unwrap()));
+    let report = events
+        .iter()
+        .find(|event| event["type"] == "observer_report")
+        .unwrap();
+    assert_eq!(report["source"], "observer");
+    assert_eq!(report["text"], "Observed solver progress.");
+    assert!(!events.iter().any(|event| event["type"] == "claim_received"));
+    let finished = events.last().unwrap();
+    assert_eq!(finished["result"]["statistics"]["observer_tokens"], 13);
+    assert_eq!(finished["status"], "time_limit");
+}
+
+#[test]
+fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.temp.path().join("config.toml"),
+        "[observer]\nstart_delay_seconds=0\n",
+    )
+    .unwrap();
+    let output = fixture
+        .rift()
+        .arg("solve")
+        .arg(&fixture.model)
+        .args([
+            "--no-tui",
+            "--format",
+            "jsonl",
+            "--time-limit",
+            "1.5",
+            "--resource-mode",
+            "best-effort",
+        ])
+        .env("RIFT_TEST_SCENARIO", "bound_hold")
+        .env("RIFT_TEST_CODEX_SCENARIO", "observer_error")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "observer_report"
+                && event["source"] == "controller_summary")
+    );
+    assert_eq!(events.last().unwrap()["result"]["dual_bound"], 4.0);
+    assert_eq!(events.last().unwrap()["status"], "time_limit");
+}

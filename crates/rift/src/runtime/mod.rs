@@ -8,6 +8,7 @@ use crate::{
         Environment,
         adaptive::{self, Adaptive},
         auth::Installation,
+        observer::{self, Observer},
     },
     artifact::{ArtifactKind, ArtifactStore},
     backend::{self, Worker},
@@ -22,7 +23,7 @@ use rift_core::{
     ArtifactId, ClaimId, SessionId,
     claim::{Claim, ClaimDisposition, TrustLevel},
     controller::{AdaptiveFeedback, Controller, Effect},
-    event::{Event, Lane, LaneExit, LaneExitKind},
+    event::{AgentKind, Event, Lane, LaneExit, LaneExitKind, TokenUsage},
     model::Model,
     result::SolveResult,
     solution::Solution,
@@ -62,6 +63,10 @@ impl Clock {
         self.start.elapsed().as_millis() as u64
     }
 
+    pub fn start_time(self) -> Instant {
+        self.start
+    }
+
     pub fn remaining(self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
@@ -97,6 +102,36 @@ pub struct ClaimReceipt {
     pub trust: TrustLevel,
     pub detail: Option<String>,
     pub verification_error: Option<VerificationError>,
+}
+
+pub struct ObserverSink(EventSink);
+
+impl ObserverSink {
+    pub async fn started(&self) -> Result<()> {
+        self.0.event(Event::ObserverStarted).await
+    }
+
+    pub async fn model(&self, model: String) -> Result<()> {
+        self.0.event(Event::ObserverModelSelected { model }).await
+    }
+
+    pub async fn tokens(&self, usage: TokenUsage) -> Result<()> {
+        self.0
+            .event(Event::TokenUsageUpdated {
+                agent: AgentKind::Observer,
+                usage,
+            })
+            .await
+    }
+
+    pub async fn report(&self, text: String, source: &str) -> Result<()> {
+        self.0
+            .event(Event::ObserverReport {
+                text,
+                source: source.into(),
+            })
+            .await
+    }
 }
 
 impl EventSink {
@@ -208,6 +243,14 @@ pub async fn solve(
         prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
         environment: None,
     });
+    if config.settings.observer.enabled {
+        manifest.observer = Some(session::ObserverManifest {
+            model: None,
+            effort: config.settings.observer.effort.clone(),
+            delay_seconds: config.settings.observer.start_delay_seconds,
+            prompt_hash: observer::freeze_prompt(&paths)?,
+        });
+    }
     manifest.resources.enforcement = resources.enforcement().into();
     session::write_config(&paths, &config)?;
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
@@ -269,6 +312,30 @@ pub async fn solve(
     ));
     tasks.spawn(Arc::clone(&resources).monitor(paths.root.clone(), sink.clone(), cancel.clone()));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
+    if config.settings.observer.enabled {
+        tasks.spawn(
+            Observer {
+                install: codex.clone(),
+                paths: paths.clone(),
+                config: Arc::clone(&config),
+                snapshots: view.clone(),
+                events: ObserverSink(sink.clone()),
+                clock,
+                cancel: resources.control(Role::Observer).cancel,
+                resources: Arc::clone(&resources),
+                terminal: history.is_some(),
+            }
+            .run(),
+        );
+    }
+    if let Some(limit) = config.budget.token_limit {
+        tasks.spawn(stop_agents_at_limit(
+            view.clone(),
+            limit,
+            Arc::clone(&resources),
+            cancel.clone(),
+        ));
+    }
     if let Some(history) = history {
         let live = crate::tui::Live {
             paths: paths.clone(),
@@ -372,6 +439,9 @@ pub async fn solve(
             .ok()
             .and_then(|file| serde_json::from_reader(file).ok());
     }
+    if let Some(observer) = &mut manifest.observer {
+        observer.model = run.controller.snapshot().observer_model.clone();
+    }
     let final_status = Status::from_snapshot(run.controller.snapshot());
     run.journal.finish().await?;
 
@@ -391,6 +461,30 @@ pub async fn solve(
     })
     .await??;
     Ok(RunOutcome { root, result })
+}
+
+async fn stop_agents_at_limit(
+    mut snapshots: watch::Receiver<SolveSnapshot>,
+    limit: u64,
+    resources: Arc<Resources>,
+    cancel: CancellationToken,
+) {
+    loop {
+        let statistics = snapshots.borrow_and_update().statistics;
+        if statistics
+            .adaptive_tokens
+            .saturating_add(statistics.observer_tokens)
+            >= limit
+        {
+            resources.control(Role::Adaptive).limit();
+            resources.control(Role::Observer).limit();
+            return;
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return,
+            changed = snapshots.changed() => if changed.is_err() { return },
+        }
+    }
 }
 
 struct Running {

@@ -94,6 +94,14 @@ pub enum Event {
     AdaptiveModelSelected {
         model: String,
     },
+    ObserverStarted,
+    ObserverModelSelected {
+        model: String,
+    },
+    ObserverReport {
+        text: String,
+        source: String,
+    },
     DeadlineReached,
     CancellationRequested,
     ResourceLimitReached {

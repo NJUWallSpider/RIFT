@@ -109,6 +109,7 @@ impl Controller {
             adaptive_token_usage: Default::default(),
             observer_token_usage: Default::default(),
             adaptive_model: None,
+            observer_model: None,
             statistics: Default::default(),
             elapsed_ms: 0,
             remaining_ms: config.time_limit_ms,
@@ -235,6 +236,10 @@ impl Controller {
             Event::AdaptiveModelSelected { model } => {
                 self.snapshot.adaptive_model = Some(model);
             }
+            Event::ObserverModelSelected { model } => {
+                self.snapshot.observer_model = Some(model);
+            }
+            Event::ObserverStarted | Event::ObserverReport { .. } => {}
             Event::DeadlineReached => {}
             Event::CancellationRequested => {
                 self.stop(TerminationReason::Cancelled, elapsed_ms, None, &mut effects)

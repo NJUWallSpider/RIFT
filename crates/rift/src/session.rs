@@ -75,6 +75,8 @@ pub struct Manifest {
     pub resources: ResourceManifest,
     #[serde(default)]
     pub adaptive: Option<AdaptiveManifest>,
+    #[serde(default)]
+    pub observer: Option<ObserverManifest>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,6 +108,14 @@ pub struct AdaptiveManifest {
     pub prompt_hash: String,
     #[serde(default)]
     pub environment: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ObserverManifest {
+    pub model: Option<String>,
+    pub effort: String,
+    pub delay_seconds: u64,
+    pub prompt_hash: String,
 }
 
 impl Manifest {
@@ -143,6 +153,7 @@ impl Manifest {
                 enforcement: "best_effort".into(),
             },
             adaptive: None,
+            observer: None,
         }
     }
 }
