@@ -14,8 +14,12 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -39,50 +43,46 @@ struct Acceptance {
     effective: bool,
 }
 
+type Progress = (Entry, Vec<Acceptance>);
+
 pub struct Journal {
-    sender: mpsc::Sender<(Entry, Vec<Acceptance>)>,
-    task: JoinHandle<Result<()>>,
-    jsonl: bool,
+    sender: mpsc::Sender<Progress>,
+    task: JoinHandle<Result<bool>>,
+    output: Option<JsonlOutput>,
 }
 
 impl Journal {
-    pub fn start(path: PathBuf, format: Format) -> Self {
-        let jsonl = format == Format::Jsonl;
-        let (sender, mut receiver) = mpsc::channel::<(Entry, Vec<Acceptance>)>(64);
+    pub fn start(path: PathBuf, format: Format) -> Result<Self> {
+        let output = (format == Format::Jsonl)
+            .then(JsonlOutput::start)
+            .transpose()?;
+        let mut live = output.as_ref().map(|output| output.sender.clone());
+        let (sender, mut receiver) = mpsc::channel::<Progress>(64);
         let task = tokio::task::spawn_blocking(move || {
             let mut file = BufWriter::new(File::create(&path)?);
-            let mut output = jsonl.then(|| BufWriter::new(io::stdout()));
+            let mut skipped_updates = false;
             while let Some((entry, accepted)) = receiver.blocking_recv() {
                 write_line(&mut file, &entry)?;
                 // Expose complete records to readers during a running session.
                 file.flush()?;
-                if let Some(stdout) = &mut output
+                if let Some(sender) = &live
                     && !matches!(entry.envelope.event, Event::FinalizationCompleted)
+                    && let Err(error) =
+                        sender.try_send(Publication::Progress(Box::new((entry, accepted))))
                 {
-                    let result = (|| -> io::Result<()> {
-                        write_line(stdout, &entry)?;
-                        for report in accepted {
-                            write_line(stdout, &report)?;
-                        }
-                        stdout.flush()
-                    })();
-                    if let Err(error) = result {
-                        if error.kind() != io::ErrorKind::BrokenPipe {
-                            eprintln!("JSONL output stopped: {error}");
-                        }
-                        output = None;
-                    }
+                    skipped_updates = matches!(error, mpsc::error::TrySendError::Full(_));
+                    live = None;
                 }
             }
             file.flush()?;
             file.get_ref().sync_all()?;
-            Ok(())
+            Ok(skipped_updates)
         });
-        Self {
+        Ok(Self {
             sender,
             task,
-            jsonl,
-        }
+            output,
+        })
     }
 
     pub async fn append(
@@ -91,7 +91,7 @@ impl Journal {
         effects: &[Effect],
         controller: &Controller,
     ) -> Result<()> {
-        let accepted = if self.jsonl {
+        let accepted = if self.output.is_some() {
             acceptances(&envelope, effects, controller)
         } else {
             Vec::new()
@@ -108,10 +108,104 @@ impl Journal {
             .context("session journal stopped accepting events")
     }
 
-    pub async fn finish(self) -> Result<()> {
+    pub async fn finish(mut self) -> Result<Option<JsonlOutput>> {
         drop(self.sender);
-        self.task.await?.context("persist session journal")
+        let skipped_updates = self.task.await?.context("persist session journal")?;
+        if let Some(output) = &mut self.output {
+            output.skipped_updates = skipped_updates;
+        }
+        Ok(self.output)
     }
+}
+
+enum Publication {
+    Progress(Box<Progress>),
+    Finished(Box<SolveResult>),
+}
+
+pub struct JsonlOutput {
+    sender: mpsc::Sender<Publication>,
+    done: oneshot::Receiver<io::Result<()>>,
+    skipped_updates: bool,
+}
+
+impl JsonlOutput {
+    fn start() -> Result<Self> {
+        let (sender, receiver) = mpsc::channel(256);
+        let (complete, done) = oneshot::channel();
+        // A consumer may never read again. A dedicated thread keeps a blocked
+        // pipe outside the solver, the journal, and Tokio's shutdown waits.
+        std::thread::Builder::new()
+            .name("rift-jsonl".into())
+            .spawn(move || {
+                let _ = complete.send(publish(receiver));
+            })?;
+        Ok(Self {
+            sender,
+            done,
+            skipped_updates: false,
+        })
+    }
+
+    pub async fn finish(self, result: &SolveResult) {
+        let Self {
+            sender,
+            done,
+            skipped_updates,
+        } = self;
+        let published = tokio::time::timeout(Duration::from_secs(1), async {
+            let _ = sender
+                .send(Publication::Finished(Box::new(result.clone())))
+                .await;
+            drop(sender);
+            done.await
+        })
+        .await;
+        match published {
+            Ok(Ok(Ok(()))) if !skipped_updates => {}
+            Ok(Ok(Err(error))) if error.kind() == io::ErrorKind::BrokenPipe => {}
+            Ok(Ok(Err(error))) => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "JSONL output stopped ({error}). The journal and result are saved."
+                );
+            }
+            _ => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "JSONL output was truncated. The journal and result are saved."
+                );
+            }
+        }
+    }
+}
+
+fn publish(mut receiver: mpsc::Receiver<Publication>) -> io::Result<()> {
+    let mut stdout = BufWriter::new(File::from(rustix::io::dup(io::stdout())?));
+    while let Some(publication) = receiver.blocking_recv() {
+        match publication {
+            Publication::Progress(progress) => {
+                let (entry, accepted) = *progress;
+                write_line(&mut stdout, &entry)?;
+                for report in accepted {
+                    write_line(&mut stdout, &report)?;
+                }
+            }
+            Publication::Finished(result) => {
+                write_line(
+                    &mut stdout,
+                    &serde_json::json!({
+                        "type": "session_finished",
+                        "elapsed_ms": result.termination.elapsed_ms,
+                        "status": result.status,
+                        "result": result,
+                    }),
+                )?;
+            }
+        }
+        stdout.flush()?;
+    }
+    Ok(())
 }
 
 fn write_line(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()> {

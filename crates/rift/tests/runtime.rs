@@ -290,6 +290,45 @@ fn jsonl_contains_only_events_and_finishes_with_persisted_result() {
 }
 
 #[test]
+fn an_unread_jsonl_pipe_does_not_prevent_persisting_the_result() {
+    let fixture = Fixture::new();
+    let mut child = fixture
+        .solve("many_bounds", 2.0, true, "jsonl")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("unread JSONL pipe held up finalization");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+    let root = fixture.root();
+    let saved: SolveResult =
+        serde_json::from_slice(&fs::read(root.join("result.json")).unwrap()).unwrap();
+    let replayed = checked(
+        fixture
+            .rift()
+            .arg("replay")
+            .arg(root)
+            .arg("--json")
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(saved, replayed);
+    assert!(saved.statistics.accepted_dual_bounds > 100);
+}
+
+#[test]
 fn configuration_file_is_overridden_by_explicit_flags() {
     let fixture = Fixture::new();
     fs::write(

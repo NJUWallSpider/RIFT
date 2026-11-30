@@ -46,6 +46,8 @@ rift verify /path/to/model.mps /path/to/solution.json
 ```
 
 Headless JSONL includes claim acceptance, provenance and the persisted result.
+If the reader stalls, the live stream can be truncated. The saved journal and
+result remain complete.
 Sessions include `manifest.json`, `config.toml`, `events.jsonl`, `result.json`,
 the frozen model, and retained solutions. The manifest records the BLAKE3
 hashes of the worker and its loaded solver library. Sessions live under

@@ -224,15 +224,7 @@ async fn solve(args: SolveArgs) -> Result<u8> {
     let outcome = outcome?;
     match format {
         Format::Json => println!("{}", serde_json::to_string_pretty(&outcome.result)?),
-        Format::Jsonl => println!(
-            "{}",
-            serde_json::json!({
-                "type": "session_finished",
-                "elapsed_ms": outcome.result.termination.elapsed_ms,
-                "status": outcome.result.status,
-                "result": outcome.result,
-            })
-        ),
+        Format::Jsonl => {}
         Format::Text => println!(
             "{:?} | {:.3} s\n{}",
             outcome.result.status,

@@ -380,7 +380,7 @@ pub async fn solve(
         clock,
     };
     let stop_verifying = cancel.child_token();
-    let journal = Journal::start(paths.root.join("events.jsonl"), config.format);
+    let journal = Journal::start(paths.root.join("events.jsonl"), config.format)?;
     let verifier = Verifier {
         model: Arc::clone(&model),
         artifacts: Arc::clone(&artifacts),
@@ -580,7 +580,7 @@ pub async fn solve(
         observer.model = run.controller.snapshot().observer_model.clone();
     }
     let final_status = Status::from_snapshot(run.controller.snapshot());
-    run.journal.finish().await?;
+    let jsonl = run.journal.finish().await?;
 
     let root = paths.root.clone();
     let output = config.output.clone();
@@ -597,6 +597,9 @@ pub async fn solve(
         Ok::<_, anyhow::Error>(result)
     })
     .await??;
+    if let Some(jsonl) = jsonl {
+        jsonl.finish(&result).await;
+    }
     Ok(RunOutcome { root, result })
 }
 
@@ -945,7 +948,7 @@ mod tests {
         ));
         let mut run = Running {
             controller,
-            journal: Journal::start(temp.path().join("test.jsonl"), Format::Json),
+            journal: Journal::start(temp.path().join("test.jsonl"), Format::Json)?,
             sink,
             snapshots,
             feedback,
@@ -1017,7 +1020,8 @@ mod tests {
         assert_ne!(incumbent.solution.artifact_id, candidate_id);
         cancel.cancel();
         ipc_task.await?;
-        run.journal.finish().await
+        run.journal.finish().await?;
+        Ok(())
     }
 
     #[tokio::test]

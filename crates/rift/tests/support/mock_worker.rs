@@ -67,6 +67,17 @@ fn main() -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_secs(100));
             (WorkerStatus::Limit, None)
         }
+        "many_bounds" => {
+            for value in -800..0 {
+                send(
+                    &mut stdout,
+                    WorkerMessage::DualBound {
+                        value: f64::from(value).try_into()?,
+                    },
+                )?;
+            }
+            (WorkerStatus::Limit, None)
+        }
         "cross" => {
             incumbent(&mut stdout, 4.0)?;
             (WorkerStatus::Optimal, Some(5.0))
