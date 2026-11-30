@@ -50,6 +50,8 @@ impl Fixture {
             .arg(&self.model)
             .args([
                 "--no-observer",
+                "--resource-mode",
+                "best-effort",
                 "--no-tui",
                 "--format",
                 format,
@@ -302,4 +304,17 @@ fn headless_solve_with_no_credentials_stops_in_preflight() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("AUTH_REQUIRED"));
     assert!(!fixture.temp.path().join("runs").exists());
+}
+
+#[test]
+fn disk_budget_ends_a_session_and_records_resource_usage() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .solve("limit", 8.0, true, "json")
+        .args(["--disk-limit-mib", "1"])
+        .output()
+        .unwrap();
+    let result = checked(output, 0);
+    assert_eq!(result.status, TerminationReason::ResourceLimit);
+    assert!(result.termination.detail.unwrap().contains("disk bytes"));
 }

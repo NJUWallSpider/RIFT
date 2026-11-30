@@ -3,7 +3,14 @@ use super::{
     codex::{Client, Notification, RpcError},
     environment::{Environment, PROFILE},
 };
-use crate::{config::SolveConfig, runtime::EventSink, session::SessionPaths};
+use crate::{
+    config::SolveConfig,
+    runtime::{
+        EventSink,
+        resources::{Resources, Role},
+    },
+    session::SessionPaths,
+};
 use anyhow::{Context, Result, bail};
 use rift_core::{
     controller::AdaptiveFeedback,
@@ -28,6 +35,7 @@ pub struct Adaptive {
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub feedback: watch::Receiver<Option<AdaptiveFeedback>>,
     pub cancel: CancellationToken,
+    pub resources: Arc<Resources>,
 }
 
 impl Adaptive {
@@ -37,7 +45,7 @@ impl Adaptive {
             return;
         }
         let result = self.run_with_restart().await;
-        let exit = match result {
+        let mut exit = match result {
             Ok(kind) => LaneExit {
                 kind,
                 native_status: None,
@@ -53,6 +61,9 @@ impl Adaptive {
                 }
             }
         };
+        if self.resources.control(Role::Adaptive).limited() {
+            exit.kind = LaneExitKind::ResourceLimited;
+        }
         let _ = self.sink.event(Event::LaneExited { lane, exit }).await;
     }
 
@@ -67,6 +78,8 @@ impl Adaptive {
                 command,
                 &self.paths.adaptive.join("transcript.jsonl"),
                 &self.paths.adaptive.join("stderr.log"),
+                &self.resources,
+                Role::Adaptive,
             )
             .await?;
             let result = self.attempt(&mut client, &mut state).await;
@@ -105,6 +118,17 @@ impl Adaptive {
         let prepared = async {
             client.initialize().await?;
             self.environment.check(client, &self.paths).await?;
+            crate::session::write_json(
+                &self.paths.adaptive.join("environment.json"),
+                &json!({
+                    "filesystem": "restricted",
+                    "network": self.config.settings.adaptive.network,
+                    "online_backend_policy_advisory": self.config.settings.adaptive.network == crate::config::NetworkPolicy::On,
+                    "allowed_backends": self.environment.allowed_backends,
+                    "wheelhouse": self.environment.wheelhouse.is_some(),
+                    "highs_source_hash": self.environment.highs_source_hash,
+                }),
+            )?;
             let resumed = if let Some(thread) = &state.thread {
                 client.request("thread/resume", json!({
                     "threadId": thread, "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
@@ -288,6 +312,9 @@ impl Adaptive {
                 "network_policy": config.settings.adaptive.network,
                 "package_policy": config.settings.adaptive.packages,
                 "backend_policy": config.settings.adaptive.backends,
+            "allowed_backends": self.environment.allowed_backends,
+            "wheelhouse_path": self.environment.wheelhouse,
+            "highs_source_path": self.environment.highs_source,
                 "cpu_threads": config.budget.adaptive_threads(), "memory_bytes": config.budget.memory_bytes,
                 "remaining_seconds": self.sink.clock.remaining().as_secs_f64(),
                 "trust_policy": config.trust_policy,

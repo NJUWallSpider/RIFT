@@ -1,4 +1,7 @@
-use crate::runtime::process::ManagedProcess;
+use crate::runtime::{
+    process::ManagedProcess,
+    resources::{Resources, Role},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +62,8 @@ impl Client {
         mut command: Command,
         transcript: &Path,
         stderr_path: &Path,
+        resources: &Arc<Resources>,
+        role: Role,
     ) -> Result<Self> {
         let log = tokio::fs::OpenOptions::new()
             .create(true)
@@ -74,7 +79,7 @@ impl Client {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut process = ManagedProcess::spawn(command)?;
+        let mut process = resources.spawn(command, role)?;
         let stdout = process.child.stdout.take().context("App Server stdout")?;
         let mut stderr = process.child.stderr.take().context("App Server stderr")?;
         let input = process.child.stdin.take().context("App Server stdin")?;

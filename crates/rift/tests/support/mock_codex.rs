@@ -63,10 +63,12 @@ fn serve(
             "initialized" => {}
             "command/exec" => {
                 let denied = params["command"].as_array().is_some_and(|args| {
-                    args.iter().any(|arg| {
-                        arg.as_str()
-                            .is_some_and(|arg| arg.contains(".rift-probe-private"))
-                    })
+                    let last = args.last().and_then(Value::as_str).unwrap_or_default();
+                    last.contains(".rift-probe-private")
+                        || last.contains(".rift-probe-link")
+                        || args.get(2).and_then(Value::as_str) == Some("tcp")
+                        || (last.ends_with("model.mps")
+                            && args.get(2).and_then(Value::as_str) == Some("write"))
                 });
                 send(
                     &mut output,

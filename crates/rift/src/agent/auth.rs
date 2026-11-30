@@ -27,6 +27,10 @@ pub struct Installation {
 
 impl Installation {
     pub async fn locate() -> Result<Self> {
+        Self::locate_in(data_dir()?.join("codex")).await
+    }
+
+    pub async fn locate_in(home: PathBuf) -> Result<Self> {
         let executable = match env::var_os("RIFT_CODEX_PATH") {
             Some(path) => {
                 let path = PathBuf::from(path);
@@ -60,7 +64,6 @@ impl Installation {
             version == CODEX_VERSION,
             "RIFT requires Codex CLI {CODEX_VERSION}; installed version is {version}"
         );
-        let home = data_dir()?.join("codex");
         DirBuilder::new()
             .mode(0o700)
             .recursive(true)

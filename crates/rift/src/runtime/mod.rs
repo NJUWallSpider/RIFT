@@ -1,4 +1,7 @@
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod process;
+pub mod resources;
 
 use crate::{
     agent::{
@@ -14,6 +17,7 @@ use crate::{
     session::{self, Manifest, SessionPaths},
 };
 use anyhow::{Context, Result, bail};
+use resources::{Resources, Role};
 use rift_core::{
     ArtifactId, ClaimId, SessionId,
     claim::{Claim, ClaimDisposition, TrustLevel},
@@ -164,6 +168,14 @@ pub async fn solve(
     let config = Arc::new(config);
     let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
+    let cancel = CancellationToken::new();
+    let _cleanup = cancel.clone().drop_guard();
+    let resources = Resources::prepare(
+        id,
+        config.budget,
+        config.settings.resources.enforcement,
+        &cancel,
+    )?;
     let paths = SessionPaths::create(&data_dir()?, id)?;
     let prepared = {
         let paths = paths.clone();
@@ -194,7 +206,9 @@ pub async fn solve(
         network_policy: config.settings.adaptive.network,
         trust_agent: config.settings.solver.trust_agent,
         prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
+        environment: None,
     });
+    manifest.resources.enforcement = resources.enforcement().into();
     session::write_config(&paths, &config)?;
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
     let model = Arc::new(model);
@@ -212,8 +226,6 @@ pub async fn solve(
         admission,
         clock,
     };
-    let cancel = CancellationToken::new();
-    let _cleanup = cancel.clone().drop_guard();
     let stop_verifying = cancel.child_token();
     let journal = Journal::start(paths.root.join("events.jsonl"), config.format);
     let verifier = Verifier {
@@ -251,13 +263,15 @@ pub async fn solve(
         config.budget,
         Arc::clone(&artifacts),
         sink.clone(),
-        cancel.clone(),
+        Arc::clone(&resources),
     ));
+    tasks.spawn(Arc::clone(&resources).monitor(paths.root.clone(), sink.clone(), cancel.clone()));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
     {
         let config = Arc::clone(&config);
         let paths = paths.clone();
-        let cancel = cancel.clone();
+        let resources = Arc::clone(&resources);
+        let cancel = resources.control(Role::Adaptive).cancel;
         let sink = sink.clone();
         let model = model.id;
         tasks.spawn(async move {
@@ -280,6 +294,7 @@ pub async fn solve(
                         snapshots: view,
                         feedback: feedback_view,
                         cancel,
+                        resources,
                     }
                     .run()
                     .await
@@ -334,6 +349,9 @@ pub async fn solve(
     result.baseline.backend = Some(manifest.baseline.name.clone());
     if let Some(adaptive) = &mut manifest.adaptive {
         adaptive.model = run.controller.snapshot().adaptive_model.clone();
+        adaptive.environment = std::fs::File::open(paths.adaptive.join("environment.json"))
+            .ok()
+            .and_then(|file| serde_json::from_reader(file).ok());
     }
     let final_status = Status::from_snapshot(run.controller.snapshot());
     run.journal.finish().await?;
@@ -743,5 +761,79 @@ mod tests {
         cancel.cancel();
         ipc_task.await?;
         run.journal.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the pinned real Codex binary and OS sandbox support"]
+    async fn real_codex_enforces_filesystem_network_and_report_socket() -> Result<()> {
+        use clap::Parser;
+        let temp = tempfile::tempdir_in("/tmp")?;
+        let original = temp.path().join("fixture.mps");
+        std::fs::write(&original, b"ROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n")?;
+        let args = crate::cli::Cli::try_parse_from([
+            "rift",
+            original.to_str().unwrap(),
+            "--no-tui",
+            "--resource-mode",
+            "best-effort",
+        ])?;
+        let config = crate::config::Settings::default().resolve(args.solve)?;
+        let id = SessionId(uuid::Uuid::new_v4());
+        let paths = SessionPaths::create(temp.path(), id)?;
+        std::fs::copy(&original, paths.model())?;
+        let model = rift_core::mps::parse_path(&original)?;
+        let install = Installation::locate_in(temp.path().join("codex")).await?;
+        let cancel = CancellationToken::new();
+        let _stop = cancel.clone().drop_guard();
+        let resources = Resources::prepare(
+            id,
+            config.budget,
+            config.settings.resources.enforcement,
+            &cancel,
+        )?;
+        let controller = Controller::new(
+            id,
+            ControllerConfig {
+                model_id: model.id,
+                objective_sense: model.sense,
+                relative_gap_limit: Finite::ZERO,
+                time_limit_ms: 10_000,
+                tolerances: Tolerances::default(),
+                trust_policy: TrustPolicy::Conservative,
+            },
+        )?;
+        let (_snapshots, view) = watch::channel(controller.snapshot().clone());
+        let (sender, _inbox) = mpsc::channel(8);
+        let (admission, _) = watch::channel(Admission::Open);
+        let sink = EventSink {
+            sender,
+            admission,
+            clock: Clock::start(Duration::from_secs(10)),
+        };
+        let socket = ReportSocket::bind()?;
+        let env = Environment::adaptive(&paths, &config, model.id, socket.path())?;
+        let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts, 1 << 20)?);
+        let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
+        let client = crate::agent::codex::Client::start(
+            env.command(&install)?,
+            &paths.adaptive.join("transcript.jsonl"),
+            &paths.adaptive.join("stderr.log"),
+            &resources,
+            Role::Adaptive,
+        )
+        .await?;
+        client.initialize().await?;
+        let verified = env.check(&client, &paths).await;
+        client.stop().await?;
+        cancel.cancel();
+        ipc.await?;
+        if let Err(error) = &verified {
+            eprintln!(
+                "sandbox fixture stderr size: {}",
+                paths.adaptive.join("stderr.log").metadata()?.len()
+            );
+            eprintln!("sandbox fixture error: {error:#}");
+        }
+        verified
     }
 }

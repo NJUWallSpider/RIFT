@@ -6,6 +6,7 @@ mod config;
 mod framing;
 mod ipc;
 mod journal;
+mod package;
 mod report;
 mod runtime;
 mod session;
@@ -13,7 +14,7 @@ mod session;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
-use config::{Backend, ResourceMode, Settings};
+use config::{Backend, Settings};
 use rift_core::{
     mps,
     solution::Solution,
@@ -106,6 +107,35 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             print!("{}", toml::to_string_pretty(&Settings::load()?)?);
             Ok(0)
         }
+        Some(Command::Package {
+            command: cli::PackageCommand::Install { name },
+        }) => {
+            package::install(&name).await?;
+            Ok(0)
+        }
+        Some(Command::SandboxProbe { probe }) => {
+            match probe {
+                cli::SandboxProbe::Read { path } => {
+                    use std::io::Read;
+                    let mut file = File::open(path)?;
+                    let mut byte = [0_u8; 1];
+                    let _ = file.read(&mut byte)?;
+                }
+                cli::SandboxProbe::Write { path } => {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)?;
+                }
+                cli::SandboxProbe::Tcp { address } => {
+                    std::net::TcpStream::connect_timeout(
+                        &address,
+                        std::time::Duration::from_secs(1),
+                    )?;
+                }
+            }
+            Ok(0)
+        }
     }
 }
 
@@ -116,10 +146,6 @@ async fn solve(args: SolveArgs) -> Result<u8> {
     ensure!(
         metadata.is_file(),
         "the MPS path must refer to a regular file"
-    );
-    ensure!(
-        config.settings.resources.enforcement != ResourceMode::Hard,
-        "hard CPU and memory enforcement is unavailable"
     );
     let worker = backend::Worker::probe(config.settings.solver.backend).await?;
     let codex = agent::auth::Installation::locate().await?;

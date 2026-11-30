@@ -104,6 +104,8 @@ pub struct AdaptiveManifest {
     pub network_policy: crate::config::NetworkPolicy,
     pub trust_agent: bool,
     pub prompt_hash: String,
+    #[serde(default)]
+    pub environment: Option<serde_json::Value>,
 }
 
 impl Manifest {

@@ -2,7 +2,11 @@ use crate::{
     artifact::{ArtifactKind, ArtifactStore},
     config::{Backend, ResourceBudget},
     framing,
-    runtime::{EventSink, process::ManagedProcess},
+    runtime::{
+        EventSink,
+        process::ManagedProcess,
+        resources::{Resources, Role},
+    },
     session::{BaselineManifest, SessionPaths},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -148,9 +152,20 @@ pub async fn run(
     budget: ResourceBudget,
     artifacts: Arc<ArtifactStore>,
     sink: EventSink,
-    cancel: CancellationToken,
+    resources: Arc<Resources>,
 ) {
-    let exit = match drive(worker, &paths, budget, artifacts, &sink, &cancel).await {
+    let control = resources.control(Role::Baseline);
+    let mut exit = match drive(
+        worker,
+        &paths,
+        budget,
+        artifacts,
+        &sink,
+        &control.cancel,
+        &resources,
+    )
+    .await
+    {
         Ok(exit) => exit,
         Err(error) => {
             let detail = format!("{error:#}");
@@ -162,6 +177,9 @@ pub async fn run(
             }
         }
     };
+    if control.limited() {
+        exit.kind = LaneExitKind::ResourceLimited;
+    }
     let _ = sink
         .event(Event::LaneExited {
             lane: Lane::Baseline,
@@ -177,6 +195,7 @@ async fn drive(
     artifacts: Arc<ArtifactStore>,
     sink: &EventSink,
     cancel: &CancellationToken,
+    resources: &Arc<Resources>,
 ) -> Result<LaneExit> {
     let remaining = sink.clock.remaining();
     let mut command = Command::new(worker.path);
@@ -195,7 +214,15 @@ async fn drive(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut process = ManagedProcess::spawn(command)?;
+    for variable in [
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    ] {
+        command.env(variable, budget.baseline_threads().to_string());
+    }
+    let mut process = resources.spawn(command, Role::Baseline)?;
     let stdout = process
         .child
         .stdout

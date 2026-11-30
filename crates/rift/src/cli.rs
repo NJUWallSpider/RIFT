@@ -57,6 +57,28 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Install a package from the session's frozen catalog.
+    Package {
+        #[command(subcommand)]
+        command: PackageCommand,
+    },
+    #[command(hide = true)]
+    SandboxProbe {
+        #[command(subcommand)]
+        probe: SandboxProbe,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PackageCommand {
+    Install { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum SandboxProbe {
+    Read { path: PathBuf },
+    Write { path: PathBuf },
+    Tcp { address: std::net::SocketAddr },
 }
 
 #[derive(Clone, Args)]
