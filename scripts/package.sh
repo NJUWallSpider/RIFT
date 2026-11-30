@@ -48,6 +48,6 @@ bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
     python3 scripts/third-party-notices.py "$stage" "$highs"
 env -u RIFT_HIGHS_LIBRARY -u HIGHS_HOME "$stage/bin/rift-worker-highs" --probe
 "$stage/bin/highs" --version
-tar -czf "$temporary/$name.tar.gz" -C "$temporary" "$name"
+COPYFILE_DISABLE=1 tar -czf "$temporary/$name.tar.gz" -C "$temporary" "$name"
 mv "$temporary/$name.tar.gz" "dist/$name.tar.gz"
 printf '%s\n' "$PWD/dist/$name.tar.gz"
