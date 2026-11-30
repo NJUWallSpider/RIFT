@@ -10,6 +10,7 @@ mod package;
 mod report;
 mod runtime;
 mod session;
+mod tui;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -24,7 +25,7 @@ use rift_core::{
 use std::{fs::File, io::BufReader, path::Path, process::ExitCode};
 use tokio_util::sync::CancellationToken;
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     match dispatch(Cli::parse()).await {
         Ok(code) => ExitCode::from(code),

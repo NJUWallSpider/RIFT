@@ -58,7 +58,7 @@ impl Clock {
         Self { start, deadline }
     }
 
-    fn elapsed(self) -> u64 {
+    pub fn elapsed(self) -> u64 {
         self.start.elapsed().as_millis() as u64
     }
 
@@ -217,6 +217,7 @@ pub async fn solve(
         config.budget.disk_bytes - bytes,
     )?);
     let controller = Controller::new(id, manifest.controller.clone())?;
+    let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sender, mut inbox) = mpsc::channel(64);
@@ -242,6 +243,7 @@ pub async fn solve(
         sink: sink.clone(),
         snapshots,
         feedback,
+        history: history.clone(),
         verifier,
         replies: HashMap::new(),
     };
@@ -267,6 +269,23 @@ pub async fn solve(
     ));
     tasks.spawn(Arc::clone(&resources).monitor(paths.root.clone(), sink.clone(), cancel.clone()));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
+    if let Some(history) = history {
+        let live = crate::tui::Live {
+            paths: paths.clone(),
+            config: Arc::clone(&config),
+            snapshots: view.clone(),
+            history,
+            clock,
+            stop: cancel.clone(),
+            request_cancel: requested_cancel.clone(),
+        };
+        tasks.spawn(async move {
+            if let Ok(Err(error)) = tokio::task::spawn_blocking(move || crate::tui::run(live)).await
+            {
+                eprintln!("terminal display: {error:#}");
+            }
+        });
+    }
     {
         let config = Arc::clone(&config);
         let paths = paths.clone();
@@ -380,6 +399,7 @@ struct Running {
     sink: EventSink,
     snapshots: watch::Sender<SolveSnapshot>,
     feedback: watch::Sender<Option<AdaptiveFeedback>>,
+    history: Option<Arc<crate::tui::History>>,
     verifier: Verifier,
     replies: HashMap<ClaimId, oneshot::Sender<ClaimReceipt>>,
 }
@@ -449,6 +469,9 @@ impl Running {
         let id = ClaimId(envelope.id.0);
         let effects = self.controller.apply(envelope.clone())?;
         self.journal.append(envelope, &effects).await?;
+        if let Some(history) = &self.history {
+            history.record(self.controller.snapshot());
+        }
         self.snapshots
             .send_replace(self.controller.snapshot().clone());
         if let Some(reply) = respond {
@@ -693,6 +716,7 @@ mod tests {
             sink,
             snapshots,
             feedback,
+            history: None,
             verifier: Verifier {
                 model: Arc::clone(&model),
                 artifacts: Arc::clone(&artifacts),
