@@ -194,6 +194,114 @@ pub struct RunOutcome {
     pub result: SolveResult,
 }
 
+pub struct SandboxDiagnostic {
+    pub executable_policy: Result<()>,
+}
+
+pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
+    use clap::Parser;
+    use rift_core::state::ControllerConfig;
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let id = SessionId(uuid::Uuid::new_v4());
+    let paths = SessionPaths::create(temp.path(), id)?;
+    let model_path = paths.model();
+    std::fs::write(&model_path, b"ROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n")?;
+    let args = crate::cli::Cli::try_parse_from([
+        "rift",
+        model_path
+            .to_str()
+            .context("probe model path is not UTF-8")?,
+        "--profile",
+        "research",
+        "--no-tui",
+        "--resource-mode",
+        "best-effort",
+    ])?;
+    let config = crate::config::Settings::default().resolve(args.solve)?;
+    let model = rift_core::mps::parse_path(&model_path)?;
+    let install = Installation::locate_in(temp.path().join("codex")).await?;
+    let mock_auth = install.home.join("mock-auth.json");
+    let journal = paths.root.join("events.jsonl");
+    let misplaced_tool = install.home.join("unauthorized-solver");
+    std::fs::write(&mock_auth, b"{}")?;
+    std::fs::write(&journal, b"sandbox fixture\n")?;
+    let cancel = CancellationToken::new();
+    let _stop = cancel.clone().drop_guard();
+    let resources = Resources::prepare(
+        id,
+        config.budget,
+        config.settings.resources.enforcement,
+        &cancel,
+    )?;
+    let controller = Controller::new(
+        id,
+        ControllerConfig {
+            model_id: model.id,
+            objective_sense: model.sense,
+            relative_gap_limit: config.gap_limit,
+            time_limit_ms: 10_000,
+            tolerances: Tolerances::default(),
+            trust_policy: config.trust_policy,
+        },
+    )?;
+    let (_snapshots, view) = watch::channel(controller.snapshot().clone());
+    let (sender, _inbox) = mpsc::channel(8);
+    let (admission, _) = watch::channel(Admission::Open);
+    let sink = EventSink {
+        sender,
+        admission,
+        clock: Clock::start(Duration::from_secs(10)),
+    };
+    let socket = ReportSocket::bind()?;
+    let environment = Environment::adaptive(&paths, &config, model.id, socket.path())?;
+    std::fs::copy(&environment.report, &misplaced_tool)?;
+    let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts, 1 << 20)?);
+    let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
+    let mut command = environment.command(&install)?;
+    command.env("RIFT_DOCTOR_PRIVATE", "sandbox fixture");
+    let client = crate::agent::codex::Client::start(
+        command,
+        &paths.adaptive.join("transcript.jsonl"),
+        &paths.adaptive.join("stderr.log"),
+        &resources,
+        Role::Adaptive,
+    )
+    .await?;
+    let verified = async {
+        client.initialize().await?;
+        environment.check(&client, &paths).await?;
+        for (operation, path) in [("read", mock_auth), ("write", journal)] {
+            let path = path.to_str().context("probe path is not UTF-8")?;
+            environment
+                .probe(&client, &["sandbox-probe", operation, path], false)
+                .await?;
+        }
+        environment
+            .probe(
+                &client,
+                &["sandbox-probe", "env-unset", "RIFT_DOCTOR_PRIVATE"],
+                true,
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
+    let executable_policy = if verified.is_ok() {
+        environment
+            .probe_command(&client, &misplaced_tool, &["--version"], false)
+            .await
+    } else {
+        Err(anyhow::anyhow!(
+            "sandbox did not pass filesystem and network probes"
+        ))
+    };
+    let stopped = client.stop().await;
+    cancel.cancel();
+    ipc.await?;
+    verified.and(stopped)?;
+    Ok(SandboxDiagnostic { executable_policy })
+}
+
 pub async fn solve(
     config: SolveConfig,
     worker: Worker,
@@ -562,7 +670,9 @@ impl Running {
         let envelope = self.controller.envelope(event, elapsed);
         let id = ClaimId(envelope.id.0);
         let effects = self.controller.apply(envelope.clone())?;
-        self.journal.append(envelope, &effects).await?;
+        self.journal
+            .append(envelope, &effects, &self.controller)
+            .await?;
         if let Some(history) = &self.history {
             history.record(self.controller.snapshot());
         }
@@ -884,74 +994,13 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the pinned real Codex binary and OS sandbox support"]
     async fn real_codex_enforces_filesystem_network_and_report_socket() -> Result<()> {
-        use clap::Parser;
-        let temp = tempfile::tempdir_in("/tmp")?;
-        let original = temp.path().join("fixture.mps");
-        std::fs::write(&original, b"ROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n")?;
-        let args = crate::cli::Cli::try_parse_from([
-            "rift",
-            original.to_str().unwrap(),
-            "--no-tui",
-            "--resource-mode",
-            "best-effort",
-        ])?;
-        let config = crate::config::Settings::default().resolve(args.solve)?;
-        let id = SessionId(uuid::Uuid::new_v4());
-        let paths = SessionPaths::create(temp.path(), id)?;
-        std::fs::copy(&original, paths.model())?;
-        let model = rift_core::mps::parse_path(&original)?;
-        let install = Installation::locate_in(temp.path().join("codex")).await?;
-        let cancel = CancellationToken::new();
-        let _stop = cancel.clone().drop_guard();
-        let resources = Resources::prepare(
-            id,
-            config.budget,
-            config.settings.resources.enforcement,
-            &cancel,
-        )?;
-        let controller = Controller::new(
-            id,
-            ControllerConfig {
-                model_id: model.id,
-                objective_sense: model.sense,
-                relative_gap_limit: Finite::ZERO,
-                time_limit_ms: 10_000,
-                tolerances: Tolerances::default(),
-                trust_policy: TrustPolicy::Conservative,
-            },
-        )?;
-        let (_snapshots, view) = watch::channel(controller.snapshot().clone());
-        let (sender, _inbox) = mpsc::channel(8);
-        let (admission, _) = watch::channel(Admission::Open);
-        let sink = EventSink {
-            sender,
-            admission,
-            clock: Clock::start(Duration::from_secs(10)),
-        };
-        let socket = ReportSocket::bind()?;
-        let env = Environment::adaptive(&paths, &config, model.id, socket.path())?;
-        let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts, 1 << 20)?);
-        let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
-        let client = crate::agent::codex::Client::start(
-            env.command(&install)?,
-            &paths.adaptive.join("transcript.jsonl"),
-            &paths.adaptive.join("stderr.log"),
-            &resources,
-            Role::Adaptive,
-        )
-        .await?;
-        client.initialize().await?;
-        let verified = env.check(&client, &paths).await;
-        client.stop().await?;
-        cancel.cancel();
-        ipc.await?;
-        if let Err(error) = &verified {
-            eprintln!(
-                "sandbox fixture stderr size: {}",
-                paths.adaptive.join("stderr.log").metadata()?.len()
-            );
-            eprintln!("sandbox fixture error: {error:#}");
-        }
-        verified
+        probe_sandbox().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an OS sandbox that denies launches from unauthorized locations"]
+    async fn real_codex_rejects_unauthorized_executables() -> Result<()> {
+        probe_sandbox().await?.executable_policy
     }
 }

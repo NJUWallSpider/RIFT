@@ -38,6 +38,15 @@ pub enum Command {
     /// Replay the recorded controller events without starting either solve lane.
     Replay {
         session_directory: PathBuf,
+        /// Print the reconstructed result as JSON even in an interactive terminal.
+        #[arg(long)]
+        json: bool,
+        /// Set the playback rate (0.25 to 64 times the recorded speed).
+        #[arg(long, conflicts_with = "json", value_parser = playback_speed)]
+        speed: Option<f64>,
+        /// Start playback at this journal event ID.
+        #[arg(long, conflicts_with = "json")]
+        from_event: Option<u64>,
     },
     /// Submit a mathematical claim from the adaptive workspace.
     Report {
@@ -69,6 +78,14 @@ pub enum Command {
     },
 }
 
+fn playback_speed(input: &str) -> Result<f64, String> {
+    input
+        .parse::<f64>()
+        .ok()
+        .filter(|value| (0.25..=64.0).contains(value))
+        .ok_or_else(|| "playback speed must be between 0.25 and 64".into())
+}
+
 #[derive(Subcommand)]
 pub enum PackageCommand {
     Install { name: String },
@@ -79,6 +96,7 @@ pub enum SandboxProbe {
     Read { path: PathBuf },
     Write { path: PathBuf },
     Tcp { address: std::net::SocketAddr },
+    EnvUnset { name: String },
 }
 
 #[derive(Clone, Args)]

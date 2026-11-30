@@ -4,7 +4,7 @@ use crate::{
     config::{BackendPolicy, NetworkPolicy, PackagePolicy, SolveConfig},
     session::SessionPaths,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use rift_core::ModelId;
 use serde_json::{Value, json};
 use std::{
@@ -212,8 +212,19 @@ impl Environment {
         check
     }
 
-    async fn probe(&self, client: &Client, args: &[&str], allowed: bool) -> Result<()> {
-        let command: Vec<_> = std::iter::once(string(&self.report)?)
+    pub(crate) async fn probe(&self, client: &Client, args: &[&str], allowed: bool) -> Result<()> {
+        self.probe_command(client, &self.report, args, allowed)
+            .await
+    }
+
+    pub(crate) async fn probe_command(
+        &self,
+        client: &Client,
+        path: &Path,
+        args: &[&str],
+        allowed: bool,
+    ) -> Result<()> {
+        let command: Vec<_> = std::iter::once(string(path)?)
             .chain(args.iter().map(|arg| (*arg).to_owned()))
             .collect();
         let result = client
@@ -230,10 +241,20 @@ impl Environment {
             .get("exitCode")
             .and_then(Value::as_i64)
             .context("permission probe returned no exit status")?;
-        ensure!(
-            (code == 0) == allowed,
-            "adaptive sandbox failed {args:?} with exit {code}"
-        );
+        if (code == 0) != allowed {
+            let stderr: String = result["stderr"]
+                .as_str()
+                .and_then(|stderr| stderr.lines().find(|line| !line.trim().is_empty()))
+                .unwrap_or_default()
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(240)
+                .collect();
+            anyhow::bail!(
+                "adaptive sandbox failed {} {args:?} with exit {code} {stderr}",
+                path.display()
+            );
+        }
         Ok(())
     }
 }
@@ -253,6 +274,7 @@ fn install_solver_tools(
                 .as_ref()
                 .and_then(|path| path.parent()?.parent())
                 .map(|path| path.join("bin")),
+            std::env::current_exe()?.parent().map(Path::to_path_buf),
         ];
         let Some(path) = find_executable(exe, preferred.into_iter().flatten()) else {
             continue;

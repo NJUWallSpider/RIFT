@@ -14,7 +14,7 @@ use std::{
     sync::Mutex,
 };
 
-const HISTORY_POINTS: usize = 4096;
+pub const HISTORY_POINTS: usize = 4096;
 const LOG_LINES: usize = 900;
 const MAX_READ: u64 = 128 * 1024;
 
@@ -24,12 +24,9 @@ pub struct Point {
     pub values: [Option<f64>; 6],
 }
 
-#[derive(Default)]
-pub struct History(Mutex<VecDeque<Point>>);
-
-impl History {
-    pub fn record(&self, snapshot: &SolveSnapshot) {
-        let point = Point {
+impl From<&SolveSnapshot> for Point {
+    fn from(snapshot: &SolveSnapshot) -> Self {
+        Self {
             ms: snapshot.elapsed_ms,
             values: [
                 snapshot.effective.primal.map(|x| x.bound.value.get()),
@@ -39,7 +36,16 @@ impl History {
                 snapshot.adaptive.primal.map(|x| x.bound.value.get()),
                 snapshot.adaptive.dual.map(|x| x.value.get()),
             ],
-        };
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct History(Mutex<VecDeque<Point>>);
+
+impl History {
+    pub fn record(&self, snapshot: &SolveSnapshot) {
+        let point = Point::from(snapshot);
         let mut points = self.0.lock().expect("UI history");
         if points
             .back()
@@ -75,6 +81,7 @@ pub struct App {
     pub scroll: usize,
     pub follow: bool,
     pub help: bool,
+    pub playback: Option<String>,
     panels: [Tail; 4],
 }
 
@@ -98,25 +105,68 @@ impl App {
                 "conservative"
             },
         );
-        Self {
+        Self::with_panels(
             model,
             environment,
-            time_limit_ms: config.budget.time_limit.as_millis() as u64,
-            theme: config.settings.ui.theme,
-            selected: if config.settings.observer.enabled {
-                0
-            } else {
-                1
-            },
-            scroll: 0,
-            follow: true,
-            help: false,
-            panels: [
+            config.budget.time_limit.as_millis() as u64,
+            config.settings.ui.theme,
+            usize::from(!config.settings.observer.enabled),
+            [
                 Tail::new(paths.observer.join("reports.jsonl"), LogType::Observer),
                 Tail::new(paths.adaptive.join("transcript.jsonl"), LogType::Adaptive),
                 Tail::new(paths.input.join("baseline.log"), LogType::Baseline),
                 Tail::new(paths.root.join("events.jsonl"), LogType::Events),
             ],
+        )
+    }
+
+    pub fn replay(model: String, environment: String, time_limit_ms: u64, theme: Theme) -> Self {
+        Self::with_panels(
+            model,
+            environment,
+            time_limit_ms,
+            theme,
+            0,
+            std::array::from_fn(|_| Tail::new(PathBuf::new(), LogType::Events)),
+        )
+    }
+
+    fn with_panels(
+        model: String,
+        environment: String,
+        time_limit_ms: u64,
+        theme: Theme,
+        selected: usize,
+        panels: [Tail; 4],
+    ) -> Self {
+        Self {
+            model,
+            environment,
+            time_limit_ms,
+            theme,
+            selected,
+            scroll: 0,
+            follow: true,
+            help: false,
+            playback: None,
+            panels,
+        }
+    }
+
+    pub fn show_recorded_logs(&mut self, log: &[String]) {
+        let panel = &mut self.panels[0];
+        panel.lines.clear();
+        panel.partial.clear();
+        for line in &log[log.len().saturating_sub(LOG_LINES)..] {
+            panel.append(line);
+        }
+    }
+
+    pub fn tab_titles(&self) -> &[&str] {
+        if self.playback.is_some() {
+            &TITLES[3..]
+        } else {
+            &TITLES
         }
     }
 
@@ -143,7 +193,7 @@ impl App {
 
     pub fn key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Tab => {
+            KeyCode::Tab if self.playback.is_none() => {
                 self.selected = (self.selected + 1) % TITLES.len();
                 self.follow = true;
             }
@@ -312,14 +362,30 @@ fn log_line(kind: LogType, bytes: &[u8]) -> Option<String> {
                 return None;
             }
             let t = event["elapsed_ms"].as_u64().unwrap_or(0) as f64 / 1000.0;
-            let mut line = format!("{t:7.2} s  {}", label.replace('_', " "));
+            let id = event["id"].as_u64().unwrap_or_default();
+            let mut line = format!("{t:7.2} s  #{id} {}", label.replace('_', " "));
             if let Some(lane) = event["lane"].as_str() {
                 line.push_str(&format!(" · {lane}"));
             }
+            if label == "observer_report"
+                && let Some(summary) = event["text"].as_str()
+            {
+                line.push_str(" · ");
+                line.push_str(summary);
+            }
             if let Some(effects) = event["effects"].as_array() {
                 for effect in effects {
-                    if effect["type"] == "claim_changed" && effect["disposition"] == "revoked" {
-                        line.push_str(&format!(" · claim {} revoked", effect["claim_id"]));
+                    match effect["type"].as_str() {
+                        Some("claim_changed") if effect["disposition"] == "revoked" => {
+                            line.push_str(&format!(" · claim {} revoked", effect["claim_id"]));
+                        }
+                        Some("notify_adaptive") => {
+                            if let Some(detail) = effect["feedback"]["detail"].as_str() {
+                                line.push_str(" · ");
+                                line.push_str(detail);
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -328,4 +394,8 @@ fn log_line(kind: LogType, bytes: &[u8]) -> Option<String> {
         }
         LogType::Baseline => unreachable!(),
     }
+}
+
+pub fn event_line(line: &str) -> Option<String> {
+    log_line(LogType::Events, line.as_bytes())
 }

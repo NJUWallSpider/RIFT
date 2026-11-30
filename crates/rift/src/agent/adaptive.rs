@@ -123,7 +123,7 @@ impl Adaptive {
                 &json!({
                     "filesystem": "restricted",
                     "network": self.config.settings.adaptive.network,
-                    "online_backend_policy_advisory": self.config.settings.adaptive.network == crate::config::NetworkPolicy::On,
+                    "backend_policy_advisory": cfg!(target_os = "macos") || self.config.settings.adaptive.network == crate::config::NetworkPolicy::On,
                     "allowed_backends": self.environment.allowed_backends,
                     "wheelhouse": self.environment.wheelhouse.is_some(),
                     "highs_source_hash": self.environment.highs_source_hash,

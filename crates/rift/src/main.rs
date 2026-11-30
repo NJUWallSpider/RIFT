@@ -22,7 +22,12 @@ use rift_core::{
     state::TerminationReason,
     verifier::{Tolerances, verify},
 };
-use std::{fs::File, io::BufReader, path::Path, process::ExitCode};
+use std::{
+    fs::File,
+    io::{self, BufReader, IsTerminal},
+    path::Path,
+    process::ExitCode,
+};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::main(worker_threads = 2)]
@@ -55,11 +60,23 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Some(Command::Verify { model, solution }) => verify_solution(&model, &solution),
-        Some(Command::Replay { session_directory }) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&journal::replay(&session_directory)?)?
-            );
+        Some(Command::Replay {
+            session_directory,
+            json,
+            speed,
+            from_event,
+        }) => {
+            let interactive = !json && io::stdin().is_terminal() && io::stdout().is_terminal();
+            if interactive {
+                tui::replay(&session_directory, speed.unwrap_or(1.0), from_event)?;
+            } else {
+                ensure!(
+                    speed.is_none() && from_event.is_none(),
+                    "playback controls require an interactive terminal"
+                );
+                let replayed = journal::replay(&session_directory, |_, _| {})?;
+                println!("{}", serde_json::to_string_pretty(&replayed.result)?);
+            }
             Ok(0)
         }
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
@@ -72,11 +89,8 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Some(Command::Doctor) => {
-            println!(
-                "Platform       {}-{}",
-                std::env::consts::ARCH,
-                std::env::consts::OS
-            );
+            println!("RIFT Environment Check\n");
+            println!("Platform       {}", session::target());
             match agent::auth::Installation::locate().await {
                 Ok(codex) => {
                     println!("Codex          {}", codex.version);
@@ -89,8 +103,13 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 Err(error) => println!("Codex          {error:#}"),
             }
             print_backends().await;
-            for (name, command) in [("Python", "python3"), ("C++ compiler", "clang++")] {
-                let available = backend::find_executable(command, std::iter::empty()).is_some();
+            for (name, commands) in [
+                ("Python", &["python3"][..]),
+                ("C++ compiler", &["c++", "clang++", "g++"][..]),
+            ] {
+                let available = commands
+                    .iter()
+                    .any(|command| backend::find_executable(command, std::iter::empty()).is_some());
                 println!(
                     "{name:14} {}",
                     if available {
@@ -100,6 +119,25 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                     }
                 );
             }
+            match runtime::probe_sandbox().await {
+                Ok(probe) => {
+                    println!("Filesystem     restricted sandbox available");
+                    println!("Network        offline policy available");
+                    match probe.executable_policy {
+                        Ok(()) => {
+                            println!("Executables    denied outside granted locations in probe")
+                        }
+                        Err(error) => println!("Executables    restricted PATH only ({error:#})"),
+                    }
+                }
+                Err(error) => {
+                    println!("Filesystem     sandbox probe failed ({error:#})");
+                    println!("Network        unverified");
+                }
+            }
+            let limits = runtime::resources::diagnose();
+            println!("CPU limit      {limits}");
+            println!("Memory limit   {limits}");
             Ok(0)
         }
         Some(Command::Config {
@@ -133,6 +171,12 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                         &address,
                         std::time::Duration::from_secs(1),
                     )?;
+                }
+                cli::SandboxProbe::EnvUnset { name } => {
+                    ensure!(
+                        std::env::var_os(name).is_none(),
+                        "unexpected inherited variable"
+                    );
                 }
             }
             Ok(0)

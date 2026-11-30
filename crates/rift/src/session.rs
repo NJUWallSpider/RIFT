@@ -70,6 +70,8 @@ pub struct Manifest {
     pub rift_version: String,
     pub target: String,
     pub session_id: SessionId,
+    #[serde(default)]
+    pub model_name: Option<String>,
     pub controller: ControllerConfig,
     pub baseline: BaselineManifest,
     pub resources: ResourceManifest,
@@ -128,12 +130,9 @@ impl Manifest {
         Self {
             schema_version: SCHEMA_VERSION,
             rift_version: env!("CARGO_PKG_VERSION").into(),
-            target: if cfg!(target_os = "macos") {
-                format!("{}-apple-darwin", std::env::consts::ARCH)
-            } else {
-                format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
-            },
+            target: target(),
             session_id: session,
+            model_name: Some(model.name.to_string()),
             controller: ControllerConfig {
                 model_id: model.id,
                 objective_sense: model.sense,
@@ -156,6 +155,15 @@ impl Manifest {
             observer: None,
         }
     }
+}
+
+pub fn target() -> String {
+    let platform = if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else {
+        "unknown-linux-gnu"
+    };
+    format!("{}-{platform}", std::env::consts::ARCH)
 }
 
 pub fn prepare_model(

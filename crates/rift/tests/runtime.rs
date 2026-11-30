@@ -124,8 +124,35 @@ fn solves_frozen_input_and_replays_the_same_verified_result() {
         "{}",
         String::from_utf8_lossy(&verified.stderr)
     );
-    let replayed = checked(fixture.rift().arg("replay").arg(root).output().unwrap(), 0);
+    let replayed = checked(
+        fixture
+            .rift()
+            .args(["replay", "--json"])
+            .arg(root)
+            .output()
+            .unwrap(),
+        0,
+    );
     assert_eq!(solved, replayed);
+}
+
+#[test]
+fn replay_detects_an_altered_claim_disposition() {
+    let fixture = Fixture::new();
+    checked(fixture.solve("", 5.0, true, "json").output().unwrap(), 0);
+    let root = fixture.root();
+    let path = root.join("events.jsonl");
+    let original = fs::read_to_string(&path).unwrap();
+    let altered = original.replacen(
+        "\"disposition\":\"accepted\"",
+        "\"disposition\":\"revoked\"",
+        1,
+    );
+    assert_ne!(original, altered);
+    fs::write(path, altered).unwrap();
+    let output = fixture.rift().arg("replay").arg(root).output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("journal effects diverge"));
 }
 
 #[test]
@@ -167,6 +194,16 @@ fn jsonl_contains_only_events_and_finishes_with_persisted_result() {
             .iter()
             .any(|event| event["type"] == "solution_verified")
     );
+    assert!(events.iter().any(|event| {
+        event["type"] == "primal_accepted"
+            && event["trust"] == "verified"
+            && event["value"].as_f64() == Some(4.0)
+    }));
+    assert!(events.iter().any(|event| {
+        event["type"] == "dual_accepted"
+            && event["lane"] == "baseline"
+            && event["trust"] == "solver_reported"
+    }));
     assert_eq!(events.last().unwrap()["type"], "session_finished");
     assert_eq!(events.last().unwrap()["status"], "optimal");
     assert!(fixture.root().join("result.json").is_file());

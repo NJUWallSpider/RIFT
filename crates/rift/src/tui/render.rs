@@ -1,5 +1,5 @@
 use super::{
-    app::{App, Point, TITLES},
+    app::{App, Point},
     theme::Palette,
 };
 use ratatui::{
@@ -33,8 +33,14 @@ pub fn draw(
         area,
     );
     if area.width < 32 || area.height < 8 {
+        let action = if app.playback.is_some() {
+            "quit"
+        } else {
+            "cancel"
+        };
         frame.render_widget(
-            Paragraph::new("RIFT · Q to cancel").style(Style::default().fg(palette.foreground)),
+            Paragraph::new(format!("RIFT · Q to {action}"))
+                .style(Style::default().fg(palette.foreground)),
             area,
         );
         return;
@@ -64,19 +70,23 @@ pub fn draw(
     .flatten()
     .map(Finite::get)
     .sum();
-    let text = format!(
-        " {cpu:.0}% CPU  {memory:.0} MiB  {} tokens   Tab panels  T theme  ? help  Q cancel",
-        state
-            .statistics
-            .adaptive_tokens
-            .saturating_add(state.statistics.observer_tokens),
-    );
+    let text = if let Some(playback) = &app.playback {
+        format!(" {playback}   Space pause/play  ← → events  ? help  Q quit")
+    } else {
+        format!(
+            " {cpu:.0}% CPU  {memory:.0} MiB  {} tokens   Tab panels  T theme  ? help  Q cancel",
+            state
+                .statistics
+                .adaptive_tokens
+                .saturating_add(state.statistics.observer_tokens),
+        )
+    };
     frame.render_widget(
         Paragraph::new(text).style(Style::default().fg(palette.muted)),
         footer,
     );
     if app.help {
-        help(frame, body, palette);
+        help(frame, body, palette, app.playback.is_some());
     }
 }
 
@@ -123,7 +133,7 @@ fn log_area(frame: &mut Frame<'_>, area: Rect, app: &App, palette: Palette) {
     let [tabs, contents] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
     frame.render_widget(
-        Tabs::new(TITLES)
+        Tabs::new(app.tab_titles().iter().copied())
             .select(app.selected)
             .style(Style::default().fg(palette.muted))
             .highlight_style(
@@ -352,10 +362,15 @@ fn duration(milliseconds: u64) -> String {
     }
 }
 
-fn help(frame: &mut Frame<'_>, area: Rect, palette: Palette) {
+fn help(frame: &mut Frame<'_>, area: Rect, palette: Palette, replay: bool) {
+    let keys = if replay {
+        "Space    Pause or resume\n← →      Previous or next event\nPgUp PgDn Jump 100 events\nHome End Jump to first or last event\n+ -      Adjust playback speed\n↑ ↓      Scroll logs\nT        Switch theme\nQ Ctrl+C Close replay\n?        Close help"
+    } else {
+        "Tab      Switch panels\n↑ ↓      Scroll logs\nHome End Jump to start or end\nF        Toggle follow\nT        Switch theme\nQ Ctrl+C Cancel solve\n?        Close help"
+    };
     let [_, row, _] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(9),
+        Constraint::Length(keys.lines().count() as u16 + 2),
         Constraint::Fill(1),
     ])
     .areas(area);
@@ -367,8 +382,13 @@ fn help(frame: &mut Frame<'_>, area: Rect, palette: Palette) {
     .areas(row);
     frame.render_widget(Clear, popup);
     frame.render_widget(
-        Paragraph::new("Tab      Switch panels\n↑ ↓      Scroll logs\nHome End Jump to start or end\nF        Toggle follow\nT        Switch theme\nQ Ctrl+C Cancel solve\n?        Close help")
-            .block(panel("Shortcuts", palette)).style(Style::default().bg(palette.background).fg(palette.foreground)),
+        Paragraph::new(keys)
+            .block(panel("Shortcuts", palette))
+            .style(
+                Style::default()
+                    .bg(palette.background)
+                    .fg(palette.foreground),
+            ),
         popup,
     );
 }

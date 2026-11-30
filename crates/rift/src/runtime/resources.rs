@@ -79,6 +79,28 @@ pub struct Resources {
     cgroup: Option<super::linux::Cgroup>,
 }
 
+pub fn diagnose() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let budget = ResourceBudget {
+            time_limit: Duration::from_secs(1),
+            threads: 1,
+            memory_bytes: 512 << 20,
+            disk_bytes: 64 << 20,
+            token_limit: None,
+        };
+        let id = SessionId(uuid::Uuid::new_v4());
+        match Resources::prepare(id, budget, ResourceMode::Hard, &CancellationToken::new()) {
+            Ok(_) => "hard cgroup v2 available".into(),
+            Err(error) => format!("best-effort available, hard cgroup unavailable ({error:#})"),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "best-effort".into()
+    }
+}
+
 impl Resources {
     pub fn prepare(
         id: SessionId,

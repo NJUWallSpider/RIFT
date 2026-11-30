@@ -1,8 +1,10 @@
 mod app;
 mod render;
+mod replay;
 mod theme;
 
 pub use app::History;
+pub use replay::run as replay;
 
 use crate::{config::SolveConfig, runtime::Clock, session::SessionPaths};
 use anyhow::{Context, Result};
