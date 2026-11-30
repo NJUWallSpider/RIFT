@@ -23,7 +23,7 @@ use tokio::{
 };
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Client {
     process: ManagedProcess,
@@ -119,6 +119,16 @@ impl Client {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        self.request_with_timeout(method, params, REQUEST_TIMEOUT)
+            .await
+    }
+
+    pub(crate) async fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
         let id = self.io.sequence.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         self.io
@@ -130,7 +140,7 @@ impl Client {
             router: &self.io,
             id,
         };
-        tokio::time::timeout(REQUEST_TIMEOUT, async {
+        tokio::time::timeout(timeout, async {
             self.io
                 .send(json!({"id": id, "method": method, "params": params}))
                 .await?;

@@ -246,8 +246,12 @@ fn worker_status_and_audited_bounds_control_the_terminal_decision() {
         ("limit", TerminationReason::TimeLimit, 0),
     ] {
         let fixture = Fixture::new();
+        let limit = if scenario == "limit" { 0.7 } else { 5.0 };
         let solved = checked(
-            fixture.solve(scenario, 0.7, true, "json").output().unwrap(),
+            fixture
+                .solve(scenario, limit, true, "json")
+                .output()
+                .unwrap(),
             exit,
         );
         assert_eq!(solved.status, expected, "{scenario}");

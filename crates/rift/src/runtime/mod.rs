@@ -31,6 +31,8 @@ use rift_core::{
     verifier::{Tolerances, VerificationError, VerificationResult, verify_until},
 };
 use serde::Serialize;
+#[cfg(all(test, target_os = "linux"))]
+use std::path::Path;
 use std::{
     collections::HashMap,
     fs::File,
@@ -199,6 +201,16 @@ pub struct SandboxDiagnostic {
 }
 
 pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
+    probe_sandbox_inner(
+        #[cfg(all(test, target_os = "linux"))]
+        None,
+    )
+    .await
+}
+
+async fn probe_sandbox_inner(
+    #[cfg(all(test, target_os = "linux"))] unapproved_tool: Option<&Path>,
+) -> Result<SandboxDiagnostic> {
     use clap::Parser;
     use rift_core::state::ControllerConfig;
     let temp = tempfile::tempdir_in("/tmp")?;
@@ -291,6 +303,10 @@ pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
                 true,
             )
             .await?;
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(unapproved) = unapproved_tool {
+            probe_linux_toolchain(&environment, &client, unapproved).await?;
+        }
         Ok(())
     }
     .await;
@@ -308,8 +324,98 @@ pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
     ipc.await?;
     #[cfg(target_os = "linux")]
     relay.await?;
-    verified.and(stopped)?;
+    let verified = verified.and(stopped);
+    #[cfg(all(test, target_os = "linux"))]
+    if unapproved_tool.is_some()
+        && verified.is_err()
+        && let Ok(stderr) = std::fs::read_to_string(paths.adaptive.join("stderr.log"))
+    {
+        eprintln!("Sandbox fixture App Server stderr\n{stderr}");
+    }
+    verified?;
     Ok(SandboxDiagnostic { executable_policy })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+async fn probe_linux_toolchain(
+    environment: &Environment,
+    client: &crate::agent::codex::Client,
+    unapproved: &Path,
+) -> Result<()> {
+    let path = unapproved.to_str().context("probe path is not UTF-8")?;
+    environment
+        .probe(client, &["sandbox-probe", "read", path], false)
+        .await?;
+    environment
+        .probe_command(client, unapproved, &[], false)
+        .await?;
+    environment
+        .probe_command(
+            client,
+            Path::new("/usr/bin/python3"),
+            &[
+                "-I",
+                "-c",
+                "import ctypes, sqlite3, ssl; import importlib.util; assert importlib.util.find_spec('rift_private_test_fixture') is None",
+            ],
+            true,
+        )
+        .await?;
+    environment
+        .probe_command_until(
+            client,
+            Path::new("/bin/sh"),
+            &[
+                "-ec",
+                r#"
+cat > sandbox-test.cpp <<'CPP'
+#include <iostream>
+int main() { std::cout << "RIFT compiler fixture\n"; }
+CPP
+cat > CMakeLists.txt <<'CMAKE'
+cmake_minimum_required(VERSION 3.16)
+project(RiftProbe LANGUAGES CXX)
+add_executable(sandbox-test sandbox-test.cpp)
+CMAKE
+if ! cmake -S . -B build > cmake.log 2>&1; then
+    grep -Ei 'fatal error|not found|cannot|no such file|permission denied|error:' cmake.log | tail -4 >&2
+    exit 1
+fi
+cmake --build build
+./build/sandbox-test
+"#,
+            ],
+            true,
+            15_000,
+        )
+        .await?;
+    let bin = environment
+        .report
+        .parent()
+        .context("directory containing report tool")?;
+    environment
+        .probe_command(client, &bin.join("highs"), &["--version"], true)
+        .await?;
+    environment
+        .probe_command_until(
+            client,
+            &environment.report,
+            &["package", "install", "networkx"],
+            true,
+            45_000,
+        )
+        .await?;
+    environment
+        .probe_command(
+            client,
+            Path::new("/usr/bin/python3"),
+            &[
+                "-c",
+                "import networkx; assert networkx.path_graph(3).number_of_nodes() == 3",
+            ],
+            true,
+        )
+        .await
 }
 
 pub async fn solve(
@@ -1029,6 +1135,20 @@ mod tests {
     async fn real_codex_enforces_filesystem_network_and_report_socket() -> Result<()> {
         probe_sandbox().await?;
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires Codex, Linux tools, the release wheelhouse and a harmless unapproved executable fixture"]
+    async fn real_codex_uses_only_granted_linux_tools() -> Result<()> {
+        let fixture = std::env::var_os("RIFT_TEST_UNAPPROVED_TOOL")
+            .context("set RIFT_TEST_UNAPPROVED_TOOL to the system fixture")?;
+        let fixture = std::path::PathBuf::from(fixture);
+        anyhow::ensure!(
+            fixture.is_absolute() && fixture.is_file(),
+            "invalid test fixture"
+        );
+        probe_sandbox_inner(Some(&fixture)).await?.executable_policy
     }
 
     #[tokio::test]

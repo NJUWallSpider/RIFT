@@ -102,6 +102,10 @@ the tool PATH. Execution by absolute path can succeed for standalone binaries
 on this platform, so backend policy is recorded as advisory. Online sessions
 also record backend policy as advisory.
 
+On Linux, the adaptive workspace sees individual approved system commands
+and the libraries they use. Python uses the system standard library and
+packages installed from the session's catalog or workspace.
+
 Linux hard CPU and memory enforcement uses a delegated cgroup v2 subtree with
 the `cpu`, `memory`, and `pids` controllers. Use `RIFT_CGROUP_ROOT` to name the
 delegated subtree or `--resource-mode best-effort` to select measured limits.

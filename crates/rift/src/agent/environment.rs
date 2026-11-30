@@ -1,4 +1,7 @@
-use super::{auth::Installation, codex::Client};
+use super::{
+    auth::Installation,
+    codex::{Client, REQUEST_TIMEOUT},
+};
 use crate::{
     backend::executable_candidates,
     config::{BackendPolicy, NetworkPolicy, PackagePolicy, SolveConfig},
@@ -12,11 +15,20 @@ use std::{
     fs::{self, Permissions},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 pub const PROFILE: &str = "rift-session";
+const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
+    8_000
+} else {
+    2_500
+};
 const SOLVERS: [(&str, &str, &str, &str); 6] = [
     ("highs", "highs", "HIGHS", "libhighs"),
     ("scip", "scip", "SCIP", "libscip"),
@@ -24,30 +36,6 @@ const SOLVERS: [(&str, &str, &str, &str); 6] = [
     ("copt", "copt_cmd", "COPT", "libcopt"),
     ("cbc", "cbc", "CBC", "libCbc"),
     ("glpk", "glpsol", "GLPK", "libglpk"),
-];
-
-#[cfg(target_os = "linux")]
-const SYSTEM_READ_ROOTS: &[&str] = &[
-    "/bin",
-    "/sbin",
-    "/usr/bin",
-    "/usr/sbin",
-    "/usr/lib",
-    "/usr/lib64",
-    "/usr/libexec",
-    "/usr/share",
-    "/usr/include",
-    "/lib",
-    "/lib64",
-    "/etc/ld.so.cache",
-    "/etc/localtime",
-    "/etc/passwd",
-    "/etc/group",
-    "/etc/nsswitch.conf",
-    "/etc/resolv.conf",
-    "/etc/hosts",
-    "/etc/ssl/certs",
-    "/etc/services",
 ];
 
 pub struct Environment {
@@ -121,18 +109,6 @@ impl Environment {
             }
             access.insert(string(&paths.root)?, "deny");
         }
-        #[cfg(target_os = "linux")]
-        {
-            // Bubblewrap starts with an empty filesystem. Mount system tools
-            // and the exact session inputs without masking their parent paths.
-            for &root in SYSTEM_READ_ROOTS {
-                let path = Path::new(root);
-                if path.exists() {
-                    access.insert(root.into(), "read");
-                    access.insert(string(&path.canonicalize()?)?, "read");
-                }
-            }
-        }
         for (path, mode) in [
             (paths.workspace.as_path(), "write"),
             (paths.input.as_path(), "read"),
@@ -189,6 +165,8 @@ impl Environment {
         }
         #[cfg(target_os = "linux")]
         {
+            linux::set_solver_library_path(&access, &mut environment)?;
+            linux::grant_runtime(&mut access, &bin, cancel)?;
             let readable = readable_paths(&access);
             access.retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
         }
@@ -335,16 +313,29 @@ impl Environment {
         args: &[&str],
         allowed: bool,
     ) -> Result<()> {
+        self.probe_command_until(client, path, args, allowed, PROBE_TIMEOUT_MS)
+            .await
+    }
+
+    pub(crate) async fn probe_command_until(
+        &self,
+        client: &Client,
+        path: &Path,
+        args: &[&str],
+        allowed: bool,
+        timeout_ms: u32,
+    ) -> Result<()> {
         let command: Vec<_> = std::iter::once(string(path)?)
             .chain(args.iter().map(|arg| (*arg).to_owned()))
             .collect();
         let result = client
-            .request(
+            .request_with_timeout(
                 "command/exec",
                 json!({
                     "command": command, "cwd": self.cwd, "permissionProfile": PROFILE,
-                    "env": self.environment, "timeoutMs": 2500, "outputBytesCap": 1024,
+                    "env": self.environment, "timeoutMs": timeout_ms, "outputBytesCap": 1024,
                 }),
+                REQUEST_TIMEOUT.max(Duration::from_millis(u64::from(timeout_ms) + 2_000)),
             )
             .await
             .with_context(|| format!("verify adaptive sandbox {args:?}"))?;
@@ -352,6 +343,11 @@ impl Environment {
             .get("exitCode")
             .and_then(Value::as_i64)
             .context("permission probe returned no exit status")?;
+        anyhow::ensure!(
+            code != 124,
+            "adaptive sandbox probe timed out for {} {args:?}",
+            path.display()
+        );
         if (code == 0) != allowed {
             let stderr: String = result["stderr"]
                 .as_str()
