@@ -86,11 +86,13 @@ pub struct Manifest {
     pub observer: Option<ObserverManifest>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BaselineManifest {
     pub name: String,
     pub version: String,
     pub worker_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_hash: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

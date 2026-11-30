@@ -112,6 +112,10 @@ impl NativeBackend for Copt {
         Ok(version.into())
     }
 
+    fn solver_symbol(&self) -> *const c_void {
+        self.api.solve as *const c_void
+    }
+
     fn probe(&self) -> Result<()> {
         Environment::open(&self.api).map(drop)
     }

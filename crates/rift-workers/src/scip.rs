@@ -91,6 +91,10 @@ impl NativeBackend for Scip {
         Ok(unsafe { format!("{}.{}.{}", (api.major)(), (api.minor)(), (api.patch)()) })
     }
 
+    fn solver_symbol(&self) -> *const c_void {
+        self.api.solve as *const c_void
+    }
+
     fn solve(&mut self, model: &Model, options: &Options, output: &Output) -> Result<Outcome> {
         let api = &self.api;
         let mut context = CallbackContext {

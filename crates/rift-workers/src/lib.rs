@@ -23,9 +23,10 @@ use rift_core::{
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::{
     env,
-    ffi::{CStr, c_char},
+    ffi::{CStr, OsStr, c_char, c_void},
     fs::File,
     io::{self, BufReader, BufWriter, Write},
+    os::unix::ffi::OsStrExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -41,6 +42,7 @@ pub trait NativeBackend: Sized {
 
     fn open() -> Result<Self>;
     fn version(&self) -> Result<String>;
+    fn solver_symbol(&self) -> *const c_void;
     fn probe(&self) -> Result<()> {
         Ok(())
     }
@@ -53,6 +55,8 @@ struct Args {
     probe: bool,
     #[arg(long, required_unless_present = "probe")]
     model: Option<PathBuf>,
+    #[arg(long)]
+    expected_library_hash: Option<blake3::Hash>,
     #[arg(long, default_value_t = 3600.0)]
     time_limit: f64,
     #[arg(long, default_value_t = 1)]
@@ -111,6 +115,7 @@ fn entry<B: NativeBackend>() -> Result<()> {
     let mut backend = B::open()?;
     let version = backend.version()?;
     if args.probe {
+        let library_hash = library_hash(backend.solver_symbol())?;
         backend.probe()?;
         let mut channel = channel;
         serde_json::to_writer(
@@ -119,9 +124,16 @@ fn entry<B: NativeBackend>() -> Result<()> {
                 "protocol_version": PROTOCOL_VERSION,
                 "backend": B::NAME,
                 "version": version,
+                "library_hash": library_hash.to_hex().as_str(),
             }),
         )?;
         return Ok(());
+    }
+    if let Some(expected) = args.expected_library_hash {
+        ensure!(
+            library_hash(backend.solver_symbol())? == expected,
+            "native solver library hash differs from the worker probe"
+        );
     }
     let path = args.model.context("provide an MPS file")?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -181,6 +193,28 @@ fn entry<B: NativeBackend>() -> Result<()> {
         .join()
         .map_err(|_| anyhow!("native event writer panicked"))??;
     result
+}
+
+fn library_hash(symbol: *const c_void) -> Result<blake3::Hash> {
+    // The backend still holds the SDK open while dladdr identifies the image
+    // containing the actual solve entry point, including when loaded by soname.
+    let mut info = std::mem::MaybeUninit::<libc::Dl_info>::uninit();
+    ensure!(
+        unsafe { libc::dladdr(symbol, info.as_mut_ptr()) } != 0,
+        "locate loaded native solver library"
+    );
+    let info = unsafe { info.assume_init() };
+    ensure!(
+        !info.dli_fname.is_null(),
+        "native solver library has no path"
+    );
+    let path = unsafe { CStr::from_ptr(info.dli_fname) };
+    let file =
+        File::open(OsStr::from_bytes(path.to_bytes())).context("open native solver library")?;
+    Ok(blake3::Hasher::new()
+        .update_reader(file)
+        .context("hash native solver library")?
+        .finalize())
 }
 
 fn solve_empty(model: &Model) -> Result<Outcome> {

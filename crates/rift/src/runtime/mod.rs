@@ -341,16 +341,7 @@ pub async fn solve(
         .await?
     };
     let (model, bytes) = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
-    let mut manifest = Manifest::new(
-        id,
-        &model,
-        &config,
-        session::BaselineManifest {
-            name: worker.manifest.name.clone(),
-            version: worker.manifest.version.clone(),
-            worker_hash: worker.manifest.worker_hash.clone(),
-        },
-    );
+    let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
     manifest.adaptive = Some(session::AdaptiveManifest {
         codex_version: codex.version.clone(),
         model: None,

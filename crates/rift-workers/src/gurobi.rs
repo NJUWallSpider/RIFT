@@ -69,6 +69,10 @@ impl NativeBackend for Gurobi {
         Ok(format!("{major}.{minor}.{patch}"))
     }
 
+    fn solver_symbol(&self) -> *const c_void {
+        self.api.optimize as *const c_void
+    }
+
     fn probe(&self) -> Result<()> {
         Environment::start(&self.api).map(drop)
     }

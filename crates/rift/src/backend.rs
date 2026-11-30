@@ -19,8 +19,7 @@ use rift_core::{
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
-    fs,
-    io::{self, Read},
+    fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -45,6 +44,7 @@ struct Probe {
     backend: String,
     version: String,
     protocol_version: u32,
+    library_hash: Option<String>,
 }
 
 impl Worker {
@@ -102,6 +102,9 @@ impl Worker {
             probe.protocol_version == PROTOCOL_VERSION,
             "incompatible worker protocol"
         );
+        if let Some(hash) = &probe.library_hash {
+            blake3::Hash::from_hex(hash).context("invalid native solver library hash")?;
+        }
         let worker_path = path.clone();
         let worker_hash = tokio::task::spawn_blocking(move || hash_file(&worker_path)).await??;
         Ok(Self {
@@ -110,6 +113,7 @@ impl Worker {
                 name: probe.backend,
                 version: probe.version,
                 worker_hash,
+                library_hash: probe.library_hash,
             },
         })
     }
@@ -146,16 +150,9 @@ pub fn executable_candidates(
 }
 
 fn hash_file(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path)?;
     let mut hash = blake3::Hasher::new();
-    let mut bytes = vec![0_u8; 64 * 1024];
-    loop {
-        let count = file.read(&mut bytes)?;
-        if count == 0 {
-            return Ok(hash.finalize().to_hex().to_string());
-        }
-        hash.update(&bytes[..count]);
-    }
+    hash.update_reader(fs::File::open(path)?)?;
+    Ok(hash.finalize().to_string())
 }
 
 pub async fn run(
@@ -211,6 +208,9 @@ async fn drive(
 ) -> Result<LaneExit> {
     let remaining = sink.clock.remaining();
     let mut command = Command::new(worker.path);
+    if let Some(hash) = &worker.manifest.library_hash {
+        command.arg("--expected-library-hash").arg(hash);
+    }
     command
         .arg("--model")
         .arg(paths.model())

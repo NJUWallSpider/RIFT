@@ -88,11 +88,27 @@ fn installed_backends_agree_in_original_model_space() {
     let root = tempfile::tempdir().unwrap();
     for backend in backends.split(',') {
         let worker = worker_dir.join(format!("rift-worker-{backend}"));
+        let probe = Command::new(&worker).arg("--probe").output().unwrap();
+        assert!(probe.status.success(), "{backend} probe");
+        let identity: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let library_hash = identity["library_hash"].as_str().unwrap();
+        assert!(blake3::Hash::from_hex(library_hash).is_ok(), "{backend}");
+        let mismatched = Command::new(&worker)
+            .args(["--expected-library-hash", &"0".repeat(64), "--model"])
+            .arg(root.path().join("not-loaded.mps"))
+            .output()
+            .unwrap();
+        assert!(!mismatched.status.success(), "{backend}");
+        assert!(
+            String::from_utf8_lossy(&mismatched.stderr)
+                .contains("hash differs from the worker probe"),
+            "{backend}"
+        );
         for (name, mps, expected, values) in [
             ("integer", MIP, 18.0, &[1.0, 2.0, 0.0][..]),
             ("linear", LP, 13.0, &[3.0, 0.0][..]),
         ] {
-            let result = solve(&worker, root.path(), name, mps);
+            let result = solve(&worker, library_hash, root.path(), name, mps);
             assert_eq!(result.status, WorkerStatus::Optimal, "{backend}/{name}");
             assert_eq!(result.bound, Some(expected), "{backend}/{name}");
             assert_eq!(result.objective, Some(expected), "{backend}/{name}");
@@ -108,7 +124,7 @@ fn installed_backends_agree_in_original_model_space() {
             assert_eq!(model.sense, ObjectiveSense::Maximize);
             assert_eq!(model.objective_offset, 7.0);
         }
-        let result = solve(&worker, root.path(), "infeasible", INFEASIBLE);
+        let result = solve(&worker, library_hash, root.path(), "infeasible", INFEASIBLE);
         assert_eq!(result.status, WorkerStatus::Infeasible, "{backend}");
         assert!(result.objective.is_none(), "{backend}");
     }
@@ -121,14 +137,14 @@ struct NativeResult {
     objective: Option<f64>,
 }
 
-fn solve(worker: &Path, root: &Path, name: &str, input: &str) -> NativeResult {
+fn solve(worker: &Path, library_hash: &str, root: &Path, name: &str, input: &str) -> NativeResult {
     let path = root.join(format!("{name}.mps"));
     fs::write(&path, input).unwrap();
     let model = mps::parse(input.as_bytes()).unwrap();
     let stderr = root.join("worker.stderr");
     let mut child = Command::new(worker)
         .current_dir(root)
-        .args(["--model"])
+        .args(["--expected-library-hash", library_hash, "--model"])
         .arg(path)
         .args([
             "--time-limit",

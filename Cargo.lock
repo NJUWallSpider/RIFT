@@ -1127,7 +1127,9 @@ name = "rift-workers"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "clap",
+ "libc",
  "libloading",
  "rift-core",
  "rustix",

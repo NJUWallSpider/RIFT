@@ -110,6 +110,10 @@ impl NativeBackend for Highs {
         c_string(unsafe { (self.api.version)() }).context("HiGHS version unavailable")
     }
 
+    fn solver_symbol(&self) -> *const c_void {
+        self.api.run as *const c_void
+    }
+
     fn solve(&mut self, model: &Model, options: &Options, output: &Output) -> Result<Outcome> {
         let api = &self.api;
         let mut context = CallbackContext {

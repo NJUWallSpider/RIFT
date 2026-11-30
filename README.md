@@ -47,10 +47,11 @@ rift verify /path/to/model.mps /path/to/solution.json
 
 Headless JSONL includes claim acceptance, provenance and the persisted result.
 Sessions include `manifest.json`, `config.toml`, `events.jsonl`, `result.json`,
-the frozen model, and retained solutions. They live under `RIFT_DATA_DIR/runs`,
-which defaults to the platform's per-user RIFT data directory. Set
-`RIFT_CONFIG_FILE` to use a particular TOML file, or run `rift config show` to
-inspect the settings. Explicit flags override settings for a run.
+the frozen model, and retained solutions. The manifest records the BLAKE3
+hashes of the worker and its loaded solver library. Sessions live under
+`RIFT_DATA_DIR/runs`, which defaults to the platform's per-user RIFT data
+directory. Set `RIFT_CONFIG_FILE` to use a particular TOML file, or run
+`rift config show` to inspect the settings. Explicit flags override settings for a run.
 
 Replay validates recorded controller effects using the original timestamps.
 In a terminal, use Space to pause and resume, the arrow keys to step between
