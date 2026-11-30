@@ -31,7 +31,7 @@ use rift_core::{
     verifier::{Tolerances, VerificationError, VerificationResult, verify_until},
 };
 use serde::Serialize;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 use std::path::Path;
 use std::{
     collections::HashMap,
@@ -200,16 +200,26 @@ pub struct SandboxDiagnostic {
     pub executable_policy: Result<()>,
 }
 
+#[cfg(test)]
+enum SandboxFixture {
+    #[cfg(target_os = "linux")]
+    LinuxTools(PathBuf),
+    #[cfg(target_os = "macos")]
+    MacHighsSource,
+    ResearchPackages,
+    OpenPackages,
+}
+
 pub async fn probe_sandbox() -> Result<SandboxDiagnostic> {
     probe_sandbox_inner(
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(test)]
         None,
     )
     .await
 }
 
 async fn probe_sandbox_inner(
-    #[cfg(all(test, target_os = "linux"))] unapproved_tool: Option<&Path>,
+    #[cfg(test)] fixture: Option<SandboxFixture>,
 ) -> Result<SandboxDiagnostic> {
     use clap::Parser;
     use rift_core::state::ControllerConfig;
@@ -218,17 +228,32 @@ async fn probe_sandbox_inner(
     let paths = SessionPaths::create(temp.path(), id)?;
     let model_path = paths.model();
     std::fs::write(&model_path, b"ROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n")?;
-    let args = crate::cli::Cli::try_parse_from([
+    #[cfg(test)]
+    let (profile, network) = match fixture.as_ref() {
+        Some(SandboxFixture::OpenPackages) => ("open", "packages-only"),
+        Some(SandboxFixture::ResearchPackages) => ("research", "packages-only"),
+        _ => ("research", "off"),
+    };
+    #[cfg(not(test))]
+    let (profile, network) = ("research", "off");
+    let args = [
         "rift",
         model_path
             .to_str()
             .context("probe model path is not UTF-8")?,
         "--profile",
-        "research",
+        profile,
+        "--network",
+        network,
         "--no-tui",
         "--resource-mode",
         "best-effort",
-    ])?;
+    ];
+    #[cfg(all(test, target_os = "macos"))]
+    let args = args
+        .into_iter()
+        .chain(matches!(fixture, Some(SandboxFixture::MacHighsSource)).then_some("--highs-source"));
+    let args = crate::cli::Cli::try_parse_from(args)?;
     let config = crate::config::Settings::default().resolve(args.solve)?;
     let model = rift_core::mps::parse_path(&model_path)?;
     let install = Installation::locate_in(temp.path().join("codex")).await?;
@@ -303,9 +328,23 @@ async fn probe_sandbox_inner(
                 true,
             )
             .await?;
-        #[cfg(all(test, target_os = "linux"))]
-        if let Some(unapproved) = unapproved_tool {
-            probe_linux_toolchain(&environment, &client, unapproved).await?;
+        #[cfg(test)]
+        match fixture.as_ref() {
+            #[cfg(target_os = "linux")]
+            Some(SandboxFixture::LinuxTools(unapproved)) => {
+                probe_linux_toolchain(&environment, &client, unapproved).await?;
+            }
+            #[cfg(target_os = "macos")]
+            Some(SandboxFixture::MacHighsSource) => {
+                probe_mac_highs_source(&environment, &client).await?;
+            }
+            Some(SandboxFixture::ResearchPackages) => {
+                probe_research_packages(&environment, &client).await?;
+            }
+            Some(SandboxFixture::OpenPackages) => {
+                probe_open_packages(&environment, &client).await?;
+            }
+            None => {}
         }
         Ok(())
     }
@@ -325,8 +364,8 @@ async fn probe_sandbox_inner(
     #[cfg(target_os = "linux")]
     relay.await?;
     let verified = verified.and(stopped);
-    #[cfg(all(test, target_os = "linux"))]
-    if unapproved_tool.is_some()
+    #[cfg(test)]
+    if fixture.is_some()
         && verified.is_err()
         && let Ok(stderr) = std::fs::read_to_string(paths.adaptive.join("stderr.log"))
     {
@@ -334,6 +373,119 @@ async fn probe_sandbox_inner(
     }
     verified?;
     Ok(SandboxDiagnostic { executable_policy })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+async fn probe_mac_highs_source(
+    environment: &Environment,
+    client: &crate::agent::codex::Client,
+) -> Result<()> {
+    let source = environment
+        .highs_source
+        .as_ref()
+        .context("expected the HiGHS source")?;
+    let cmake_file = source.path.join("CMakeLists.txt");
+    environment
+        .probe(
+            client,
+            &[
+                "sandbox-probe",
+                "write",
+                cmake_file.to_str().context("source path is not UTF-8")?,
+            ],
+            false,
+        )
+        .await?;
+    environment
+        .probe_command_until(
+            client,
+            Path::new("/bin/sh"),
+            &[
+                "-ec",
+                r#"
+cp -R "$1" highs
+chmod -R u+w highs
+printf '\n# sandbox copy\n' >> highs/CMakeLists.txt
+cmake -S highs -B build -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON > configure.log 2>&1 || {
+    tail -20 configure.log >&2
+    exit 1
+}
+cmake --build build --target highs-bin --parallel 2 > build.log 2>&1 || {
+    tail -20 build.log >&2
+    exit 1
+}
+./build/bin/highs --version
+"#,
+                "build-highs",
+                source.path.to_str().context("source path is not UTF-8")?,
+            ],
+            true,
+            300_000,
+        )
+        .await
+}
+
+#[cfg(test)]
+async fn probe_research_packages(
+    environment: &Environment,
+    client: &crate::agent::codex::Client,
+) -> Result<()> {
+    environment
+        .probe_command_until(
+            client,
+            Path::new("/bin/sh"),
+            &[
+                "-ec",
+                r#"
+for name in pyscipopt ortools; do
+    if rift package install "$name" > package.log 2>&1; then
+        printf '%s was installed despite the research profile\n' "$name" >&2
+        exit 1
+    fi
+    grep -F "package $name is outside this session's catalog" package.log
+done
+"#,
+            ],
+            true,
+            90_000,
+        )
+        .await
+}
+
+#[cfg(test)]
+async fn probe_open_packages(
+    environment: &Environment,
+    client: &crate::agent::codex::Client,
+) -> Result<()> {
+    for name in [
+        "scipy",
+        "numba",
+        "sympy",
+        "networkx",
+        "highspy",
+        "pyscipopt",
+        "ortools",
+    ] {
+        environment
+            .probe_command_until(
+                client,
+                &environment.report,
+                &["package", "install", name],
+                true,
+                180_000,
+            )
+            .await?;
+        eprintln!("Installed {name} in the offline sandbox");
+    }
+    environment
+        .probe_command_until(
+            client,
+            Path::new("/usr/bin/python3"),
+            &["-c", include_str!("../../tests/offline_toolkit.py")],
+            true,
+            120_000,
+        )
+        .await
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1148,7 +1300,26 @@ mod tests {
             fixture.is_absolute() && fixture.is_file(),
             "invalid test fixture"
         );
-        probe_sandbox_inner(Some(&fixture)).await?.executable_policy
+        probe_sandbox_inner(Some(SandboxFixture::LinuxTools(fixture)))
+            .await?
+            .executable_policy
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the pinned Codex binary, platform sandbox and the shipped wheelhouse"]
+    async fn real_codex_installs_only_approved_offline_wheels() -> Result<()> {
+        probe_sandbox_inner(Some(SandboxFixture::ResearchPackages)).await?;
+        eprintln!("The research profile rejected the SCIP and OR-Tools wheels");
+        probe_sandbox_inner(Some(SandboxFixture::OpenPackages)).await?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires the pinned Codex binary, Command Line Tools, CMake and the shipped HiGHS source"]
+    async fn real_codex_builds_a_writable_copy_of_the_frozen_highs_source() -> Result<()> {
+        probe_sandbox_inner(Some(SandboxFixture::MacHighsSource)).await?;
+        Ok(())
     }
 
     #[tokio::test]

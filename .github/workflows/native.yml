@@ -67,6 +67,8 @@ jobs:
           otool -l "$release/bin/highs" | rg -F '@loader_path/../lib'
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
+          RIFT_WHEELHOUSE="$release/share/rift/wheelhouse/cp39" \
+            cargo test --locked -p rift --bin rift real_codex_installs_only_approved_offline_wheels -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
         if: runner.os == 'Linux'
         run: |

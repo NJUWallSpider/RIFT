@@ -162,6 +162,8 @@ impl Environment {
         let highs_source = prepare_source(paths, config, cancel)?;
         if let Some(source) = &highs_source {
             access.insert(string(&source.path)?, "read");
+            #[cfg(target_os = "macos")]
+            install_mac_build_tools(&bin, &mut access)?;
         }
         #[cfg(target_os = "linux")]
         {
@@ -364,6 +366,39 @@ impl Environment {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn install_mac_build_tools(bin: &Path, access: &mut BTreeMap<String, &'static str>) -> Result<()> {
+    for name in ["cmake", "ninja"] {
+        let installed = executable_candidates(
+            name,
+            ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from),
+        );
+        let Some((found, executable)) = installed.first() else {
+            continue;
+        };
+        symlink(executable, bin.join(name))?;
+        access.insert(string(found)?, "read");
+        access.insert(string(executable)?, "read");
+        if name == "cmake"
+            && let Some(prefix) = executable.parent().and_then(Path::parent)
+        {
+            let share = prefix.join("share");
+            if share.is_dir() {
+                for entry in fs::read_dir(share)? {
+                    let entry = entry?;
+                    let name = entry.file_name();
+                    if (name == "cmake" || name.to_string_lossy().starts_with("cmake-"))
+                        && entry.path().is_dir()
+                    {
+                        access.insert(string(&entry.path().canonicalize()?)?, "read");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

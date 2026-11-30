@@ -78,7 +78,9 @@ conclusion have their own count.
 `--agent-backends` also accepts a comma-separated allowlist. `--highs-source`
 freezes the bundled HiGHS sources into a read-only session reference. Set
 `RIFT_HIGHS_SOURCE` to use a different source tree. The manifest records the
-source version and hash.
+source version and hash. The adaptive lane can copy the source into its
+workspace and build the copy. On macOS, this option exposes installed CMake
+and Ninja executables in the session's tool directory.
 
 The release includes a locked offline wheelhouse for system CPython 3.9 on
 Apple Silicon macOS and CPython 3.12 on x86-64 GNU/Linux. RIFT selects the catalog
