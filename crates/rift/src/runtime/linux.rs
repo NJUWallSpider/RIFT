@@ -22,7 +22,7 @@ impl Cgroup {
     pub fn delegated_parent() -> Result<PathBuf> {
         let parent = std::env::var_os("RIFT_CGROUP_ROOT")
             .map(PathBuf::from)
-            .map_or_else(current, |root| Ok(root))?;
+            .map_or_else(current, Ok)?;
         let parent = parent.canonicalize()?;
         ensure!(
             parent.starts_with(CGROUP_FS),
