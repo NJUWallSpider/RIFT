@@ -205,6 +205,7 @@ enum SandboxFixture {
     #[cfg(target_os = "linux")]
     LinuxTools(PathBuf),
     HighsSource,
+    Online,
     ResearchPackages,
     OpenPackages,
 }
@@ -234,6 +235,7 @@ async fn probe_sandbox_inner(
     let (profile, network) = match fixture.as_ref() {
         Some(SandboxFixture::OpenPackages) => ("open", "packages-only"),
         Some(SandboxFixture::ResearchPackages) => ("research", "packages-only"),
+        Some(SandboxFixture::Online) => ("performance", "on"),
         _ => ("research", "off"),
     };
     #[cfg(not(test))]
@@ -316,6 +318,20 @@ async fn probe_sandbox_inner(
     .await?;
     let verified = async {
         client.initialize().await?;
+        #[cfg(test)]
+        {
+            let effective = client
+                .request(
+                    "config/read",
+                    serde_json::json!({"cwd": paths.workspace, "includeLayers": false}),
+                )
+                .await?;
+            let expected = if network == "on" { "live" } else { "disabled" };
+            anyhow::ensure!(
+                effective["config"]["web_search"].as_str() == Some(expected),
+                "Codex Web Search must be {expected} with network policy {network}"
+            );
+        }
         environment.check(&client, &paths).await?;
         for (operation, path) in [("read", mock_auth), ("write", journal)] {
             let path = path.to_str().context("probe path is not UTF-8")?;
@@ -345,7 +361,7 @@ async fn probe_sandbox_inner(
             Some(SandboxFixture::OpenPackages) => {
                 probe_open_packages(&environment, &client).await?;
             }
-            None => {}
+            Some(SandboxFixture::Online) | None => {}
         }
         Ok(())
     }
@@ -1321,6 +1337,13 @@ mod tests {
         probe_sandbox_inner(Some(SandboxFixture::ResearchPackages)).await?;
         eprintln!("The research profile rejected the SCIP and OR-Tools wheels");
         probe_sandbox_inner(Some(SandboxFixture::OpenPackages)).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the pinned Codex binary and platform sandbox"]
+    async fn real_codex_starts_the_online_profile_with_live_search() -> Result<()> {
+        probe_sandbox_inner(Some(SandboxFixture::Online)).await?;
         Ok(())
     }
 
