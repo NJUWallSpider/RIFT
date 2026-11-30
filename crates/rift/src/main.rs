@@ -190,6 +190,10 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                         std::time::Duration::from_secs(1),
                     )?;
                 }
+                #[cfg(target_os = "macos")]
+                cli::SandboxProbe::Unix { path } => {
+                    std::os::unix::net::UnixStream::connect(path)?;
+                }
                 cli::SandboxProbe::EnvUnset { name } => {
                     ensure!(
                         std::env::var_os(name).is_none(),

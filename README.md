@@ -98,8 +98,9 @@ rift package index /path/to/wheelhouse > /path/to/wheelhouse/packages.lock
 ```
 
 `rift doctor` probes file permissions, offline TCP access, and the report
-socket using a temporary fixture. It also tests launching a binary at an
-ungranted path. The pinned macOS sandbox restricts file access and RIFT restricts
+socket using a temporary fixture. On macOS it checks that a neighboring Unix
+socket is denied. It also tests launching a binary at an ungranted path.
+The pinned macOS sandbox restricts file access and RIFT restricts
 the tool PATH. Execution by absolute path can succeed for standalone binaries
 on this platform, so backend policy is recorded as advisory. Online sessions
 also record backend policy as advisory.

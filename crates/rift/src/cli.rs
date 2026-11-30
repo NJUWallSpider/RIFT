@@ -124,6 +124,10 @@ pub enum SandboxProbe {
     Tcp {
         address: std::net::SocketAddr,
     },
+    #[cfg(target_os = "macos")]
+    Unix {
+        path: PathBuf,
+    },
     EnvUnset {
         name: String,
     },

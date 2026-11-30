@@ -293,6 +293,17 @@ impl Environment {
                 )
                 .await?;
             }
+            #[cfg(target_os = "macos")]
+            {
+                // Make the socket reachable in the same readable directory as
+                // the report endpoint, so the IPC policy must reject it.
+                let directory =
+                    tempfile::tempdir_in(self.socket.parent().context("report socket directory")?)?;
+                let path = directory.path().join("unapproved.sock");
+                let _listener = std::os::unix::net::UnixListener::bind(&path)?;
+                self.probe(client, &["sandbox-probe", "unix", &string(&path)?], false)
+                    .await?;
+            }
             self.probe(client, &["status", "--json"], true).await?;
             Ok(())
         }
