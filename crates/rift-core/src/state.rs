@@ -2,7 +2,7 @@ use crate::{
     ClaimId, EventId, ModelId, SessionId,
     bounds::{Finite, Gap},
     claim::{TrustLevel, TrustPolicy},
-    event::{Lane, LaneExit, LaneExitKind, ResourceUsage, TokenUsage},
+    event::{Lane, LaneExit, LaneExitKind, TokenUsage},
     model::ObjectiveSense,
     verifier::{Tolerances, VerifiedSolution},
 };
@@ -162,7 +162,6 @@ pub struct SolveStatistics {
     pub conflicts: u64,
     pub adaptive_tokens: u64,
     pub observer_tokens: u64,
-    pub peak_memory_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,7 +174,6 @@ pub struct SolveSnapshot {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
-    pub resources: ResourceUsage,
     pub adaptive_token_usage: TokenUsage,
     pub observer_token_usage: TokenUsage,
     #[serde(default)]

@@ -53,7 +53,7 @@
     "adaptive": { "$ref": "#/$defs/lane" },
     "statistics": {
       "type": "object",
-      "required": ["accepted_solutions", "accepted_dual_bounds", "revoked_claims", "conflicts", "adaptive_tokens", "observer_tokens", "peak_memory_bytes"],
+      "required": ["accepted_solutions", "accepted_dual_bounds", "revoked_claims", "conflicts", "adaptive_tokens", "observer_tokens"],
       "additionalProperties": { "$ref": "#/$defs/unsigned" }
     }
   },

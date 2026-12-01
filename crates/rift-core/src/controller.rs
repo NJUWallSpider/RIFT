@@ -104,7 +104,6 @@ impl Controller {
             baseline: LaneState::default(),
             adaptive: LaneState::default(),
             effective: EffectiveBounds::default(),
-            resources: Default::default(),
             adaptive_token_usage: Default::default(),
             observer_token_usage: Default::default(),
             adaptive_model: None,
@@ -208,14 +207,6 @@ impl Controller {
             Event::BaselineStatusReported { native_status } => {
                 self.snapshot.baseline.native_status = Some(native_status);
             }
-            Event::ResourceSample { usage } => {
-                self.snapshot.resources = usage;
-                self.snapshot.statistics.peak_memory_bytes = self
-                    .snapshot
-                    .statistics
-                    .peak_memory_bytes
-                    .max(usage.memory_bytes);
-            }
             Event::TokenUsageUpdated { agent, usage } => {
                 let (previous, count) = match agent {
                     AgentKind::Adaptive => (
@@ -243,12 +234,6 @@ impl Controller {
             Event::CancellationRequested => {
                 self.stop(TerminationReason::Cancelled, elapsed_ms, None, &mut effects)
             }
-            Event::ResourceLimitReached { detail } => self.stop(
-                TerminationReason::ResourceLimit,
-                elapsed_ms,
-                Some(detail),
-                &mut effects,
-            ),
             Event::RuntimeFailed { detail } => self.stop(
                 TerminationReason::Error,
                 elapsed_ms,

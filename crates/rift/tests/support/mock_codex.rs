@@ -64,28 +64,10 @@ fn serve(
                 json!({"id":id,"result":{"userAgent":"rift-test"}}),
             )?,
             "initialized" => {}
-            "command/exec" => {
-                if let Some(args) = params["command"].as_array()
-                    && args.last().and_then(Value::as_str) == Some("--create")
-                    && let Some(path) = args.get(3).and_then(Value::as_str)
-                {
-                    std::fs::write(path, b"")?;
-                }
-                let denied = params["command"].as_array().is_some_and(|args| {
-                    let last = args.last().and_then(Value::as_str).unwrap_or_default();
-                    let operation = args.get(2).and_then(Value::as_str);
-                    last.contains(".rift-probe-private")
-                        || last.contains(".rift-probe-link")
-                        || matches!(operation, Some("tcp" | "unix"))
-                        || (last.ends_with("model.mps") && operation == Some("write"))
-                });
-                send(
-                    &mut output,
-                    json!({"id":id,"result":{
-                        "exitCode": if denied { 1 } else {0}, "stdout":"","stderr":"",
-                    }}),
-                )?;
-            }
+            "command/exec" => send(
+                &mut output,
+                json!({"id":id,"result":{"exitCode":0,"stdout":"","stderr":""}}),
+            )?,
             "model/list" if observer => {
                 send(
                     &mut output,
@@ -203,11 +185,9 @@ fn serve(
                     let context = extract_fenced_json(&context_md)?;
                     for forbidden in [
                         "cpu_threads",
-                        "memory_bytes",
                         "remaining_seconds",
                         "remaining_ms",
                         "token_limit",
-                        "disk_limit",
                     ] {
                         ensure!(
                             context.get(forbidden).is_none(),

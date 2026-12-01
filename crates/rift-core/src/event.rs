@@ -45,22 +45,6 @@ impl TokenUsage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ProcessUsage {
-    pub cpu_percent: Option<crate::bounds::Finite>,
-    pub memory_bytes: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ResourceUsage {
-    pub baseline: ProcessUsage,
-    pub adaptive: ProcessUsage,
-    pub observer: ProcessUsage,
-    pub controller: ProcessUsage,
-    pub memory_bytes: u64,
-    pub disk_bytes: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -84,9 +68,6 @@ pub enum Event {
     BaselineStatusReported {
         native_status: String,
     },
-    ResourceSample {
-        usage: ResourceUsage,
-    },
     TokenUsageUpdated {
         agent: AgentKind,
         usage: TokenUsage,
@@ -104,9 +85,6 @@ pub enum Event {
     },
     DeadlineReached,
     CancellationRequested,
-    ResourceLimitReached {
-        detail: String,
-    },
     RuntimeFailed {
         detail: String,
     },

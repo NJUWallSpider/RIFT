@@ -4,7 +4,7 @@ use crate::{
     report::write_request,
 };
 use anyhow::{Context, Result, ensure};
-use rift_core::protocol::{MAX_CONTROL_FRAME, ReportRequest, ReportResponse};
+use rift_core::protocol::{ReportRequest, ReportResponse};
 use rustix::{
     fd::OwnedFd,
     fs::{AtFlags, Mode, OFlags},
@@ -37,11 +37,10 @@ pub struct Relay {
     root: PathBuf,
     inbox: OwnedFd,
     socket: PathBuf,
-    max_bytes: u64,
 }
 
 impl Relay {
-    pub fn create(root: PathBuf, socket: PathBuf, disk_bytes: u64) -> Result<Self> {
+    pub fn create(root: PathBuf, socket: PathBuf) -> Result<Self> {
         for path in [&root, &root.join(REQUESTS), &root.join(REPLIES)] {
             DirBuilder::new().mode(0o700).create(path)?;
         }
@@ -54,7 +53,6 @@ impl Relay {
             root,
             inbox,
             socket,
-            max_bytes: disk_bytes.saturating_add(MAX_CONTROL_FRAME as u64 + 4),
         })
     }
 
@@ -121,12 +119,10 @@ impl Relay {
             let request = fs::File::from(descriptor);
             let response = self.root.join(REPLIES).join(format!("{id}.reply"));
             let socket = self.socket.clone();
-            let max_bytes = self.max_bytes;
             let id = id.to_owned();
             transfers.spawn(async move {
                 let result =
-                    tokio::time::timeout(CONNECTION_TIMEOUT, forward(request, &socket, max_bytes))
-                        .await;
+                    tokio::time::timeout(CONNECTION_TIMEOUT, forward(request, &socket)).await;
                 let reply = match result {
                     Ok(Ok(reply)) => reply,
                     result => serde_json::to_value(ReportResponse {
@@ -153,12 +149,9 @@ impl Relay {
     }
 }
 
-async fn forward(request: fs::File, endpoint: &Path, limit: u64) -> Result<serde_json::Value> {
+async fn forward(request: fs::File, endpoint: &Path) -> Result<serde_json::Value> {
     let metadata = request.metadata()?;
-    ensure!(
-        metadata.is_file() && metadata.len() <= limit,
-        "invalid report file size or type"
-    );
+    ensure!(metadata.is_file(), "report request is not a regular file");
     let mut socket = UnixStream::connect(endpoint).await?;
     tokio::io::copy(
         &mut File::from_std(request).take(metadata.len()),
@@ -228,7 +221,7 @@ mod tests {
         let socket = temp.path().join("controller.sock");
         let listener = UnixListener::bind(&socket)?;
         let mailbox = temp.path().join("mailbox");
-        let relay = Relay::create(mailbox.clone(), socket, 1024)?;
+        let relay = Relay::create(mailbox.clone(), socket)?;
         let cancel = CancellationToken::new();
         let _stop = cancel.clone().drop_guard();
         let server = tokio::spawn(relay.serve(cancel.clone()));

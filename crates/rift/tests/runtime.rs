@@ -63,8 +63,6 @@ impl Fixture {
             .arg(&self.model)
             .args([
                 "--no-observer",
-                "--resource-mode",
-                "best-effort",
                 "--no-tui",
                 "--format",
                 format,
@@ -529,34 +527,13 @@ fn headless_solve_with_no_credentials_stops_in_preflight() {
 }
 
 #[test]
-fn disk_budget_ends_a_session_and_records_resource_usage() {
-    let fixture = Fixture::new();
-    let output = fixture
-        .solve("limit", 8.0, true, "json")
-        .args(["--disk-limit-mib", "1"])
-        .output()
-        .unwrap();
-    let result = checked(output, 0);
-    assert_eq!(result.status, TerminationReason::ResourceLimit);
-    assert!(result.termination.detail.unwrap().contains("disk bytes"));
-}
-
-#[test]
 fn observer_starts_at_seven_seconds_and_reports_without_forming_claims() {
     let fixture = Fixture::new();
     let output = fixture
         .rift()
         .arg("solve")
         .arg(&fixture.model)
-        .args([
-            "--no-tui",
-            "--format",
-            "jsonl",
-            "--time-limit",
-            "9",
-            "--resource-mode",
-            "best-effort",
-        ])
+        .args(["--no-tui", "--format", "jsonl", "--time-limit", "9"])
         .env("RIFT_TEST_SCENARIO", "limit")
         .output()
         .unwrap();
@@ -599,15 +576,7 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
         .rift()
         .arg("solve")
         .arg(&fixture.model)
-        .args([
-            "--no-tui",
-            "--format",
-            "jsonl",
-            "--time-limit",
-            "1.5",
-            "--resource-mode",
-            "best-effort",
-        ])
+        .args(["--no-tui", "--format", "jsonl", "--time-limit", "1.5"])
         .env("RIFT_TEST_SCENARIO", "bound_hold")
         .env("RIFT_TEST_CODEX_SCENARIO", "observer_error")
         .output()
@@ -711,15 +680,7 @@ fn observer_skips_silent_turns_without_falling_back_to_controller_summary() {
         .rift()
         .arg("solve")
         .arg(&fixture.model)
-        .args([
-            "--no-tui",
-            "--format",
-            "jsonl",
-            "--time-limit",
-            "1.5",
-            "--resource-mode",
-            "best-effort",
-        ])
+        .args(["--no-tui", "--format", "jsonl", "--time-limit", "1.5"])
         .env("RIFT_TEST_SCENARIO", "bound_hold")
         .env("RIFT_TEST_CODEX_SCENARIO", "observer_silent")
         .output()

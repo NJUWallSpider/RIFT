@@ -1,74 +1,28 @@
-use crate::{
-    backend::find_executable,
-    config::{Backend, BackendPolicy},
-    runtime::process::ManagedProcess,
-};
+use crate::config::{Backend, BackendPolicy};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
-    path::{Path, PathBuf},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
 };
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
-const INSTALL: &str = include_str!("package_install.py");
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    wheel: Vec<Wheel>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct Wheel {
     pub name: String,
     pub file: String,
-    blake3: String,
 }
 
 impl Wheel {
     pub(crate) fn version(&self) -> &str {
-        self.file.split('-').nth(1).expect("catalog wheel version")
+        self.file.split('-').nth(1).expect("wheel version")
     }
 }
 
-pub fn index(directory: &Path) -> Result<String> {
-    let mut wheels = Vec::new();
-    let mut names = BTreeSet::new();
-    for file in fs::read_dir(directory)? {
-        let file = file?;
-        let path = file.path();
-        if path.extension().is_none_or(|extension| extension != "whl") {
-            continue;
-        }
-        ensure!(
-            file.file_type()?.is_file(),
-            "{} must be a regular wheel",
-            path.display()
-        );
-        let filename = file
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("wheel filename is not UTF-8: {}", path.display()))?;
-        let name = wheel_name(&filename)?;
-        ensure!(names.insert(name.clone()), "more than one wheel for {name}");
-        let digest = wheel_hash(&path)?;
-        wheels.push(Wheel {
-            name,
-            file: filename,
-            blake3: digest,
-        });
-    }
-    ensure!(!wheels.is_empty(), "catalog contains no wheels");
-    wheels.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    Ok(toml::to_string_pretty(&Catalog { wheel: wheels })?)
-}
-
+/// Copy the wheels this session's backend policy permits into `target`.
+/// Returns a fingerprint of the copied names and bytes for the session manifest.
 pub(crate) fn freeze(
     source: &Path,
     target: &Path,
@@ -76,33 +30,34 @@ pub(crate) fn freeze(
     baseline: Backend,
     cancel: &CancellationToken,
 ) -> Result<(String, Vec<Wheel>)> {
-    let catalog: Catalog = toml::from_str(&fs::read_to_string(source.join("packages.lock"))?)
-        .context("read frozen package catalog")?;
-    fs::create_dir(target)?;
-    let mut installed = Vec::new();
+    let mut wheels = Vec::new();
     let mut names = BTreeSet::new();
-    for wheel in catalog.wheel {
-        ensure!(
-            wheel.name == wheel_name(&wheel.file)?,
-            "wheel name does not match the catalog"
-        );
-        ensure!(
-            names.insert(wheel.name.clone()),
-            "duplicate wheel {}",
-            wheel.name
-        );
-        if !permitted(&wheel.name, policy, baseline) {
+    for entry in fs::read_dir(source)? {
+        let file = entry?
+            .file_name()
+            .into_string()
+            .map_err(|name| anyhow::anyhow!("wheel filename is not UTF-8: {name:?}"))?;
+        if !file.ends_with(".whl") {
             continue;
         }
-        let input = source.join(&wheel.file);
-        let mut input = open_wheel(&input)?;
+        let name = wheel_name(&file)?;
+        ensure!(names.insert(name.clone()), "more than one wheel for {name}");
+        if permitted(&name, policy, baseline) {
+            wheels.push(Wheel { name, file });
+        }
+    }
+    wheels.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    fs::create_dir(target)?;
+    let mut fingerprint = blake3::Hasher::new();
+    let mut bytes = [0; 64 * 1024];
+    for wheel in &wheels {
+        let mut input = open_wheel(&source.join(&wheel.file))?;
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o400)
             .open(target.join(&wheel.file))?;
         let mut digest = blake3::Hasher::new();
-        let mut bytes = [0; 64 * 1024];
         loop {
             ensure!(
                 !cancel.is_cancelled(),
@@ -115,124 +70,10 @@ pub(crate) fn freeze(
             digest.update(&bytes[..length]);
             output.write_all(&bytes[..length])?;
         }
-        ensure!(
-            digest.finalize().to_hex().as_str() == wheel.blake3,
-            "hash mismatch for {}",
-            wheel.file
-        );
-        installed.push(wheel);
+        fingerprint.update(wheel.file.as_bytes());
+        fingerprint.update(digest.finalize().as_bytes());
     }
-    let catalog = Catalog { wheel: installed };
-    let text = toml::to_string_pretty(&catalog)?;
-    fs::write(target.join("packages.lock"), &text)?;
-    fs::set_permissions(
-        target.join("packages.lock"),
-        fs::Permissions::from_mode(0o400),
-    )?;
-    Ok((
-        blake3::hash(text.as_bytes()).to_hex().to_string(),
-        catalog.wheel,
-    ))
-}
-
-pub async fn install(name: &str) -> Result<()> {
-    ensure!(
-        valid_name(name),
-        "package names use lowercase ASCII letters, numbers and dashes"
-    );
-    let repo = PathBuf::from(
-        std::env::var_os("RIFT_PACKAGE_REPOSITORY")
-            .context("this session has no frozen package catalog")?,
-    );
-    let links = tempfile::tempdir()?;
-    let (file, pip) = verified_links(&repo, links.path(), name)?;
-    let lock = tokio::task::spawn_blocking(|| -> std::io::Result<File> {
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(".rift-python.lock")?;
-        lock.lock()?;
-        Ok(lock)
-    })
-    .await??;
-    let command = if let Some(python) = std::env::var_os("RIFT_PYTHON") {
-        let uv = find_executable("uv", std::iter::empty()).context("uv is unavailable")?;
-        let mut command = Command::new(uv);
-        command
-            .args([
-                "pip",
-                "install",
-                "--no-config",
-                "--no-cache",
-                "--offline",
-                "--no-index",
-                "--no-deps",
-                "--python",
-            ])
-            .arg(python)
-            .args(["--reinstall-package", name]);
-        // Restore missing packages from the same closed catalog as startup.
-        for wheel in fs::read_dir(links.path())? {
-            command.arg(wheel?.path());
-        }
-        command
-    } else {
-        let python =
-            find_executable("python3", std::iter::empty()).context("Python is unavailable")?;
-        let mut command = Command::new(python);
-        command
-            .args(["-I", "-c", INSTALL])
-            .arg(links.path())
-            .arg(file)
-            .arg(pip.unwrap_or_default())
-            .env("PIP_CONFIG_FILE", "/dev/null");
-        command
-    };
-    let mut process = ManagedProcess::spawn(command)?;
-    ensure!(
-        process.wait().await?.success(),
-        "offline package installation failed"
-    );
-    drop(lock);
-    Ok(())
-}
-
-fn verified_links(repo: &Path, links: &Path, name: &str) -> Result<(PathBuf, Option<PathBuf>)> {
-    let catalog: Catalog = toml::from_str(&fs::read_to_string(repo.join("packages.lock"))?)?;
-    let mut requested = None;
-    let mut pip = None;
-    let mut names = BTreeSet::new();
-    for wheel in catalog.wheel {
-        ensure!(
-            wheel.name == wheel_name(&wheel.file)?,
-            "wheel name does not match the catalog"
-        );
-        ensure!(
-            names.insert(wheel.name.clone()),
-            "duplicate wheel {}",
-            wheel.name
-        );
-        let path = repo.join(&wheel.file);
-        ensure!(
-            wheel_hash(&path)? == wheel.blake3,
-            "frozen wheel hash mismatch for {}",
-            wheel.file
-        );
-        let link = links.join(&wheel.file);
-        symlink(path.canonicalize()?, &link)?;
-        if wheel.name == name {
-            requested = Some(link.clone());
-        }
-        if wheel.name == "pip" {
-            pip = Some(link);
-        }
-    }
-    Ok((
-        requested.with_context(|| format!("package {name} is outside this session's catalog"))?,
-        pip,
-    ))
+    Ok((fingerprint.finalize().to_hex().to_string(), wheels))
 }
 
 fn open_wheel(path: &Path) -> Result<File> {
@@ -243,12 +84,6 @@ fn open_wheel(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn wheel_hash(path: &Path) -> Result<String> {
-    let mut digest = blake3::Hasher::new();
-    digest.update_reader(open_wheel(path)?)?;
-    Ok(digest.finalize().to_hex().to_string())
-}
-
 fn valid_name(text: &str) -> bool {
     !text.is_empty()
         && text
@@ -257,14 +92,6 @@ fn valid_name(text: &str) -> bool {
 }
 
 fn wheel_name(filename: &str) -> Result<String> {
-    ensure!(
-        Path::new(filename)
-            .file_name()
-            .and_then(|name| name.to_str())
-            == Some(filename)
-            && filename.ends_with(".whl"),
-        "invalid wheel filename"
-    );
     let distribution = filename
         .split_once('-')
         .context("wheel filename has no version")?
@@ -296,47 +123,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_catalog_freezes_approved_wheels_and_rejects_changed_bytes() -> Result<()> {
+    fn freeze_copies_only_wheels_the_backend_policy_permits() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("wheels");
         fs::create_dir(&source)?;
         let math = "mpmath-1.3.0-py3-none-any.whl";
         let solver = "highspy-1.15.1-cp312-cp312-manylinux_x86_64.whl";
-        fs::write(source.join(math), "verified sample")?;
+        fs::write(source.join(math), "math sample")?;
         fs::write(source.join(solver), "not the chosen backend")?;
-        fs::write(source.join("packages.lock"), index(&source)?)?;
+        fs::write(source.join("pypi.sha256"), "ignored")?;
         let target = directory.path().join("selected");
         let cancel = CancellationToken::new();
-        freeze(
+        let (_, wheels) = freeze(
             &source,
             &target,
             &BackendPolicy::BaselineOnly,
             Backend::Scip,
             &cancel,
         )?;
+        assert_eq!(wheels.len(), 1);
+        assert_eq!(wheels[0].version(), "1.3.0");
         assert!(target.join(math).is_file());
         assert!(!target.join(solver).exists());
-        fs::write(source.join(math), "modified sample")?;
+
+        fs::write(source.join("mpmath-1.4.0-py3-none-any.whl"), "second copy")?;
         let error = freeze(
             &source,
-            &directory.path().join("changed"),
+            &directory.path().join("duplicate"),
             &BackendPolicy::Open,
-            Backend::Scip,
+            Backend::Highs,
             &cancel,
         )
-        .expect_err("frozen wheel must have the indexed hash");
-        assert!(error.to_string().contains("hash mismatch"));
-        let lock = index(&source)?.replace("name = \"highspy\"", "name = \"numpy\"");
-        fs::write(source.join("packages.lock"), lock)?;
-        let error = freeze(
-            &source,
-            &directory.path().join("aliased"),
-            &BackendPolicy::BaselineOnly,
-            Backend::Scip,
-            &cancel,
-        )
-        .expect_err("a solver wheel must use its actual distribution name");
-        assert!(error.to_string().contains("wheel name does not match"));
+        .expect_err("two wheels for one distribution must be rejected");
+        assert!(error.to_string().contains("more than one wheel"));
         Ok(())
     }
 }

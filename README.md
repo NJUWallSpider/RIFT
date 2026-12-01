@@ -57,9 +57,9 @@ rift doctor
 rift backends
 ```
 
-检查 `Authentication` 是否显示 `authenticated`、`highs` 是否显示版本、`Filesystem` 和 `Network` 是否显示沙箱可用。默认包里的 SCIP、Gurobi 和 COPT 会显示 `unavailable`，配置方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
+检查 `Authentication` 是否显示 `authenticated`、`highs` 是否显示版本。默认包里的 SCIP、Gurobi 和 COPT 会显示 `unavailable`，配置方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
 
-Linux 默认需要获准使用 cgroup v2。下面的入门命令明确选择 `best-effort`，可在没有预先委派 cgroup 的环境中测试。要启用内核资源上限，见 [Linux 硬资源限制](#linux-硬资源限制)。
+Linux 上 RIFT 会把各路线绑到各自的 CPU 核，有可写 cgroup 时再加 CPU 配额，见 [Linux CPU 限制](#linux-cpu-限制)。
 
 ## 第一次求解
 
@@ -84,7 +84,7 @@ ENDATA
 MPS
 
 rift solve first.mps --backend highs --time-limit 60 --threads 2 \
-  --resource-mode best-effort --no-trust-agent --no-tui \
+  --no-trust-agent --no-tui \
   --format json --output first-result.json
 ```
 
@@ -95,8 +95,7 @@ rift solve first.mps --backend highs --time-limit 60 --threads 2 \
 将 `problem.mps` 换成你从建模工具导出的文本 MPS。如果拿到的是 `.mps.gz`，先用 `gzip -dc problem.mps.gz > problem.mps` 解压。
 
 ```sh
-rift solve problem.mps --time-limit 600 --threads 4 --memory-mib 4096 \
-  --resource-mode best-effort --theme dark --language zh
+rift solve problem.mps --time-limit 600 --threads 4 --theme dark --language zh
 ```
 
 终端界面会显示两条路线的上下界、相对 gap 和进展曲线。`--theme` 支持 `auto`、`dark`、`light`，`--language` 设置 Observer 汇报语言。
@@ -117,11 +116,11 @@ rift solve problem.mps --time-limit 600 --threads 4 --memory-mib 4096 \
 ```sh
 mkdir -p results
 
-rift solve problem.mps --profile research --no-trust-agent --no-observer \
-  --time-limit 600 --relative-gap 0.001 --threads 4 --memory-mib 4096 \
-  --resource-mode best-effort --no-tui --format json --output results/run.json
+rift solve problem.mps --agent-backends baseline-only --no-trust-agent --no-observer \
+  --time-limit 600 --relative-gap 0.001 --threads 4 \
+  --no-tui --format json --output results/run.json
 
-rift solve problem.mps --resource-mode best-effort --no-tui --format jsonl \
+rift solve problem.mps --no-tui --format jsonl \
   > results/progress.jsonl
 ```
 
@@ -188,7 +187,6 @@ trust_agent = true
 effort = "high"
 backends = "open"
 network = "off"
-packages = "offline"
 
 [observer]
 enabled = true
@@ -196,10 +194,6 @@ effort = "low"
 start_delay_seconds = 7
 min_interval_seconds = 15
 max_interval_seconds = 60
-
-[resources]
-disk_limit_mib = 10240    # 10 GiB
-enforcement = "auto"
 
 [ui]
 theme = "auto"
@@ -212,14 +206,13 @@ enabled = true
 
 | 项目 | 默认行为 |
 | --- | --- |
-| CPU `threads` | 使用系统报告的可用并行度。两条路线大致平分预算，奇数时 Baseline 多分一条线程，两条路线各至少配置一条。 |
-| 内存 `memory_mib` | 使用启动时可用内存的 75%，按 MiB 向下取整，至少为 1 MiB。 |
+| CPU `threads` | Baseline 求解器线程数，默认为可用并行度的一半，至少为 1。Adaptive 获得同样数量的核。 |
 | Token `token_limit` | 默认无 RIFT 自设的 token 上限。 |
 | Codex 模型 | Adaptive 使用 Codex 默认模型。Observer 从可用列表优先选 `nano`，其次 `mini`，再选默认模型或列表中的其他模型。 |
-| 资源模式 `auto` | macOS 使用 `best-effort`。Linux 要求 cgroup v2 委派，见 [Linux 硬资源限制](#linux-硬资源限制)。 |
+| CPU 限制 | macOS 不做限制，只把线程数传给求解器。Linux 见 [Linux CPU 限制](#linux-cpu-限制)。 |
 | 输出与语言 | 默认为 `--format text`，交互终端会显示 TUI。Observer 的 `language = "auto"` 随终端区域设置选择中文或英文。 |
 
-`--profile` 需要显式指定。直接运行 `rift solve problem.mps` 时，以上 `[adaptive]` 设置决定工具权限。用下面两条命令可以分别查看内置默认值和当前加载的设置。
+以上 `[adaptive]` 设置决定 Agent 的工具权限。用下面两条命令可以分别查看内置默认值和当前加载的设置。
 
 ```sh
 RIFT_CONFIG_FILE=/dev/null rift config show
@@ -233,47 +226,45 @@ rift config show
 | `--backend highs` | 选择 Baseline 后端，支持 `highs`、`scip`、`gurobi`、`copt` |
 | `--time-limit 600` | 总时限，单位为秒，包含模型准备和可行解核验 |
 | `--relative-gap 0.001` | 当相对 gap 达到目标时结束，`0.001` 表示 0.1% |
-| `--threads 4` | 两条路线共享的 CPU 预算 |
-| `--memory-mib 4096`、`--disk-limit-mib 10240` | 内存和会话磁盘预算，单位为 MiB |
+| `--threads 4` | Baseline 线程数，Adaptive 获得同样数量的核 |
 | `--token-limit 30000` | Adaptive 和 Observer 共享的 token 预算 |
 | `--no-observer`、`--no-tui` | 关闭进展汇报 Agent、关闭交互界面 |
 | `--model`、`--effort` | 选择 Adaptive 使用的 Codex 模型和推理强度，Observer 对应 `--observer-model`、`--observer-effort` |
 
-在新目录中执行 `rift config show > rift.toml` 可以生成一份当前设置，按需编辑后 `export RIFT_CONFIG_FILE="$PWD/rift.toml"`。优先级从低到高为内置默认值、TOML、`--profile`、显式命令行选项。
+在新目录中执行 `rift config show > rift.toml` 可以生成一份当前设置，按需编辑后 `export RIFT_CONFIG_FILE="$PWD/rift.toml"`。优先级从低到高为内置默认值、TOML、命令行选项。
 
 ### Agent 工具与联网
 
-| `--profile` | Agent 可用求解工具 | 联网与包配置 |
-| --- | --- | --- |
-| `research` | 仅所选 Baseline 后端和通用计算工具 | `off`、`offline` |
-| `open` | 已安装、获准的开源后端和库 | `off`、`offline` |
-| `performance` | 所有已安装、获授权的后端 | 继承配置，可显式开启联网 |
+| `--agent-backends` | Agent 可用求解工具 |
+| --- | --- |
+| `baseline-only` | 仅所选 Baseline 后端和通用计算工具 |
+| `open`（默认） | 已安装、获准的开源后端和库 |
+| `all` | 所有已安装、获授权的后端 |
 
-`--agent-backends` 可接受 `baseline-only`、`open`、`all`，也可传逗号分隔的名单，如 `highs,scip`。`--network off`（默认）关闭 Agent 工具的公网访问和 Web Search，`--network on` 启用两者。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
+也可传逗号分隔的名单，如 `highs,scip`。`--network off`（默认）关闭 Agent 工具的公网访问、Web Search 和在线装包，`--network on` 全部启用，Agent 可用 `uv pip install` 在线取包。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
 
 > [!IMPORTANT]
 > macOS 上文件、网络和报告套接字受原生沙箱控制。按完整路径启动名单外的独立程序仍可能成功，因此后端名单标记为 `advisory`，无法作为严格对照实验的执行保证。在线会话的后端名单也会标记为 `advisory`。
 
-当本次策略允许 `highs` 后端时（例如默认 `--backend highs`，或在 `--profile open` / `--profile all` 等配置下 `allowed_backends` 包含 `highs`），RIFT 会自动在 Adaptive 工作区内准备一份**天然可写**的 HiGHS 源码副本，可直接原地修改并编译；该次会话的 Baseline 仍继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。当策略未启用 `highs` 后端时，不会提供 HiGHS 源码。
+当本次策略允许 `highs` 后端时（例如默认 `--backend highs`，或 `--agent-backends open`、`all` 下 `allowed_backends` 包含 `highs`），RIFT 会自动在 Adaptive 工作区内准备一份**天然可写**的 HiGHS 源码副本，可直接原地修改并编译；该次会话的 Baseline 仍继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。当策略未启用 `highs` 后端时，不会提供 HiGHS 源码。
 
 RIFT 在 Adaptive 启动前用 uv 创建独立的 `.venv`，并从发行包中预装符合本次策略的 Python 工具。macOS 发行包适配系统 CPython 3.9，Ubuntu 24.04 发行包适配系统 CPython 3.12。Adaptive 收到已安装包及版本的清单，可以直接用 `python` 跑脚本，用 `uv pip list` 查看环境。
 
-`--packages offline`（默认）使用哈希校验过的本地包目录，`rift package install` 可从该目录重装包。`--packages online` 配合 `--network on` 时，Agent 可用 `uv pip install` 在线取包。
-
-若需要自备 wheel，在宿主机的对应 Python 环境中下载并生成索引，再启动求解。
+若需要自备 wheel，在宿主机的对应 Python 环境中下载到一个目录，再启动求解。每个包只放一个 wheel，RIFT 按后端策略筛选后复制进会话。
 
 ```sh
 mkdir -p wheelhouse
 python3 -m pip download --only-binary=:all: --dest wheelhouse pip mpmath==1.3.0
-rift package index wheelhouse > wheelhouse/packages.lock
 export RIFT_WHEELHOUSE="$PWD/wheelhouse"
 ```
 
-### Linux 硬资源限制
+### Linux CPU 限制
 
-macOS 采用进程树采样和线程配置。Linux 的 `auto` 和 `hard` 模式要求可写的 cgroup v2 子树，并在 `cgroup.subtree_control` 中启用 `cpu`、`memory`、`pids`。如果管理员已经委派了子树，将 `RIFT_CGROUP_ROOT` 指向它并运行 `rift doctor`。
+macOS 不限制资源，RIFT 只把 `--threads` 传给求解器。Linux 上 RIFT 用 `sched_setaffinity` 把 Baseline 绑到 `--threads` 个核，把 Adaptive 和 Observer 绑到另外同样数量的核，子进程继承这一绑定。父进程退出时，子进程会被内核结束。
 
-使用 systemd 254 或更新版本、且用户服务可获委派时，可创建一个临时会话。第一段启动一个新 shell，第二段在该 shell 内配置子树并求解。[systemd 资源委派](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html#Delegate=)
+如果 cgroup v2 可写，RIFT 还会为每次求解创建一个子 cgroup，写入 `cpu.max`，配额为两条路线的核数之和，并把整个求解进程放进去。默认使用当前进程所在的 cgroup，也可以用 `RIFT_CGROUP_ROOT` 指定。没有写权限时 RIFT 不报错，只保留核绑定。`rift doctor` 的 `cgroup` 一行显示所用路径以及能否写入。
+
+普通 SSH 登录会话的 cgroup 通常不可写。使用 systemd 254 或更新版本时，可以创建一个获得委派的临时会话。第一段启动一个新 shell，第二段在该 shell 内设置子树并求解。[systemd 资源委派](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html#Delegate=)
 
 ```sh
 systemd-run --user --pty --collect --same-dir --setenv="PATH=$PATH" \
@@ -283,12 +274,11 @@ systemd-run --user --pty --collect --same-dir --setenv="PATH=$PATH" \
 ```sh
 rift_leaf=$(awk -F: '$1 == 0 {print $3}' /proc/self/cgroup)
 export RIFT_CGROUP_ROOT="/sys/fs/cgroup${rift_leaf%/launcher}"
-printf '+cpu +memory +pids\n' > "$RIFT_CGROUP_ROOT/cgroup.subtree_control"
 rift doctor
-rift solve problem.mps --resource-mode hard --threads 4 --memory-mib 4096
+rift solve problem.mps --threads 4
 ```
 
-如果使用了自定义数据路径或 SDK 环境变量，也在这个 shell 里设置它们。确认诊断显示 `hard cgroup v2 available` 再开始任务。退出 shell 即结束该临时会话。
+如果使用了自定义数据路径或 SDK 环境变量，也在这个 shell 里设置它们。退出 shell 即结束该临时会话。
 
 ## 安装其他求解器
 
@@ -311,7 +301,7 @@ export COPT_LICENSE_DIR="$HOME/copt"
 rift backends
 
 rift solve crates/rift-workers/tests/fixtures/native-shape.mps \
-  --backend copt --resource-mode best-effort
+  --backend copt
 ```
 
 配置 SCIP 或 Gurobi 时，替换 `--features`、`--bin` 和共享库变量。共享库变量须指向实际库文件的绝对路径，例如 `libscip.so` 或对应版本的 `libgurobi*.dylib` 文件。`rift backends` 显示对应版本后，用小模型做一次求解测试，也可运行[原生 Worker 集成测试](#开发与测试)。
@@ -347,8 +337,7 @@ bash scripts/package.sh "$rift_sources/HiGHS"
 | Codex 版本不符或找不到 | 用 `command -v codex` 和 `codex --version` 确认当前命中的是 0.172.0，或设置 `RIFT_CODEX_PATH`。 |
 | `AUTH_REQUIRED` | 用求解时相同的 `RIFT_DATA_DIR` 设置执行 `rift login`。SSH 上可用 `rift login --device-auth`。 |
 | `rift-worker-… is unavailable` 或加载库失败 | 先运行 `rift backends`。检查 Worker 是否在 `bin/` 或 `RIFT_WORKER_DIR`，再核对 SDK 库的绝对路径和库的架构。COPT 与 Gurobi 也需要对应许可。 |
-| Linux `hard cgroup unavailable` | 按上文启用 cgroup 委派，或对该次求解显式加 `--resource-mode best-effort`。 |
-| `sandbox probe failed`、`bwrap: loopback: Failed RTM_NEWADDR` | 检查主机是否允许 Codex/Bubblewrap 创建所需的用户和网络命名空间。受限主机可使用符合要求的 Linux 虚拟机。`best-effort` 只切换 CPU、内存限制，Agent 沙箱检查仍会执行。 |
+| `create adaptive Python environment`、`bwrap: loopback: Failed RTM_NEWADDR` | 检查主机是否允许 Codex/Bubblewrap 创建所需的用户和网络命名空间。受限主机可使用符合要求的 Linux 虚拟机。 |
 | `.mps.gz` 报 `stream did not contain valid UTF-8` | 先解压成文本 `.mps`，再用 `rift solve` 打开。 |
 
 报告问题时，可附 `rift --version`、`rift doctor` 的相关行、系统架构、实际命令和一份可公开的最小 MPS。分享日志前请检查模型内容及凭据。

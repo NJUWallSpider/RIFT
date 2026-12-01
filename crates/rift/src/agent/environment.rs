@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     backend::executable_candidates,
-    config::{NetworkPolicy, PackagePolicy, SolveConfig},
+    config::{NetworkPolicy, SolveConfig},
     session::SessionPaths,
 };
 use anyhow::{Context, Result};
@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod linux;
 
 pub const PROFILE: &str = "rift-session";
+#[cfg(test)]
 const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
     8_000
 } else {
@@ -174,7 +175,7 @@ impl Environment {
             "MKL_NUM_THREADS",
             "NUMEXPR_NUM_THREADS",
         ] {
-            environment.insert(name.into(), config.budget.adaptive_threads().to_string());
+            environment.insert(name.into(), config.budget.threads.to_string());
         }
         let mut allowed_backends = install_solver_tools(config, &bin, &mut access)?;
         let wheelhouse = install_wheelhouse(config, &root, &mut environment, cancel)?;
@@ -248,7 +249,7 @@ impl Environment {
         json!({"python": self.python, "uv": self.uv, "packages": packages})
     }
 
-    async fn prepare_python(&self, client: &Client) -> Result<()> {
+    pub(crate) async fn prepare_python(&self, client: &Client) -> Result<()> {
         self.probe_command_until(
             client,
             &self.uv,
@@ -364,7 +365,12 @@ impl Environment {
     }
 
     /// Run OS probes before entering the adaptive conversation.
-    pub async fn check(&self, client: &Client, paths: &SessionPaths) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) async fn check_isolation(
+        &self,
+        client: &Client,
+        paths: &SessionPaths,
+    ) -> Result<()> {
         let permitted = self.cwd.join(".rift-probe-write");
         let denied = paths.root.join(".rift-probe-private");
         let link = self.cwd.join(".rift-probe-link");
@@ -420,7 +426,6 @@ impl Environment {
                     .await?;
             }
             self.probe(client, &["status", "--json"], true).await?;
-            self.prepare_python(client).await?;
             Ok(())
         }
         .await;
@@ -430,11 +435,13 @@ impl Environment {
         check
     }
 
+    #[cfg(test)]
     pub(crate) async fn probe(&self, client: &Client, args: &[&str], allowed: bool) -> Result<()> {
         self.probe_command(client, &self.report, args, allowed)
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn probe_command(
         &self,
         client: &Client,
@@ -703,9 +710,7 @@ fn install_wheelhouse(
     environment: &mut BTreeMap<String, String>,
     cancel: &CancellationToken,
 ) -> Result<Option<Wheelhouse>> {
-    if config.settings.adaptive.network == NetworkPolicy::Off
-        || config.settings.adaptive.packages == PackagePolicy::Offline
-    {
+    if config.settings.adaptive.network == NetworkPolicy::Off {
         environment.insert("PIP_NO_INDEX".into(), "1".into());
         environment.insert("UV_OFFLINE".into(), "1".into());
         environment.insert("UV_NO_INDEX".into(), "1".into());
@@ -732,7 +737,6 @@ fn install_wheelhouse(
         cancel,
     )?;
     environment.insert("PIP_FIND_LINKS".into(), string(&wheelhouse)?);
-    environment.insert("RIFT_PACKAGE_REPOSITORY".into(), string(&wheelhouse)?);
     Ok(Some(Wheelhouse {
         path: wheelhouse,
         hash,
@@ -773,7 +777,7 @@ fn bundled_wheelhouse(cancel: &CancellationToken) -> Result<Option<PathBuf>> {
     let output = child.wait_with_output()?;
     let tag = String::from_utf8(output.stdout)?;
     let directory = root.join(tag.trim());
-    Ok((output.status.success() && directory.join("packages.lock").is_file()).then_some(directory))
+    Ok((output.status.success() && directory.is_dir()).then_some(directory))
 }
 
 fn prepare_source(
@@ -952,18 +956,18 @@ mod tests {
         fs::write(&mps, "NAME M\nENDATA\n")?;
         let cancel = CancellationToken::new();
 
-        // --backend gurobi --profile open allows highs -> source copied into workspace & writable
+        // --backend gurobi --agent-backends open allows highs -> source copied into workspace & writable
         let paths_open = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
         let open_cfg = solve_config(&[
             "rift",
             mps.to_str().unwrap(),
             "--backend",
             "gurobi",
-            "--profile",
+            "--agent-backends",
             "open",
         ])?;
         let prepared = prepare_source_from(&paths_open, &open_cfg, Some(&source), &cancel)?
-            .context("expected highs source for open profile")?;
+            .context("expected highs source for the open backend policy")?;
         assert_eq!(prepared.path, paths_open.workspace.join("highs-source"));
         assert_eq!(prepared.version.as_deref(), Some("1.15.1"));
         assert_ne!(
@@ -974,29 +978,29 @@ mod tests {
             0
         );
 
-        // --backend scip --profile research disallows highs -> None even if source missing
+        // --backend scip --agent-backends baseline-only disallows highs -> None even if source missing
         let paths_research = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
         let research_cfg = solve_config(&[
             "rift",
             mps.to_str().unwrap(),
             "--backend",
             "scip",
-            "--profile",
-            "research",
+            "--agent-backends",
+            "baseline-only",
         ])?;
         let missing = temp.path().join("does-not-exist");
         assert!(
             prepare_source_from(&paths_research, &research_cfg, Some(&missing), &cancel)?.is_none()
         );
 
-        // --backend highs --profile research requires source -> errors if missing
+        // --backend highs --agent-backends baseline-only requires source -> errors if missing
         let highs_cfg = solve_config(&[
             "rift",
             mps.to_str().unwrap(),
             "--backend",
             "highs",
-            "--profile",
-            "research",
+            "--agent-backends",
+            "baseline-only",
         ])?;
         assert!(prepare_source_from(&paths_research, &highs_cfg, Some(&missing), &cancel).is_err());
         Ok(())

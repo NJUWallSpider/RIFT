@@ -60,10 +60,11 @@ jobs:
           mkdir "$RUNNER_TEMP/rift-wheel-test"
           cd "$RUNNER_TEMP/rift-wheel-test"
           python_tag=$(/usr/bin/python3 -c "import sys; print('cp%d%d' % sys.version_info[:2])")
-          export RIFT_PACKAGE_REPOSITORY="$release/share/rift/wheelhouse/$python_tag"
-          test -f "$RIFT_PACKAGE_REPOSITORY/packages.lock"
-          PATH=/usr/bin:/bin "$release/bin/rift" package install ortools
-          PYTHONPATH=.rift-python /usr/bin/python3 -c 'from ortools.sat.python import cp_model; import pandas; assert cp_model.CpModel()'
+          "$release/bin/uv" venv --quiet --offline --python /usr/bin/python3 .venv
+          "$release/bin/uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps \
+            "$release/share/rift/wheelhouse/$python_tag"/*.whl
+          "$release/bin/uv" pip check --quiet --python .venv/bin/python --offline
+          .venv/bin/python -c 'from ortools.sat.python import cp_model; import pandas; assert cp_model.CpModel()'
       - name: Probe macOS filesystem and network isolation
         if: runner.os == 'macOS'
         run: |
@@ -83,6 +84,11 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
             ubuntu:24.04 /opt/rift/bin/highs --version
+          cargo build --locked -p rift --bin rift
+          probe=$(cargo test --locked -p rift --bin rift --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "rift") | .executable')
+          test -x "$probe"
+          build=$(dirname "$(dirname "$probe")")
           docker build --tag rift-ci-sandbox - <<'DOCKERFILE'
           FROM ubuntu:24.04
           RUN apt-get update && apt-get install -y --no-install-recommends python3
@@ -91,11 +97,10 @@ jobs:
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --mount "type=bind,src=$vendor,dst=/opt/codex,readonly" \
             --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
+            --mount "type=bind,src=$build,dst=$build,readonly" \
             -e RIFT_CODEX_PATH=/opt/codex/bin/codex -e RIFT_DATA_DIR=/tmp/rift-ci \
-            rift-ci-sandbox /opt/rift/bin/rift doctor | tee "$RUNNER_TEMP/rift-doctor.txt"
-          rg -F 'Filesystem     restricted sandbox available' "$RUNNER_TEMP/rift-doctor.txt"
-          rg -F 'Network        offline policy available' "$RUNNER_TEMP/rift-doctor.txt"
-          rg -F 'Executables    denied outside granted locations in probe' "$RUNNER_TEMP/rift-doctor.txt"
+            -e PATH=/opt/rift/bin:/usr/bin:/bin \
+            rift-ci-sandbox "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rift-${{ matrix.target }}

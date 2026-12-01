@@ -5,7 +5,6 @@ use std::{
     io::{self, BufWriter, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -19,12 +18,10 @@ pub enum ArtifactKind {
 pub struct ArtifactStore {
     solutions: PathBuf,
     evidence: PathBuf,
-    used: AtomicU64,
-    limit: u64,
 }
 
 impl ArtifactStore {
-    pub fn new(root: &Path, limit: u64) -> Result<Self> {
+    pub fn new(root: &Path) -> Result<Self> {
         let solutions = root.join("solutions");
         let evidence = root.join("evidence");
         for dir in [&solutions, &evidence] {
@@ -33,8 +30,6 @@ impl ArtifactStore {
         Ok(Self {
             solutions,
             evidence,
-            used: AtomicU64::new(0),
-            limit,
         })
     }
 
@@ -59,8 +54,6 @@ impl ArtifactStore {
         bytes: u64,
         reader: &mut (impl AsyncRead + Unpin),
     ) -> Result<ArtifactId> {
-        let mut reservation = Reservation::new(self);
-        reservation.grow(bytes)?;
         let file = NamedTempFile::new_in(self.directory(kind))?;
         let mut writer = tokio::fs::File::from_std(file.reopen()?);
         let mut hash = blake3::Hasher::new();
@@ -77,7 +70,7 @@ impl ArtifactStore {
         writer.flush().await?;
         writer.sync_data().await?;
         let id = ArtifactId(hash.finalize());
-        self.install(file, kind, id, reservation)?;
+        self.install(file, kind, id)?;
         Ok(id)
     }
 
@@ -86,33 +79,24 @@ impl ArtifactStore {
         let writer = HashingWriter {
             file: file.as_file(),
             hash: blake3::Hasher::new(),
-            reservation: Reservation::new(self),
         };
         let mut buffer = BufWriter::with_capacity(64 * 1024, writer);
         serde_json::to_writer(&mut buffer, &solution)?;
         buffer.flush()?;
-        let HashingWriter {
-            hash, reservation, ..
-        } = buffer
+        let HashingWriter { hash, .. } = buffer
             .into_inner()
             .map_err(std::io::IntoInnerError::into_error)?;
         let id = ArtifactId(hash.finalize());
         file.as_file().sync_data()?;
-        self.install(file, ArtifactKind::Solution, id, reservation)?;
+        self.install(file, ArtifactKind::Solution, id)?;
         Ok(id)
     }
 
-    fn install(
-        &self,
-        file: NamedTempFile,
-        kind: ArtifactKind,
-        id: ArtifactId,
-        mut reservation: Reservation<'_>,
-    ) -> Result<()> {
+    fn install(&self, file: NamedTempFile, kind: ArtifactKind, id: ArtifactId) -> Result<()> {
         file.as_file()
             .set_permissions(Permissions::from_mode(0o400))?;
         match file.persist_noclobber(self.path(kind, id)) {
-            Ok(_) => reservation.bytes = 0,
+            Ok(_) => {}
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error).context("commit immutable artifact"),
         }
@@ -128,44 +112,13 @@ impl ArtifactStore {
     }
 }
 
-struct Reservation<'a> {
-    store: &'a ArtifactStore,
-    bytes: u64,
-}
-
-impl<'a> Reservation<'a> {
-    fn new(store: &'a ArtifactStore) -> Self {
-        Self { store, bytes: 0 }
-    }
-
-    fn grow(&mut self, bytes: u64) -> io::Result<()> {
-        self.store
-            .used
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(bytes)
-                    .filter(|&total| total <= self.store.limit)
-            })
-            .map_err(|_| io::Error::other("artifact exceeds the remaining session disk budget"))?;
-        self.bytes += bytes;
-        Ok(())
-    }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        self.store.used.fetch_sub(self.bytes, Ordering::Relaxed);
-    }
-}
-
-struct HashingWriter<'file, 'store> {
+struct HashingWriter<'file> {
     file: &'file File,
     hash: blake3::Hasher,
-    reservation: Reservation<'store>,
 }
 
-impl Write for HashingWriter<'_, '_> {
+impl Write for HashingWriter<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.reservation.grow(buffer.len() as u64)?;
         self.file.write_all(buffer)?;
         self.hash.update(buffer);
         Ok(buffer.len())

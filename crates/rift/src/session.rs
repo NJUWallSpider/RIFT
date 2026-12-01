@@ -97,12 +97,10 @@ pub struct BaselineManifest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ResourceManifest {
+    /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
-    pub baseline_threads: u32,
-    pub adaptive_threads: u32,
-    pub memory_mib: u64,
-    pub disk_limit_mib: u64,
     pub token_limit: Option<u64>,
+    /// `cgroup`, `affinity` or `none`.
     pub enforcement: String,
 }
 
@@ -152,12 +150,8 @@ impl Manifest {
             baseline,
             resources: ResourceManifest {
                 threads: config.budget.threads,
-                baseline_threads: config.budget.baseline_threads(),
-                adaptive_threads: config.budget.adaptive_threads(),
-                memory_mib: config.budget.memory_bytes >> 20,
-                disk_limit_mib: config.budget.disk_bytes >> 20,
                 token_limit: config.budget.token_limit,
-                enforcement: "best_effort".into(),
+                enforcement: "none".into(),
             },
             adaptive: None,
             observer: None,
@@ -179,32 +173,21 @@ pub fn target() -> String {
 pub fn prepare_model(
     source: &Path,
     paths: &SessionPaths,
-    disk_budget: u64,
     clock: Clock,
     cancelled: &CancellationToken,
-) -> Result<(Model, u64)> {
+) -> Result<Model> {
     let interrupted = || clock.expired() || cancelled.is_cancelled();
     let mut source = File::open(source).with_context(|| format!("open {}", source.display()))?;
     let metadata = source.metadata()?;
     ensure!(metadata.is_file(), "MPS input must be a regular file");
-    ensure!(
-        metadata.len() <= disk_budget,
-        "frozen model exceeds the session disk budget"
-    );
     let mut file = NamedTempFile::new_in(&paths.input)?;
     let mut buffer = vec![0; 256 * 1024];
-    let mut copied = 0_u64;
     loop {
         ensure!(!interrupted(), "model preparation interrupted");
         let count = source.read(&mut buffer)?;
         if count == 0 {
             break;
         }
-        copied = copied.saturating_add(count as u64);
-        ensure!(
-            copied <= disk_budget,
-            "frozen model exceeds the session disk budget"
-        );
         file.write_all(&buffer[..count])?;
     }
     file.as_file().sync_data()?;
@@ -214,7 +197,7 @@ pub fn prepare_model(
     file.persist_noclobber(&frozen)?;
     let model = mps::parse_until(BufReader::new(File::open(frozen)?), interrupted)?;
     write_json(&paths.input.join("model.meta.json"), &model.metadata())?;
-    Ok((model, copied))
+    Ok(model)
 }
 
 pub fn write_config(paths: &SessionPaths, config: &SolveConfig) -> Result<()> {

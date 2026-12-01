@@ -106,7 +106,7 @@ impl Adaptive {
         let cwd = &self.paths.workspace;
         let prepared = async {
             client.initialize().await?;
-            self.environment.check(client, &self.paths).await?;
+            self.environment.prepare_python(client).await?;
             crate::session::write_json(
                 &self.paths.adaptive.join("environment.json"),
                 &json!({
@@ -276,7 +276,6 @@ impl Adaptive {
             "readable_roots": [self.paths.input, self.environment.tools_root],
             "writable_roots": [self.paths.workspace],
             "network_policy": self.config.settings.adaptive.network,
-            "package_policy": self.config.settings.adaptive.packages,
             "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
                 "path": source.path,
                 "version": source.version,

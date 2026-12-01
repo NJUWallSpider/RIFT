@@ -358,7 +358,7 @@ fn log_line(kind: LogType, bytes: &[u8]) -> Option<String> {
         },
         LogType::Events => {
             let label = event["type"].as_str()?;
-            if label == "resource_sample" || label == "token_usage_updated" {
+            if label == "token_usage_updated" {
                 return None;
             }
             let t = event["elapsed_ms"].as_u64().unwrap_or(0) as f64 / 1000.0;

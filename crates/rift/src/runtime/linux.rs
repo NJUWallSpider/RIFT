@@ -1,141 +1,208 @@
+//! Linux CPU placement. Every lane process is pinned to its own cores with
+//! `sched_setaffinity`, and descendants inherit the mask. When the cgroup
+//! root is writable, the whole job also runs in a child cgroup whose
+//! `cpu.max` covers the cores of both lanes. Any cgroup failure is silent and
+//! leaves affinity as the only limit.
+
 use super::resources::Role;
-use crate::config::ResourceBudget;
 use anyhow::{Context, Result, ensure};
+use rustix::{
+    process::{Pid, Signal},
+    thread::CpuSet,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tokio::process::Command;
 
-#[derive(Debug)]
-pub struct Cgroup {
-    root: PathBuf,
-    previous: File,
-    attached: bool,
+const CGROUP_FS: &str = "/sys/fs/cgroup";
+const PERIOD_US: u64 = 100_000;
+
+pub struct Placement {
+    /// Baseline cores, then the cores shared by Adaptive and Observer.
+    cores: Option<[CpuSet; 2]>,
+    cgroup: Option<Cgroup>,
 }
 
-const CGROUP_FS: &str = "/sys/fs/cgroup";
-const CONTROLLERS: [&str; 3] = ["cpu", "memory", "pids"];
-
-impl Cgroup {
-    pub fn delegated_parent() -> Result<PathBuf> {
-        let parent = std::env::var_os("RIFT_CGROUP_ROOT")
-            .map(PathBuf::from)
-            .map_or_else(current, Ok)?;
-        let parent = parent.canonicalize()?;
-        ensure!(
-            parent.starts_with(CGROUP_FS),
-            "delegated cgroup must be inside {CGROUP_FS}"
-        );
-        let enabled = fs::read_to_string(parent.join("cgroup.subtree_control"))?;
-        ensure!(
-            CONTROLLERS
-                .iter()
-                .all(|controller| enabled.split_whitespace().any(|name| name == *controller)),
-            "the delegated subtree must enable cpu, memory and pids controllers"
-        );
-        Ok(parent)
+impl Placement {
+    pub fn new(id: rift_core::SessionId, threads: u32) -> Self {
+        let cores = lane_cores(threads).ok();
+        let cgroup = cores
+            .is_some()
+            .then(|| {
+                let quota = u64::from(threads) * 2;
+                Cgroup::create(&cgroup_root().ok()?, id, quota).ok()
+            })
+            .flatten();
+        Self { cores, cgroup }
     }
 
-    pub fn create(parent: &Path, id: rift_core::SessionId, budget: ResourceBudget) -> Result<Self> {
-        let previous = writable(current()?.join("cgroup.procs"))?;
-        let root = parent.join(format!("rift-{id}"));
-        fs::create_dir(&root)
-            .with_context(|| format!("create delegated cgroup {}", root.display()))?;
-        let mut group = Self {
-            root,
-            previous,
-            attached: false,
-        };
-        fs::write(
-            group.root.join("cpu.max"),
-            format!("{} 100000", u64::from(budget.threads) * 100_000),
-        )?;
-        fs::write(
-            group.root.join("memory.max"),
-            budget.memory_bytes.to_string(),
-        )?;
-        fs::write(group.root.join("memory.swap.max"), "0")?;
-        fs::write(group.root.join("pids.max"), "512")?;
-        fs::write(
-            group.root.join("cgroup.subtree_control"),
-            "+cpu +memory +pids",
-        )?;
-        for role in Role::ALL {
-            fs::create_dir(group.role(role))?;
-            if role != Role::Controller {
-                let _ = writable(group.role(role).join("cgroup.kill"))?;
-            }
+    pub fn enforcement(&self) -> &'static str {
+        match (&self.cgroup, &self.cores) {
+            (Some(_), _) => "cgroup",
+            (None, Some(_)) => "affinity",
+            (None, None) => "none",
         }
-        fs::write(group.role(Role::Controller).join("cgroup.procs"), "0")?;
-        group.attached = true;
+    }
+
+    pub fn place(&self, command: &mut Command, role: Role) {
+        let cores = self.cores.map(|[baseline, agents]| match role {
+            Role::Baseline => baseline,
+            Role::Controller | Role::Adaptive | Role::Observer => agents,
+        });
+        let parent = Pid::from_raw(std::process::id() as i32);
+        // Only async-signal-safe system calls run between fork and exec. The
+        // death signal fires when the spawning thread exits; RIFT spawns from
+        // its long-lived runtime threads.
+        unsafe {
+            command.pre_exec(move || {
+                rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
+                if rustix::process::getppid() != parent {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                if let Some(cores) = &cores {
+                    rustix::thread::sched_setaffinity(None, cores)?;
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Split the cores this process may use: Baseline takes the first
+/// `threads`, the agents the next `threads`. Short machines wrap around.
+fn lane_cores(threads: u32) -> Result<[CpuSet; 2]> {
+    let allowed = rustix::thread::sched_getaffinity(None)?;
+    let available: Vec<usize> = (0..CpuSet::MAX_CPU)
+        .filter(|&cpu| allowed.is_set(cpu))
+        .collect();
+    ensure!(!available.is_empty(), "no CPUs in the affinity mask");
+    let threads = threads as usize;
+    let mut lanes = [CpuSet::new(), CpuSet::new()];
+    for (lane, set) in lanes.iter_mut().enumerate() {
+        for index in lane * threads..(lane + 1) * threads {
+            set.set(available[index % available.len()]);
+        }
+    }
+    Ok(lanes)
+}
+
+struct Cgroup {
+    root: PathBuf,
+    previous: File,
+}
+
+impl Cgroup {
+    /// Create `rift-<id>` under `parent`, cap it at `cpus` cores and move
+    /// this process into it so every lane shares the quota.
+    fn create(parent: &Path, id: rift_core::SessionId, cpus: u64) -> Result<Self> {
+        let controllers = fs::read_to_string(parent.join("cgroup.controllers"))
+            .with_context(|| format!("read {}", parent.display()))?;
+        ensure!(
+            controllers.split_whitespace().any(|name| name == "cpu"),
+            "the cpu controller is not delegated to {}",
+            parent.display()
+        );
+        vacate(parent)?;
+        let subtree = parent.join("cgroup.subtree_control");
+        if !fs::read_to_string(&subtree)?
+            .split_whitespace()
+            .any(|name| name == "cpu")
+        {
+            fs::write(&subtree, "+cpu")
+                .with_context(|| format!("enable cpu in {}", subtree.display()))?;
+        }
+        // Read after `vacate`, which may have moved this process.
+        let previous = writable(&current()?.join("cgroup.procs"))?;
+        let root = parent.join(format!("rift-{id}"));
+        fs::create_dir(&root).with_context(|| format!("create {}", root.display()))?;
+        let mut group = Self { root, previous };
+        group.configure(cpus)?;
         Ok(group)
     }
 
-    pub fn place_child(&self, command: &mut Command, role: Role) -> Result<()> {
-        let procs = writable(self.role(role).join("cgroup.procs"))?;
-        // The FD is opened in the parent. The pre-exec closure uses a single
-        // async-signal-safe write to attach the child before any user code runs.
-        unsafe {
-            command.pre_exec(move || match rustix::io::write(&procs, b"0") {
-                Ok(1) => Ok(()),
-                Ok(_) => Err(std::io::ErrorKind::WriteZero.into()),
-                Err(error) => Err(error.into()),
-            });
-        }
+    fn configure(&mut self, cpus: u64) -> Result<()> {
+        fs::write(
+            self.root.join("cpu.max"),
+            format!("{} {PERIOD_US}", cpus * PERIOD_US),
+        )
+        .context("write cpu.max")?;
+        fs::write(self.root.join("cgroup.procs"), "0").context("join the job cgroup")?;
         Ok(())
-    }
-
-    fn role(&self, role: Role) -> PathBuf {
-        self.root.join(role.name())
-    }
-
-    pub fn resident_bytes(&self, role: Role) -> Option<u64> {
-        read_number(self.role(role).join("memory.current"))
-    }
-
-    pub fn total_memory(&self) -> Option<u64> {
-        read_number(self.root.join("memory.current"))
-    }
-
-    pub fn oom_kills(&self, role: Role) -> u64 {
-        fs::read_to_string(self.role(role).join("memory.events.local"))
-            .ok()
-            .and_then(|data| {
-                data.lines()
-                    .find_map(|line| line.strip_prefix("oom_kill ")?.parse().ok())
-            })
-            .unwrap_or(0)
-    }
-
-    pub fn kill_lane(&self, role: Role) {
-        let _ = fs::write(self.role(role).join("cgroup.kill"), "1");
     }
 }
 
 impl Drop for Cgroup {
     fn drop(&mut self) {
-        if self.attached
-            && let Err(error) = self.previous.write_all(b"0")
-        {
-            eprintln!("restore original cgroup: {error}");
-        }
-        for role in Role::ALL {
-            let path = self.role(role);
-            if role != Role::Controller {
-                self.kill_lane(role);
+        // Leave first, then kill stray descendants so the directory empties.
+        let _ = self.previous.write_all(b"0");
+        let _ = fs::write(self.root.join("cgroup.kill"), "1");
+        for _ in 0..50 {
+            match fs::remove_dir(&self.root) {
+                Err(error)
+                    if error.raw_os_error() == Some(rustix::io::Errno::BUSY.raw_os_error()) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => return,
             }
-            if let Err(error) = fs::remove_dir(&path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                eprintln!("remove cgroup {}: {error}", path.display());
-            }
-        }
-        if let Err(error) = fs::remove_dir(&self.root) {
-            eprintln!("remove cgroup {}: {error}", self.root.display());
         }
     }
+}
+
+/// cgroup v2 cannot enable controllers for the children of a cgroup that
+/// holds processes. Move them into a `launcher` leaf first, as systemd's
+/// `DelegateSubgroup=launcher` does.
+fn vacate(parent: &Path) -> Result<()> {
+    let leaf = parent.join("launcher");
+    for _ in 0..3 {
+        let procs = fs::read_to_string(parent.join("cgroup.procs"))?;
+        if procs.trim().is_empty() {
+            return Ok(());
+        }
+        match fs::create_dir(&leaf) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(error).with_context(|| format!("create {}", leaf.display()));
+            }
+            _ => {}
+        }
+        let mut target = writable(&leaf.join("cgroup.procs"))?;
+        for pid in procs.split_whitespace() {
+            match target.write_all(pid.as_bytes()) {
+                Err(error)
+                    if error.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error()) =>
+                {
+                    return Err(error)
+                        .with_context(|| format!("move process {pid} into {}", leaf.display()));
+                }
+                _ => {}
+            }
+        }
+    }
+    ensure!(
+        fs::read_to_string(parent.join("cgroup.procs"))?
+            .trim()
+            .is_empty(),
+        "processes keep starting in {}",
+        parent.display()
+    );
+    Ok(())
+}
+
+/// `RIFT_CGROUP_ROOT` if set, otherwise the cgroup this process runs in.
+fn cgroup_root() -> Result<PathBuf> {
+    let root = std::env::var_os("RIFT_CGROUP_ROOT")
+        .map(PathBuf::from)
+        .map_or_else(current, Ok)?
+        .canonicalize()?;
+    ensure!(
+        root.starts_with(CGROUP_FS),
+        "the cgroup root must be inside {CGROUP_FS}"
+    );
+    Ok(root)
 }
 
 fn current() -> Result<PathBuf> {
@@ -147,13 +214,131 @@ fn current() -> Result<PathBuf> {
     Ok(Path::new(CGROUP_FS).join(path))
 }
 
-fn writable(path: PathBuf) -> Result<File> {
+fn writable(path: &Path) -> Result<File> {
     OpenOptions::new()
         .write(true)
-        .open(&path)
+        .open(path)
         .with_context(|| format!("open {}", path.display()))
 }
 
-fn read_number(path: PathBuf) -> Option<u64> {
-    fs::read_to_string(path).ok()?.trim().parse().ok()
+fn ranges(set: &CpuSet) -> String {
+    let cpus: Vec<usize> = (0..CpuSet::MAX_CPU)
+        .filter(|&cpu| set.is_set(cpu))
+        .collect();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    while start < cpus.len() {
+        let mut end = start;
+        while end + 1 < cpus.len() && cpus[end + 1] == cpus[end] + 1 {
+            end += 1;
+        }
+        parts.push(if start == end {
+            cpus[start].to_string()
+        } else {
+            format!("{}-{}", cpus[start], cpus[end])
+        });
+        start = end + 1;
+    }
+    parts.join(",")
+}
+
+pub fn diagnose() -> Vec<(&'static str, String)> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() as u32 / 2).max(1));
+    let affinity = match lane_cores(threads) {
+        Ok([baseline, agents]) => format!(
+            "Baseline {}, Adaptive {} (default --threads {threads})",
+            ranges(&baseline),
+            ranges(&agents)
+        ),
+        Err(error) => format!("unavailable ({error:#})"),
+    };
+    let source = if std::env::var_os("RIFT_CGROUP_ROOT").is_some() {
+        "RIFT_CGROUP_ROOT"
+    } else {
+        "current cgroup"
+    };
+    let cgroup = match cgroup_root() {
+        Err(error) => format!("unavailable ({error:#}); only CPU affinity applies"),
+        Ok(root) => {
+            let id = rift_core::SessionId(uuid::Uuid::new_v4());
+            match Cgroup::create(&root, id, u64::from(threads) * 2) {
+                Ok(group) => {
+                    drop(group);
+                    format!("writable, cpu.max enabled ({source} {})", root.display())
+                }
+                Err(error) => format!(
+                    "not writable ({error:#}); only CPU affinity applies ({source} {})",
+                    root.display()
+                ),
+            }
+        }
+    };
+    vec![("CPU affinity", affinity), ("cgroup", cgroup)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+
+    async fn output(placement: &Placement, role: Role, script: &str) -> Result<String> {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).stdout(Stdio::piped());
+        placement.place(&mut command, role);
+        let mut child = command.spawn()?;
+        let mut text = String::new();
+        child
+            .stdout
+            .take()
+            .context("child stdout")?
+            .read_to_string(&mut text)
+            .await?;
+        ensure!(child.wait().await?.success(), "probe failed");
+        Ok(text)
+    }
+
+    #[tokio::test]
+    async fn lanes_are_pinned_to_separate_cores() -> Result<()> {
+        let placement = Placement::new(rift_core::SessionId(uuid::Uuid::new_v4()), 1);
+        let [baseline, agents] = placement.cores.context("affinity")?;
+        let mask = "grep Cpus_allowed_list /proc/self/status";
+        let read = |text: String| {
+            text.split_whitespace()
+                .last()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(
+            read(output(&placement, Role::Baseline, mask).await?),
+            ranges(&baseline)
+        );
+        assert_eq!(
+            read(output(&placement, Role::Adaptive, mask).await?),
+            ranges(&agents)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RIFT_CGROUP_ROOT to name a writable delegated cgroup v2 subtree"]
+    async fn job_cgroup_caps_cpu_and_is_removed() -> Result<()> {
+        let id = rift_core::SessionId(uuid::Uuid::new_v4());
+        let root = cgroup_root()?.join(format!("rift-{id}"));
+        let placement = Placement::new(id, 2);
+        assert_eq!(placement.enforcement(), "cgroup");
+        assert_eq!(
+            fs::read_to_string(root.join("cpu.max"))?.trim(),
+            "400000 100000"
+        );
+        assert!(
+            current()?.ends_with(format!("rift-{id}")),
+            "the supervisor joins the job cgroup"
+        );
+        let child = output(&placement, Role::Baseline, "cat /proc/self/cgroup").await?;
+        assert!(child.trim().ends_with(&format!("/rift-{id}")), "{child}");
+        drop(placement);
+        assert!(!root.exists(), "job cgroup survived");
+        Ok(())
+    }
 }

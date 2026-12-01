@@ -49,7 +49,6 @@ COPYFILE_DISABLE=1 tar -C "$highs" --exclude=.git --exclude=.DS_Store --exclude=
     tar -xf - -C "$source_dir"
 wheel_cache=${RIFT_WHEEL_CACHE:-"$build_root/rift-wheel-cache"}
 wheelhouse=$(python3 scripts/prepare-wheelhouse.py "$host" "$stage/share/rift/wheelhouse" "$wheel_cache" --uv-bin-dir "$stage/bin")
-"$stage/bin/rift" package index "$wheelhouse" > "$wheelhouse/packages.lock"
 cp -R prompts schemas "$stage/"
 cp LICENSE THIRD_PARTY_NOTICES README.md "$stage/"
 printf '\nThe bundled Python wheels retain their original PyPI license files and metadata.\nWheel filenames and SHA-256 digests are in %s.\n' \

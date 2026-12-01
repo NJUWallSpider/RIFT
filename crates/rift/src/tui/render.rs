@@ -59,22 +59,11 @@ pub fn draw(
     };
     log_area(frame, logs, app, palette);
     metric_area(frame, metrics, app, state, points, elapsed, palette);
-    let memory = state.resources.memory_bytes as f64 / (1_u64 << 20) as f64;
-    let cpu: f64 = [
-        state.resources.baseline.cpu_percent,
-        state.resources.adaptive.cpu_percent,
-        state.resources.observer.cpu_percent,
-        state.resources.controller.cpu_percent,
-    ]
-    .into_iter()
-    .flatten()
-    .map(Finite::get)
-    .sum();
     let text = if let Some(playback) = &app.playback {
         format!(" {playback}   Space pause/play  ← → events  ? help  Q quit")
     } else {
         format!(
-            " {cpu:.0}% CPU  {memory:.0} MiB  {} tokens   Tab panels  T theme  ? help  Q cancel",
+            " {} tokens   Tab panels  T theme  ? help  Q cancel",
             state
                 .statistics
                 .adaptive_tokens

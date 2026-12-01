@@ -1,12 +1,10 @@
-use crate::cli::{Format, Profile, SolveArgs};
-use anyhow::{Context, Result, bail, ensure};
+use crate::cli::{Format, SolveArgs};
+use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
 use directories::ProjectDirs;
 use rift_core::{bounds::Finite, claim::TrustPolicy};
 use serde::{Deserialize, Serialize};
 use std::{env, fmt, fs, path::PathBuf, str::FromStr, time::Duration};
-
-const MIB: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -123,23 +121,6 @@ impl NetworkPolicy {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum PackagePolicy {
-    #[default]
-    Offline,
-    Online,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ResourceMode {
-    #[default]
-    Auto,
-    Hard,
-    BestEffort,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum Theme {
     #[default]
     Auto,
@@ -184,7 +165,6 @@ pub struct AdaptiveSettings {
     pub effort: String,
     pub backends: BackendPolicy,
     pub network: NetworkPolicy,
-    pub packages: PackagePolicy,
 }
 
 impl Default for AdaptiveSettings {
@@ -194,7 +174,6 @@ impl Default for AdaptiveSettings {
             effort: "high".into(),
             backends: BackendPolicy::Open,
             network: NetworkPolicy::Off,
-            packages: PackagePolicy::Offline,
         }
     }
 }
@@ -223,26 +202,12 @@ impl Default for ObserverSettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResourceSettings {
+    /// Baseline solver threads. Adaptive gets the same number of cores.
     pub threads: Option<u32>,
-    pub memory_mib: Option<u64>,
     pub token_limit: Option<u64>,
-    pub disk_limit_mib: u64,
-    pub enforcement: ResourceMode,
-}
-
-impl Default for ResourceSettings {
-    fn default() -> Self {
-        Self {
-            threads: None,
-            memory_mib: None,
-            token_limit: None,
-            disk_limit_mib: 10240,
-            enforcement: ResourceMode::Auto,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -278,20 +243,9 @@ pub struct SolveConfig {
 #[derive(Clone, Copy, Debug)]
 pub struct ResourceBudget {
     pub time_limit: Duration,
+    /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
-    pub memory_bytes: u64,
-    pub disk_bytes: u64,
     pub token_limit: Option<u64>,
-}
-
-impl ResourceBudget {
-    pub fn baseline_threads(self) -> u32 {
-        self.threads.div_ceil(2)
-    }
-
-    pub fn adaptive_threads(self) -> u32 {
-        (self.threads / 2).max(1)
-    }
 }
 
 impl Settings {
@@ -307,20 +261,6 @@ impl Settings {
     }
 
     pub fn resolve(mut self, args: SolveArgs) -> Result<SolveConfig> {
-        match args.profile {
-            Some(Profile::Research) => {
-                self.adaptive.backends = BackendPolicy::BaselineOnly;
-                self.adaptive.network = NetworkPolicy::Off;
-                self.adaptive.packages = PackagePolicy::Offline;
-            }
-            Some(Profile::Open) => {
-                self.adaptive.backends = BackendPolicy::Open;
-                self.adaptive.network = NetworkPolicy::Off;
-                self.adaptive.packages = PackagePolicy::Offline;
-            }
-            Some(Profile::Performance) => self.adaptive.backends = BackendPolicy::All,
-            None => {}
-        }
         let solver = &mut self.solver;
         solver.backend = args.backend.unwrap_or(solver.backend);
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
@@ -330,18 +270,13 @@ impl Settings {
         }
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
-        self.adaptive.packages = args.packages.unwrap_or(self.adaptive.packages);
         self.adaptive.model = args.model.or(self.adaptive.model);
         self.adaptive.effort = args.effort.unwrap_or(self.adaptive.effort);
         self.observer.model = args.observer_model.or(self.observer.model);
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
         self.resources.threads = args.threads.or(self.resources.threads);
-        self.resources.memory_mib = args.memory_mib.or(self.resources.memory_mib);
-        self.resources.disk_limit_mib =
-            args.disk_limit_mib.unwrap_or(self.resources.disk_limit_mib);
         self.resources.token_limit = args.token_limit.or(self.resources.token_limit);
-        self.resources.enforcement = args.resource_mode.unwrap_or(self.resources.enforcement);
         self.ui.theme = args.theme.unwrap_or(self.ui.theme);
         self.ui.language = args.language.unwrap_or(self.ui.language);
         let format = args.format.unwrap_or_default();
@@ -365,24 +300,19 @@ impl Settings {
                 && self.observer.max_interval_seconds >= self.observer.min_interval_seconds,
             "invalid observer reporting interval"
         );
+        // By default the two solving lanes split the available cores.
         let threads = self.resources.threads.unwrap_or_else(|| {
-            std::thread::available_parallelism().map_or(1, |threads| threads.get() as u32)
+            std::thread::available_parallelism()
+                .map_or(1, |threads| (threads.get() as u32 / 2).max(1))
         });
         ensure!(
             threads > 0 && i32::try_from(threads).is_ok(),
             "invalid thread count"
         );
-        let memory_mib = match self.resources.memory_mib {
-            Some(mib) => mib,
-            None => available_memory_mib()?,
-        };
-        self.resources.memory_mib = Some(memory_mib);
         self.resources.threads = Some(threads);
         let budget = ResourceBudget {
             time_limit,
             threads,
-            memory_bytes: mib_bytes(memory_mib, "memory budget")?,
-            disk_bytes: mib_bytes(self.resources.disk_limit_mib, "disk budget")?,
             token_limit: self.resources.token_limit,
         };
         let trust_policy = if solver.trust_agent {
@@ -400,19 +330,6 @@ impl Settings {
             format,
         })
     }
-}
-
-fn mib_bytes(mib: u64, name: &str) -> Result<u64> {
-    match mib.checked_mul(MIB) {
-        Some(bytes) if bytes > 0 => Ok(bytes),
-        _ => bail!("{name} must be a positive MiB value that fits in u64 bytes"),
-    }
-}
-
-fn available_memory_mib() -> Result<u64> {
-    let mut system = sysinfo::System::new().context("read available memory")?;
-    system.refresh_memory();
-    Ok((system.available_memory().saturating_mul(3) / 4 / MIB).max(1))
 }
 
 fn directories() -> Result<ProjectDirs> {

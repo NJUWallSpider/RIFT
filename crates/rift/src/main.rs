@@ -131,43 +131,15 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                     }
                 );
             }
-            match runtime::probe_sandbox().await {
-                Ok(probe) => {
-                    println!("Filesystem     restricted sandbox available");
-                    println!("Network        offline policy available");
-                    match probe.executable_policy {
-                        Ok(()) => {
-                            println!("Executables    denied outside granted locations in probe")
-                        }
-                        Err(error) => println!("Executables    restricted PATH only ({error:#})"),
-                    }
-                }
-                Err(error) => {
-                    println!("Filesystem     sandbox probe failed ({error:#})");
-                    println!("Network        unverified");
-                }
+            for (label, description) in runtime::resources::diagnose() {
+                println!("{label:14} {description}");
             }
-            let limits = runtime::resources::diagnose();
-            println!("CPU limit      {limits}");
-            println!("Memory limit   {limits}");
             Ok(0)
         }
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => {
             print!("{}", toml::to_string_pretty(&Settings::load()?)?);
-            Ok(0)
-        }
-        Some(Command::Package {
-            command: cli::PackageCommand::Install { name },
-        }) => {
-            package::install(&name).await?;
-            Ok(0)
-        }
-        Some(Command::Package {
-            command: cli::PackageCommand::Index { directory },
-        }) => {
-            print!("{}", package::index(&directory)?);
             Ok(0)
         }
         Some(Command::SandboxProbe { probe }) => {

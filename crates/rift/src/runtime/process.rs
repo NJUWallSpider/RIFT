@@ -17,7 +17,6 @@ pub struct ManagedProcess {
     pub child: Child,
     group: Pid,
     cleaned: bool,
-    registration: Option<super::resources::Registration>,
 }
 
 impl ManagedProcess {
@@ -35,12 +34,7 @@ impl ManagedProcess {
             child,
             group,
             cleaned: false,
-            registration: None,
         })
-    }
-
-    pub fn track(&mut self, registration: super::resources::Registration) {
-        self.registration = Some(registration);
     }
 
     pub async fn wait(&mut self) -> Result<ExitStatus> {

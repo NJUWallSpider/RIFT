@@ -1,4 +1,4 @@
-use crate::config::{Backend, BackendPolicy, NetworkPolicy, PackagePolicy, ResourceMode, Theme};
+use crate::config::{Backend, BackendPolicy, NetworkPolicy, Theme};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rift_core::ClaimId;
 use std::path::PathBuf;
@@ -71,11 +71,6 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Install a package from the session's frozen catalog.
-    Package {
-        #[command(subcommand)]
-        command: PackageCommand,
-    },
     #[command(hide = true)]
     SandboxProbe {
         #[command(subcommand)]
@@ -89,17 +84,6 @@ fn playback_speed(input: &str) -> Result<f64, String> {
         .ok()
         .filter(|value| (0.25..=64.0).contains(value))
         .ok_or_else(|| "playback speed must be between 0.25 and 64".into())
-}
-
-#[derive(Subcommand)]
-pub enum PackageCommand {
-    Install {
-        name: String,
-    },
-    /// Print a catalog for a directory of platform-compatible wheels.
-    Index {
-        directory: PathBuf,
-    },
 }
 
 #[derive(Subcommand)]
@@ -146,17 +130,11 @@ pub struct SolveArgs {
     #[arg(long)]
     pub threads: Option<u32>,
     #[arg(long)]
-    pub memory_mib: Option<u64>,
-    #[arg(long)]
-    pub disk_limit_mib: Option<u64>,
-    #[arg(long)]
     pub token_limit: Option<u64>,
     #[arg(long)]
     pub agent_backends: Option<BackendPolicy>,
     #[arg(long, value_enum)]
     pub network: Option<NetworkPolicy>,
-    #[arg(long, value_enum)]
-    pub packages: Option<PackagePolicy>,
     #[arg(long, conflicts_with = "no_trust_agent")]
     pub trust_agent: bool,
     #[arg(long)]
@@ -177,14 +155,10 @@ pub struct SolveArgs {
     pub observer_model: Option<String>,
     #[arg(long)]
     pub observer_effort: Option<String>,
-    #[arg(long, value_enum)]
-    pub resource_mode: Option<ResourceMode>,
     #[arg(long)]
     pub output: Option<PathBuf>,
     #[arg(long, value_enum)]
     pub format: Option<Format>,
-    #[arg(long, value_enum)]
-    pub profile: Option<Profile>,
 }
 
 #[derive(Subcommand)]
@@ -227,11 +201,4 @@ pub enum Format {
     Text,
     Json,
     Jsonl,
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum Profile {
-    Research,
-    Open,
-    Performance,
 }
