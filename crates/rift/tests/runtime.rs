@@ -453,6 +453,38 @@ fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
 }
 
 #[test]
+fn adaptive_exits_after_its_only_turn_while_baseline_keeps_solving() {
+    use rift_core::event::{Lane, LaneExitKind};
+
+    for (scenario, expected_exit) in [
+        ("completed", LaneExitKind::Completed),
+        ("turn_failure", LaneExitKind::Failed),
+        ("disconnect", LaneExitKind::Failed),
+    ] {
+        let fixture = Fixture::new();
+        let trace = fixture.temp.path().join("codex.trace");
+        let result = checked(
+            fixture
+                .solve("incumbent_hold", 4.0, true, "json")
+                .env("RIFT_TEST_CODEX_SCENARIO", scenario)
+                .env("RIFT_TEST_CODEX_TRACE", &trace)
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(result.status, TerminationReason::TimeLimit, "{scenario}");
+        assert_eq!(result.primal_source, Some(Lane::Baseline), "{scenario}");
+        assert_eq!(result.adaptive.native_exit.unwrap().kind, expected_exit);
+        let trace = fs::read_to_string(trace).unwrap();
+        assert_eq!(
+            trace.lines().filter(|line| *line == "turn/start").count(),
+            1,
+            "{scenario}"
+        );
+    }
+}
+
+#[test]
 fn headless_solve_with_no_credentials_stops_in_preflight() {
     let fixture = Fixture::new();
     let output = fixture

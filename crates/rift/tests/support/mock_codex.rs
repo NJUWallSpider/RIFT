@@ -116,7 +116,7 @@ fn serve(
                     json!({"id":id,"result":{"data":data,"nextCursor":null}}),
                 )?;
             }
-            "thread/start" | "thread/resume" => {
+            "thread/start" => {
                 if observer && scenario == "observer_error" {
                     std::process::exit(9);
                 }
@@ -213,11 +213,20 @@ fn serve(
                             false,
                         )?;
                     }
+                } else if scenario == "disconnect" {
+                    return Ok(());
                 } else {
+                    let error = (scenario == "turn_failure")
+                        .then(|| json!({"codexErrorInfo":"serverOverloaded","retryAfterMs":1}));
+                    let status = if error.is_some() {
+                        "failed"
+                    } else {
+                        "completed"
+                    };
                     send(
                         &mut output,
                         json!({"method":"turn/completed","params":{
-                            "threadId":"test-thread","turn":{"id":turn,"status":"completed"}
+                            "threadId":"test-thread","turn":{"id":turn,"status":status,"error":error}
                         }}),
                     )?;
                 }

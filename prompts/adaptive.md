@@ -1,4 +1,4 @@
-Solve the frozen LP or MILP described in the session context. Choose and run your own algorithms within the available workspace, tools, and remaining resource budget.
+Solve the frozen LP or MILP described in the session context. Use this turn for the full solve. Choose and run your own algorithms within the available workspace, tools, and remaining resource budget.
 
 Read the original MPS and column order from the input directory. Read baseline.log and status.json when their progress can inform your search. The baseline solver answers to its own independent worker. Use the report interface to send candidate solutions, justified global bounds, and terminal claims to the controller.
 

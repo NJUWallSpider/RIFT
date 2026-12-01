@@ -24,7 +24,7 @@ done
 for schema in InitializeParams InitializeResponse; do
     cp "$temporary/schema/v1/$schema.json" "$output/v1/"
 done
-for schema in ThreadStartParams ThreadStartResponse ThreadResumeParams ThreadResumeResponse \
+for schema in ThreadStartParams ThreadStartResponse \
     TurnStartParams TurnStartResponse TurnSteerParams TurnSteerResponse TurnInterruptParams \
     TurnInterruptResponse TurnStartedNotification TurnCompletedNotification ThreadTokenUsageUpdatedNotification \
     ItemStartedNotification ItemCompletedNotification AgentMessageDeltaNotification \

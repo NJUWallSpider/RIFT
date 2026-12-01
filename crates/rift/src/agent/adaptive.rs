@@ -1,6 +1,6 @@
 use super::{
     auth::Installation,
-    codex::{Client, Notification, RpcError},
+    codex::{Client, RpcError},
     environment::{Environment, PROFILE},
 };
 use crate::{
@@ -23,7 +23,6 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const INITIAL: &str = include_str!("../../../../prompts/adaptive.md");
-const CONTINUATION: &str = include_str!("../../../../prompts/continuation.md");
 const CONFLICT: &str = include_str!("../../../../prompts/conflict.md");
 
 pub struct Adaptive {
@@ -44,7 +43,7 @@ impl Adaptive {
         if self.sink.event(Event::LaneStarted { lane }).await.is_err() {
             return;
         }
-        let result = self.run_with_restart().await;
+        let result = self.run_session().await;
         let mut exit = match result {
             Ok(kind) => LaneExit {
                 kind,
@@ -67,53 +66,32 @@ impl Adaptive {
         let _ = self.sink.event(Event::LaneExited { lane, exit }).await;
     }
 
-    async fn run_with_restart(&mut self) -> Result<LaneExitKind> {
-        let mut state = Conversation::default();
-        for attempt in 0..=1 {
-            if self.cancel.is_cancelled() {
-                return Ok(LaneExitKind::Cancelled);
-            }
-            let command = self.environment.command(&self.install)?;
-            let mut client = Client::start(
-                command,
-                &self.paths.adaptive.join("transcript.jsonl"),
-                &self.paths.adaptive.join("stderr.log"),
-                &self.resources,
-                Role::Adaptive,
-            )
-            .await?;
-            let result = self.attempt(&mut client, &mut state).await;
-            if let (Some(thread), Some(turn)) = (&state.thread, state.turn.take()) {
-                let _ = tokio::time::timeout(
-                    Duration::from_millis(400),
-                    client.interrupt(thread, &turn),
-                )
-                .await;
-            }
-            let cleanup = client.stop().await;
-            match result {
-                Ok(kind) => {
-                    cleanup?;
-                    return Ok(kind);
-                }
-                Err(_) if self.cancel.is_cancelled() => return Ok(LaneExitKind::Cancelled),
-                Err(error) if attempt == 0 && retryable(&error) && !self.sink.clock.expired() => {
-                    tokio::select! {
-                        _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
-                        _ = tokio::time::sleep(Duration::from_millis(400)) => {},
-                    }
-                }
-                Err(error) => return Err(error),
-            }
+    async fn run_session(&mut self) -> Result<LaneExitKind> {
+        if self.cancel.is_cancelled() {
+            return Ok(LaneExitKind::Cancelled);
         }
-        bail!("adaptive app server restart failed")
+        let command = self.environment.command(&self.install)?;
+        let mut client = Client::start(
+            command,
+            &self.paths.adaptive.join("transcript.jsonl"),
+            &self.paths.adaptive.join("stderr.log"),
+            &self.resources,
+            Role::Adaptive,
+        )
+        .await?;
+        let result = self.solve(&mut client).await;
+        let cleanup = client.stop().await;
+        match result {
+            Ok(kind) => {
+                cleanup?;
+                Ok(kind)
+            }
+            Err(_) if self.cancel.is_cancelled() => Ok(LaneExitKind::Cancelled),
+            Err(error) => Err(error),
+        }
     }
 
-    async fn attempt(
-        &mut self,
-        client: &mut Client,
-        state: &mut Conversation,
-    ) -> Result<LaneExitKind> {
+    async fn solve(&mut self, client: &mut Client) -> Result<LaneExitKind> {
         let cwd = &self.paths.workspace;
         let prepared = async {
             client.initialize().await?;
@@ -132,34 +110,21 @@ impl Adaptive {
                     "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
-            let resumed = if let Some(thread) = &state.thread {
-                client.request("thread/resume", json!({
-                    "threadId": thread, "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
-                })).await.ok()
-            } else {
-                None
-            };
-            match resumed {
-                Some(response) => Ok::<_, anyhow::Error>(response),
-                None => {
-                    state.usage_offset = state.total;
-                    client
-                        .request(
-                            "thread/start",
-                            json!({
-                                "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
-                                "model": self.config.settings.adaptive.model, "ephemeral": false,
-                            }),
-                        )
-                        .await
-                }
-            }
+            client
+                .request(
+                    "thread/start",
+                    json!({
+                        "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
+                        "model": self.config.settings.adaptive.model, "ephemeral": false,
+                    }),
+                )
+                .await
         };
         let thread = tokio::select! {
             _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
             response = prepared => response?,
         };
-        state.thread = Some(id(&thread, "thread")?.to_owned());
+        let thread_id = id(&thread, "thread")?;
         let model = thread
             .get("model")
             .and_then(Value::as_str)
@@ -169,127 +134,76 @@ impl Adaptive {
                 model: model.into(),
             })
             .await?;
-        let prompt = if state.turn_count == 0 {
-            self.initial_prompt()
-        } else {
-            self.continuation_prompt()
+        let turn = tokio::select! {
+            _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
+            response = client.request("turn/start", json!({
+                "threadId": thread_id, "input": text_input(self.initial_prompt()), "permissions": PROFILE,
+                "effort": self.config.settings.adaptive.effort,
+            })) => response?,
         };
-        self.start(client, state, prompt).await?;
-        let mut recent_feedback = None;
-        let mut consecutive_idle = 0;
-        let mut retries = 0;
-        let mut progressed = false;
-        let mut signature = self.signature();
-        loop {
-            tokio::select! {
-                biased;
-                _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
-                changed = self.feedback.changed() => {
-                    changed?;
-                    let latest = self.feedback.borrow_and_update().clone();
-                    if let Some(feedback) = latest {
-                        recent_feedback = Some(feedback);
-                        progressed = true;
-                        if let (Some(thread), Some(turn)) = (&state.thread, &state.turn) {
-                            let prompt = render(CONFLICT, &json!(recent_feedback));
-                            let response = client.request("turn/steer", json!({
-                                "threadId":thread, "expectedTurnId":turn, "input":text_input(prompt),
-                            })).await;
-                            match response {
-                                Ok(_) => { recent_feedback = None; }
-                                Err(error) if turn_changed(&error) => {
-                                    // The queued turn/completed notification triggers the next turn.
-                                }
-                                Err(error) => return Err(error),
+        let turn_id = id(&turn, "turn")?;
+        let mut finished = false;
+        let result = async {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
+                    changed = self.feedback.changed() => {
+                        changed?;
+                        let feedback = self.feedback.borrow_and_update().clone();
+                        if let Some(feedback) = feedback {
+                            let prompt = render(CONFLICT, &json!(feedback));
+                            let response = tokio::select! {
+                                _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
+                                response = client.request("turn/steer", json!({
+                                    "threadId":thread_id, "expectedTurnId":turn_id, "input":text_input(prompt),
+                                })) => response,
+                            };
+                            if let Err(error) = response && !turn_changed(&error) {
+                                return Err(error);
                             }
                         }
                     }
-                }
-                notification = client.next() => {
-                    let notification = notification?;
-                    if !belongs_to(&notification, state.thread.as_deref()) {
-                        continue;
-                    }
-                    match notification.method.as_str() {
-                        "thread/tokenUsage/updated" => {
-                            let usage = token_usage(&notification.params)?;
-                            state.total = sum_usage(state.usage_offset, usage);
-                            self.sink.event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage: state.total }).await?;
-                            let used = state.total.total().saturating_add(self.snapshots.borrow().statistics.observer_tokens);
-                            if self.config.budget.token_limit.is_some_and(|limit| used >= limit) {
-                                return Ok(LaneExitKind::ResourceLimited);
-                            }
+                    notification = client.next() => {
+                        let notification = notification?;
+                        let params = notification.params;
+                        if params["threadId"].as_str().is_some_and(|id| id != thread_id) {
+                            continue;
                         }
-                        "item/completed" => {
-                            let item = &notification.params["item"];
-                            if matches!(item["type"].as_str(), Some("commandExecution" | "fileChange"))
-                                && item["status"].as_str() == Some("completed")
-                            {
-                                progressed = true;
-                            }
-                        }
-                        "turn/completed" => {
-                            let turn = &notification.params["turn"];
-                            if turn["id"].as_str() != state.turn.as_deref() { continue }
-                            state.turn = None;
-                            if self.sink.clock.expired() { return Ok(LaneExitKind::Cancelled) }
-                            match turn["status"].as_str() {
-                                Some("completed") => {
-                                    let current = self.signature();
-                                    progressed |= current != signature;
-                                    signature = current;
-                                    if progressed {
-                                        consecutive_idle = 0;
-                                    } else {
-                                        consecutive_idle += 1;
-                                    }
-                                    progressed = false;
-                                    retries = 0;
-                                    if consecutive_idle >= 3 {
-                                        return Ok(LaneExitKind::Completed);
-                                    }
+                        match notification.method.as_str() {
+                            "thread/tokenUsage/updated" => {
+                                let usage = token_usage(&params)?;
+                                self.sink.event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage }).await?;
+                                let used = usage.total().saturating_add(self.snapshots.borrow().statistics.observer_tokens);
+                                if self.config.budget.token_limit.is_some_and(|limit| used >= limit) {
+                                    return Ok(LaneExitKind::ResourceLimited);
                                 }
-                                Some("failed") if turn_retryable(turn) && retries < 2 => {
-                                    retries += 1;
-                                    let delay = retry_delay(turn, retries).min(self.sink.clock.remaining());
-                                    tokio::select! {
-                                        _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
-                                        _ = tokio::time::sleep(delay) => {},
-                                    }
-                                }
-                                Some("interrupted") if self.cancel.is_cancelled() => return Ok(LaneExitKind::Cancelled),
-                                _ => bail!("Codex turn failed with status {}", turn["status"]),
                             }
-                            let prompt = recent_feedback.take()
-                                .map_or_else(|| self.continuation_prompt(), |feedback| render(CONFLICT, &json!(feedback)));
-                            self.start(client, state, prompt).await?;
+                            "turn/completed" if params["turn"]["id"].as_str() == Some(turn_id) => {
+                                finished = true;
+                                if self.cancel.is_cancelled() || self.sink.clock.expired() {
+                                    return Ok(LaneExitKind::Cancelled);
+                                }
+                                if params["turn"]["status"] == "completed" {
+                                    return Ok(LaneExitKind::Completed);
+                                }
+                                bail!("Codex turn failed with status {}", params["turn"]["status"]);
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
             }
         }
-    }
-
-    async fn start(&self, client: &Client, state: &mut Conversation, prompt: String) -> Result<()> {
-        let response = tokio::select! {
-            _ = self.cancel.cancelled() => bail!("adaptive cancelled"),
-            response = client.request("turn/start", json!({
-                "threadId": state.thread, "input": text_input(prompt), "permissions": PROFILE,
-                "effort": self.config.settings.adaptive.effort,
-            })) => response?,
-        };
-        state.turn = Some(id(&response, "turn")?.to_owned());
-        state.turn_count += 1;
-        Ok(())
-    }
-
-    fn signature(&self) -> (Option<rift_core::ClaimId>, Option<rift_core::ClaimId>) {
-        let snapshot = self.snapshots.borrow();
-        (
-            snapshot.adaptive.primal.map(|p| p.bound.claim_id),
-            snapshot.adaptive.dual.map(|d| d.claim_id),
-        )
+        .await;
+        if !finished {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(400),
+                client.interrupt(thread_id, turn_id),
+            )
+            .await;
+        }
+        result
     }
 
     fn initial_prompt(&self) -> String {
@@ -324,34 +238,11 @@ impl Adaptive {
             }),
         )
     }
-
-    fn continuation_prompt(&self) -> String {
-        render(
-            CONTINUATION,
-            &json!({
-                "snapshot": &*self.snapshots.borrow(),
-                "remaining_seconds": self.sink.clock.remaining().as_secs_f64(),
-            }),
-        )
-    }
-}
-
-#[derive(Default)]
-struct Conversation {
-    thread: Option<String>,
-    turn: Option<String>,
-    turn_count: u64,
-    total: TokenUsage,
-    usage_offset: TokenUsage,
 }
 
 pub fn freeze_prompts(root: &Path) -> Result<String> {
     let mut hash = blake3::Hasher::new();
-    for (file, prompt) in [
-        ("initial.md", INITIAL),
-        ("continuation.md", CONTINUATION),
-        ("conflict.md", CONFLICT),
-    ] {
+    for (file, prompt) in [("initial.md", INITIAL), ("conflict.md", CONFLICT)] {
         hash.update(file.as_bytes());
         hash.update(prompt.as_bytes());
         fs::write(root.join(file), prompt)?;
@@ -376,12 +267,6 @@ pub fn id<'a>(response: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Codex omitted the {key} ID"))
 }
 
-fn belongs_to(notification: &Notification, thread: Option<&str>) -> bool {
-    notification.params["threadId"]
-        .as_str()
-        .is_none_or(|id| Some(id) == thread)
-}
-
 pub fn token_usage(params: &Value) -> Result<TokenUsage> {
     let total = &params["tokenUsage"]["total"];
     let field = |field: &str| {
@@ -397,30 +282,6 @@ pub fn token_usage(params: &Value) -> Result<TokenUsage> {
     })
 }
 
-fn sum_usage(a: TokenUsage, b: TokenUsage) -> TokenUsage {
-    TokenUsage {
-        input: a.input.saturating_add(b.input),
-        cached_input: a.cached_input.saturating_add(b.cached_input),
-        output: a.output.saturating_add(b.output),
-        reasoning: Some(
-            a.reasoning
-                .unwrap_or(0)
-                .saturating_add(b.reasoning.unwrap_or(0)),
-        ),
-    }
-}
-
-fn retryable(error: &anyhow::Error) -> bool {
-    if let Some(rpc) = error.downcast_ref::<RpcError>() {
-        matches!(rpc.code, 429 | 500..=599 | -32603) || rpc.data["retryAfterMs"].as_u64().is_some()
-    } else {
-        let detail = error.to_string();
-        detail.contains("disconnected")
-            || detail.contains("closed its notifications")
-            || detail.contains("timed out")
-    }
-}
-
 fn turn_changed(error: &anyhow::Error) -> bool {
     error.downcast_ref::<RpcError>().is_some_and(|rpc| {
         let detail = rpc.message.to_ascii_lowercase();
@@ -428,26 +289,4 @@ fn turn_changed(error: &anyhow::Error) -> bool {
             || detail.contains("expected turn")
             || detail.contains("turn id mismatch")
     })
-}
-
-fn turn_retryable(turn: &Value) -> bool {
-    let info = turn["error"]["codexErrorInfo"]
-        .to_string()
-        .to_ascii_lowercase();
-    [
-        "ratelimit",
-        "usagelimit",
-        "streamdisconnected",
-        "httprequest",
-        "serveroverloaded",
-    ]
-    .iter()
-    .any(|keyword| info.contains(keyword))
-}
-
-fn retry_delay(turn: &Value, retries: u32) -> Duration {
-    turn["error"]["retryAfterMs"].as_u64().map_or_else(
-        || Duration::from_millis(250 * 2_u64.pow(retries)),
-        Duration::from_millis,
-    )
 }
