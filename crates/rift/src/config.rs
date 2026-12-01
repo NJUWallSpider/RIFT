@@ -41,6 +41,18 @@ pub enum BackendPolicy {
     Allowlist(Vec<String>),
 }
 
+impl BackendPolicy {
+    /// Report whether this policy permits the named solver backend or library.
+    pub fn allows(&self, backend: &str, baseline: Backend) -> bool {
+        match self {
+            Self::BaselineOnly => baseline.name() == backend,
+            Self::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk" | "ortools"),
+            Self::All => true,
+            Self::Allowlist(list) => list.iter().any(|allowed| allowed == backend),
+        }
+    }
+}
+
 impl fmt::Display for BackendPolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -173,7 +185,6 @@ pub struct AdaptiveSettings {
     pub backends: BackendPolicy,
     pub network: NetworkPolicy,
     pub packages: PackagePolicy,
-    pub highs_source: bool,
 }
 
 impl Default for AdaptiveSettings {
@@ -184,7 +195,6 @@ impl Default for AdaptiveSettings {
             backends: BackendPolicy::Open,
             network: NetworkPolicy::Off,
             packages: PackagePolicy::Offline,
-            highs_source: false,
         }
     }
 }
@@ -321,7 +331,6 @@ impl Settings {
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
         self.adaptive.packages = args.packages.unwrap_or(self.adaptive.packages);
-        self.adaptive.highs_source |= args.highs_source;
         self.adaptive.model = args.model.or(self.adaptive.model);
         self.adaptive.effort = args.effort.unwrap_or(self.adaptive.effort);
         self.observer.model = args.observer_model.or(self.observer.model);

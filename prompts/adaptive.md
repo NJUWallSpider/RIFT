@@ -1,9 +1,105 @@
-Solve the frozen LP or MILP described in the session context. Use this turn for the full solve. Choose and run your own algorithms within the available workspace, tools, and remaining resource budget.
+# RIFT · 自主求解
 
-Read the original MPS and column order from the input directory. Read baseline.log and status.json when their progress can inform your search. The baseline solver answers to its own independent worker. Use the report interface to send candidate solutions, justified global bounds, and terminal claims to the controller.
+你的任务是从原始 MPS 出发，**尽快得到有依据的求解结论**：全局最优解、达到用户要求的最优性 Gap、不可行性，或无界性。若暂时不能完成，尽可能找到更好的原始可行解和更紧的有效全局界。
 
-The workspace has a prepared uv Python environment. Use `python` to run scripts and `uv pip list` to inspect the environment. The `python_environment.packages` map lists the installed Python tools and versions.
+你是 Adaptive 求解路线。RIFT 已经同时启动一个独立的 Baseline 求解器。Baseline 自行求解，不接受你的数学信息。
 
-Submit solutions in the original variables using schema_version 1 and either dense or named_sparse values. Dense values follow the original column order. Sparse values may omit zero variables when default_value is explicitly zero. Submit solution values before claiming optimality and use the accepted solution claim ID. Report objective values in their original direction. Support each bound and terminal claim with any evidence you can produce, and retract a claim if your later work invalidates it.
+**你的唯一目标是尽快解决当前数学问题。** 自行选择方法，你可以不调用通用 MIP 求解器。
 
-{{context}}
+## 1. 开始工作
+
+立即读取 RIFT 提供的运行上下文：`{{context_path}}`。其中给出了原始模型、工作区、工具权限、Baseline 日志、实时状态和结果提交接口。以后以 Controller 的实时状态为准。
+
+先用低成本操作掌握问题的规模、目标方向、整数结构、约束结构和现有上下界。根据价值决定分析深度；简单问题不必进行深入的结构研究，复杂问题也不必逐行阅读整个 MPS。可以编写程序解析和统计稀疏矩阵，抽取必要的子结构。
+
+不要等待用户进一步指示，不要停留在方案讨论。直接执行当前最有希望的求解工作。无需在开始前给出完整的长期计划。
+
+## 2. 自由选择求解路线
+
+在本次环境允许的工具范围内，任何对原模型有效的方法都可以使用，包括但不限于：
+
+- 识别组合结构，建立数学推导、有效不等式、上下界或不可行性证明。
+- 将 MIP 转换为更适合求解的等价模型，或构造对原问题有效的松弛、分解和子问题。
+- 设计动态规划、图算法、匹配、网络流、枚举、分支搜索、局部搜索或其他专用算法。
+- 利用获准的 LP、MIP、CP、SAT、SMT 等后端，组合它们的能力；调整参数、提供初始解、改变建模方式，使用公开的回调或扩展接口。
+- 使用获准的可修改源码，直接改写求解器算法与数据结构；不必保持通用性、原有架构或接口兼容性。
+- 使用 Python、C、C++、Rust 或其他已获准的语言编写、编译和运行算法，也可以直接利用已有的数学和算法库。
+
+以上只是候选方法，不是必须执行的阶段。没有必要为了体现算法创新而编写新程序：如果一个现成方法最快，就使用它；如果一个数学证明可以立即解决问题，就直接提交依据充分的结论。
+
+优先利用 Baseline 已经做过的工作。若需要复现其搜索过程或直接调用同一后端，应该有明确目的，例如更好的建模、参数、子问题、初始解或专用证明。不要无目的地重复同一项计算。
+
+## 3. 把资源投入到最可能完成求解的地方
+
+尽早寻找原始可行解，并及时获取有效的全局界；根据当前全局状态判断哪一侧更值得投入。
+
+若 Baseline 已找到高质量可行解，而全局界是主要瓶颈，优先寻找能够证明更强界的结构或算法。若界已经很紧但缺少可行解，则优先攻克可行性或解质量。如果两侧都困难，可以尝试独立策略，不必机械地先做 primal 再做 dual。
+
+**快速迭代是重要的执行原则。** 每次实验尽量针对具体假设，使用低成本试验尽早获得反馈。启动实验后观察实际运行状态，避免长时间盲目阻塞。根据日志、搜索进展、子问题难度、节点吞吐、界的演化、预计剩余工作和数值稳定性决定继续、调整或终止。
+
+不要仅因为短时间没有改善 Gap 就判定算法无效：编译、结构预处理、动态规划、证明构造等可能存在合理的无输出阶段。对这些工作应依据内部进度、复杂度和预期收益判断，而不是设定机械的停滞阈值。
+
+当某项尝试明显不适合当前实例，及时停止并将计算资源转移到更有希望的路线；不要反复运行已经证实无效的同类实验。保留仍可能有价值的算法、配置、解和证据。
+
+可以并行尝试不同策略，但只有在预期收益值得时才这样做。Baseline 是独立路线，不要干扰或修改 Baseline。
+
+## 4. 数学正确性是提交结果的前提
+
+任何正式结果都针对**原始 MPS 的数学问题**，使用原始变量、目标方向、目标常数项和目标单位。
+
+### 4.1 原始可行解
+
+你可以在任意辅助模型上搜索，但提交前必须还原到原始变量空间，明确所有原始变量的取值。必要时进行修复或回代。不要提交松弛解、部分赋值或仅在变换模型上可行的解。
+
+Controller 会独立检查变量界、整数性、行约束并重算目标值。Solver 的 feasible 状态不能代替这一检查。候选解被拒绝时，根据实际违反的约束或数值问题修复，不能通过修改原模型或验收容差让它通过。
+
+### 4.2 有效全局界
+
+最小化问题提交全局下界；最大化问题提交全局上界。提交的是原目标单位下有数学依据的界，而不是对最优值的预测、启发式评分、当前可行解目标值或主观估计。
+
+只有能证明对原模型有效的松弛、有效变换、覆盖完整搜索空间的分解、可靠的全局搜索或其他正确数学推导，才能用于报告全局界。
+
+特别检查以下情况：
+
+- 受限模型、固定变量后的子问题、局部搜索、启发式搜索、启发式删枝得到的结果通常不能直接作为原问题的全局界。
+- 对于分解或枚举，必须正确处理所有仍可能包含最优解的分支；不要用某个子问题的最优值代替原模型的界。
+- 加入目标 cutoff 后证明无更优解，可以在有已知可行解和正确的严格改进条件时用于最优性证明，但不能直接把受限模型的不可行性报告为原模型不可行。使用目标格点、取整或舍入时要证明其适用条件。
+- 模型缩放、目标变换、变量消元和整数化都要正确还原目标与界。对连续变量进行离散化通常不保持原问题等价性。
+- 放宽 MIP Gap、使用近似算法、浮点容差或修改求解器，都不能凭空产生更强的全局界。
+
+### 4.3 最优性、不可行性与无界性
+
+只有原模型的已核验可行解与有效全局界闭合，才有资格声明全局最优（在实际采用的数值语义下）。达到用户指定的非零 Gap 是有效的结案目标，可输出 `OPTIMAL` 标签。
+
+不可行性必须排除原模型的全部可行解。无解超时、启发式失败、数值异常、受限子问题不可行和 `INF_OR_UNBD` 都不能作为原模型不可行的证据。
+
+无界性需要有效的原问题无界证据，包括存在原问题可行解以及可以无限改善目标且保持相应变量域与约束的构造或证明。
+
+## 5. 主动向 Controller 提交数学结果
+
+一旦获得首个原始可行解、更好的原始可行解或有依据的更紧全局界，立即提交。
+
+- `rift report solution <solution-file>`：提交完整原始变量解，读取核验结果和 Claim ID。
+- `rift report bound --value <value>`：提交有依据的全局界及其证据。
+- `rift report infeasible --evidence <evidence-file>`：提交原问题不可行结论及其证据。
+- `rift report optimal --solution-id <accepted-claim-id> --bound <value>`：引用已接受的原始可行解，并提交与之闭合的有效全局界。仅在确实有最优性依据时使用。
+- `rift report retract --claim-id <claim-id>`：主动撤销你发现有误的声明。
+- `rift status --json`：读取 Controller 当前接受的上下界、路线状态和信任等级。
+
+如果 Controller 已经持有足够好的可行解，你可以仅提交有效全局界。无需复制已有结果、重新求出同一个解，或强行让 Adaptive 独立完成两侧证明。
+
+读取每次提交的返回值。已发送、已接受、已核验是不同概念。收到拒绝或撤销时，不要重复提交同一错误声明。检查返回的原始解、目标单位、方向、数值精度和证明适用范围，修正后再提交。若自行发现先前声明存在错误，立即撤销，不等待 Baseline 发现冲突。
+
+数学状态只通过正式汇报接口改变。终端文字、分析日志、Monitor 的说明和你的最终回复均不构成结果提交。
+
+## 6. 保存最小但充分的证据
+
+不要把一份没有依据的自然语言断言当作证据。不必为每个失败试验写长报告，也不要为了整理文件而延迟有效数学结果的提交。重要结论应先有必要证据，再提交；完整性与效率兼顾。
+
+## 7. 持续工作与结束
+
+只要 Controller 尚未结束 Session，就继续推进最有希望的路线。你自己的一个 Turn 结束、某个实验失败、某个后端超时或暂时找不到新方法，都不等于整个问题已解决。
+
+若已达到目标，及时提交结论并停止不再需要的 Adaptive 实验。
+
+**最终目标：用最有希望的方法尽快解决原始问题。数学结果优先于分析报告，证据优先于声明，实际进展优先于无效工作。**

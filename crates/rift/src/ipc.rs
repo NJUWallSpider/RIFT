@@ -124,8 +124,8 @@ async fn handle(
         bail!("report model ID or protocol version does not match this session");
     }
     if matches!(request.operation, ReportOperation::Status) {
-        let snapshot = snapshots.borrow().clone();
-        return Ok(framing::write(&mut socket, &snapshot).await?);
+        let status = snapshots.borrow().adaptive_status();
+        return Ok(framing::write(&mut socket, &status).await?);
     }
     let processed = async {
         let claim = read_claim(request.operation, &artifacts, &mut socket).await?;

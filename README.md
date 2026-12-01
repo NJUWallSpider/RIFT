@@ -189,7 +189,6 @@ effort = "high"
 backends = "open"
 network = "off"
 packages = "offline"
-highs_source = false
 
 [observer]
 enabled = true
@@ -255,7 +254,7 @@ rift config show
 > [!IMPORTANT]
 > macOS 上文件、网络和报告套接字受原生沙箱控制。按完整路径启动名单外的独立程序仍可能成功，因此后端名单标记为 `advisory`，无法作为严格对照实验的执行保证。在线会话的后端名单也会标记为 `advisory`。
 
-`--highs-source` 为 Agent 提供一份只读 HiGHS 源码。它可以把源码复制到工作区编译，该次会话的 Baseline 继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。
+当本次策略允许 `highs` 后端时（例如默认 `--backend highs`，或在 `--profile open` / `--profile all` 等配置下 `allowed_backends` 包含 `highs`），RIFT 会自动在 Adaptive 工作区内准备一份**天然可写**的 HiGHS 源码副本，可直接原地修改并编译；该次会话的 Baseline 仍继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。当策略未启用 `highs` 后端时，不会提供 HiGHS 源码。
 
 RIFT 在 Adaptive 启动前用 uv 创建独立的 `.venv`，并从发行包中预装符合本次策略的 Python 工具。macOS 发行包适配系统 CPython 3.9，Ubuntu 24.04 发行包适配系统 CPython 3.12。Adaptive 收到已安装包及版本的清单，可以直接用 `python` 跑脚本，用 `uv pip list` 查看环境。
 

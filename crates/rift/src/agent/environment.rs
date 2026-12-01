@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     backend::executable_candidates,
-    config::{BackendPolicy, NetworkPolicy, PackagePolicy, SolveConfig},
+    config::{NetworkPolicy, PackagePolicy, SolveConfig},
     session::SessionPaths,
 };
 use anyhow::{Context, Result};
@@ -21,7 +21,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(super) mod linux;
 
 pub const PROFILE: &str = "rift-session";
 const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
@@ -41,8 +41,8 @@ const SOLVERS: [(&str, &str, &str, &str); 6] = [
 pub struct Environment {
     cwd: PathBuf,
     pub report: PathBuf,
-    pub input: PathBuf,
-    pub allowed_backends: Vec<String>,
+    pub tools_root: PathBuf,
+    pub allowed_backends: Vec<AllowedBackend>,
     pub highs_source: Option<HighsSource>,
     pub wheelhouse: Option<Wheelhouse>,
     uv: PathBuf,
@@ -54,6 +54,12 @@ pub struct Environment {
     socket: PathBuf,
     #[cfg(target_os = "linux")]
     root: PathBuf,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AllowedBackend {
+    pub name: String,
+    pub interfaces: Vec<String>,
 }
 
 pub struct HighsSource {
@@ -170,11 +176,16 @@ impl Environment {
         ] {
             environment.insert(name.into(), config.budget.adaptive_threads().to_string());
         }
-        let allowed_backends = install_solver_tools(config, &bin, &mut access)?;
+        let mut allowed_backends = install_solver_tools(config, &bin, &mut access)?;
         let wheelhouse = install_wheelhouse(config, &root, &mut environment, cancel)?;
         let highs_source = prepare_source(paths, config, cancel)?;
-        if let Some(source) = &highs_source {
-            access.insert(string(&source.path)?, "read");
+        extend_backend_interfaces(
+            &mut allowed_backends,
+            config,
+            wheelhouse.as_ref(),
+            highs_source.is_some(),
+        );
+        if highs_source.is_some() {
             #[cfg(target_os = "macos")]
             install_mac_build_tools(&bin, &mut access)?;
         }
@@ -188,7 +199,7 @@ impl Environment {
         Ok(Self {
             cwd: paths.workspace.clone(),
             report,
-            input: paths.input.clone(),
+            tools_root: root,
             allowed_backends,
             highs_source,
             wheelhouse,
@@ -202,6 +213,29 @@ impl Environment {
             #[cfg(target_os = "linux")]
             root: paths.root.clone(),
         })
+    }
+
+    pub fn allowed_tools(&self) -> Vec<String> {
+        let mut tools = vec![
+            self.report.display().to_string(),
+            self.uv.display().to_string(),
+            self.python.display().to_string(),
+        ];
+        if let Ok(entries) = fs::read_dir(self.tools_root.join("bin")) {
+            let mut names: Vec<_> = entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| name != "rift" && name != "uv")
+                .collect();
+            names.sort();
+            tools.extend(names);
+        }
+        if let Some(catalog) = &self.wheelhouse {
+            for wheel in &catalog.wheels {
+                tools.push(format!("python:{}", wheel.name));
+            }
+        }
+        tools
     }
 
     pub fn python_context(&self) -> Value {
@@ -510,7 +544,7 @@ fn install_mac_build_tools(bin: &Path, access: &mut BTreeMap<String, &'static st
 }
 
 #[cfg(target_os = "linux")]
-fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
+pub(super) fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
     access
         .iter()
         .filter(|(_, mode)| **mode != "deny")
@@ -519,7 +553,7 @@ fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn is_visible(path: &Path, readable: &[PathBuf]) -> bool {
+pub(super) fn is_visible(path: &Path, readable: &[PathBuf]) -> bool {
     readable.iter().any(|root| path.starts_with(root))
 }
 
@@ -527,7 +561,7 @@ fn install_solver_tools(
     config: &SolveConfig,
     bin: &Path,
     access: &mut BTreeMap<String, &'static str>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<AllowedBackend>> {
     let mut allowed = Vec::new();
     let release_bin = std::env::current_exe()?.parent().map(Path::to_path_buf);
     for (backend, exe, key, prefix) in SOLVERS {
@@ -550,12 +584,11 @@ fn install_solver_tools(
                 PathBuf::from("/opt/homebrew/bin"),
             ]),
         );
-        let enabled = match &config.settings.adaptive.backends {
-            BackendPolicy::BaselineOnly => config.settings.solver.backend.name() == backend,
-            BackendPolicy::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk"),
-            BackendPolicy::All => true,
-            BackendPolicy::Allowlist(list) => list.iter().any(|name| name == backend),
-        };
+        let enabled = config
+            .settings
+            .adaptive
+            .backends
+            .allows(backend, config.settings.solver.backend);
         let permissions = if enabled { "read" } else { "deny" };
         let nearby_libraries = executables
             .iter()
@@ -584,11 +617,61 @@ fn install_solver_tools(
             access.insert(string(resolved)?, permissions);
         }
         if enabled && let Some((_, executable)) = executables.first() {
-            symlink(executable, bin.join(exe))?;
-            allowed.push(backend.into());
+            let staged = bin.join(exe);
+            symlink(executable, &staged)?;
+            allowed.push(AllowedBackend {
+                name: backend.into(),
+                interfaces: vec![staged.display().to_string()],
+            });
         }
     }
     Ok(allowed)
+}
+
+fn extend_backend_interfaces(
+    allowed: &mut Vec<AllowedBackend>,
+    config: &SolveConfig,
+    wheelhouse: Option<&Wheelhouse>,
+    has_highs_source: bool,
+) {
+    let mut add_interface = |backend: &str, interface: String| {
+        if let Some(entry) = allowed.iter_mut().find(|entry| entry.name == backend) {
+            if !entry.interfaces.contains(&interface) {
+                entry.interfaces.push(interface);
+            }
+        } else {
+            allowed.push(AllowedBackend {
+                name: backend.into(),
+                interfaces: vec![interface],
+            });
+        }
+    };
+    if let Some(catalog) = wheelhouse {
+        for wheel in &catalog.wheels {
+            match wheel.name.as_str() {
+                "highspy" => {
+                    add_interface("highs", format!("python:highspy ({})", wheel.version()))
+                }
+                "scipy" => add_interface("highs", format!("python:scipy ({})", wheel.version())),
+                "pyscipopt" => {
+                    add_interface("scip", format!("python:pyscipopt ({})", wheel.version()))
+                }
+                "ortools" => {
+                    add_interface("ortools", format!("python:ortools ({})", wheel.version()))
+                }
+                _ => {}
+            }
+        }
+    }
+    if has_highs_source
+        && config
+            .settings
+            .adaptive
+            .backends
+            .allows("highs", config.settings.solver.backend)
+    {
+        add_interface("highs", "c_cpp_source:workspace/highs-source".into());
+    }
 }
 
 fn set_solver_library_access(
@@ -698,11 +781,26 @@ fn prepare_source(
     config: &SolveConfig,
     cancel: &CancellationToken,
 ) -> Result<Option<HighsSource>> {
-    if !config.settings.adaptive.highs_source {
+    let override_source = std::env::var_os("RIFT_HIGHS_SOURCE").map(PathBuf::from);
+    prepare_source_from(paths, config, override_source.as_deref(), cancel)
+}
+
+fn prepare_source_from(
+    paths: &SessionPaths,
+    config: &SolveConfig,
+    override_source: Option<&Path>,
+    cancel: &CancellationToken,
+) -> Result<Option<HighsSource>> {
+    if !config
+        .settings
+        .adaptive
+        .backends
+        .allows("highs", config.settings.solver.backend)
+    {
         return Ok(None);
     }
-    let source = match std::env::var_os("RIFT_HIGHS_SOURCE") {
-        Some(path) => PathBuf::from(path),
+    let source = match override_source {
+        Some(path) => path.to_path_buf(),
         None => release_assets()?.join("highs-source"),
     };
     anyhow::ensure!(
@@ -711,7 +809,7 @@ fn prepare_source(
         source.display()
     );
     let source = source.canonicalize()?;
-    let target = paths.root.join("references").join("highs-source");
+    let target = paths.workspace.join("highs-source");
     anyhow::ensure!(
         !target.starts_with(&source),
         "HiGHS source contains its session destination"
@@ -802,20 +900,20 @@ fn copy_source(
                 "HiGHS source changed during preparation"
             );
             output.set_permissions(Permissions::from_mode(
-                0o400 | metadata.permissions().mode() & 0o100,
+                0o600 | metadata.permissions().mode() & 0o100,
             ))?;
         }
     }
     Ok(())
 }
 
-fn string(path: &Path) -> Result<String> {
+pub(super) fn string(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .context("Codex paths must be UTF-8")
 }
 
-fn inline<T: AsRef<str>>(values: &BTreeMap<String, T>) -> Result<String> {
+pub(super) fn inline<T: AsRef<str>>(values: &BTreeMap<String, T>) -> Result<String> {
     let entries = values
         .iter()
         .map(|(key, value)| {
@@ -827,4 +925,80 @@ fn inline<T: AsRef<str>>(values: &BTreeMap<String, T>) -> Result<String> {
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(format!("{{{}}}", entries.join(",")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use rift_core::SessionId;
+
+    fn solve_config(args: &[&str]) -> Result<SolveConfig> {
+        let cli = crate::cli::Cli::try_parse_from(args)?;
+        crate::config::Settings::default().resolve(cli.solve)
+    }
+
+    #[test]
+    fn highs_source_follows_allowed_backends_and_is_writable_in_workspace() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("src-highs");
+        fs::create_dir(&source)?;
+        fs::write(
+            source.join("Version.txt"),
+            "HIGHS_MAJOR=1\nHIGHS_MINOR=15\nHIGHS_PATCH=1\n",
+        )?;
+        fs::write(source.join("CMakeLists.txt"), "project(HiGHS)\n")?;
+        let mps = temp.path().join("m.mps");
+        fs::write(&mps, "NAME M\nENDATA\n")?;
+        let cancel = CancellationToken::new();
+
+        // --backend gurobi --profile open allows highs -> source copied into workspace & writable
+        let paths_open = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
+        let open_cfg = solve_config(&[
+            "rift",
+            mps.to_str().unwrap(),
+            "--backend",
+            "gurobi",
+            "--profile",
+            "open",
+        ])?;
+        let prepared = prepare_source_from(&paths_open, &open_cfg, Some(&source), &cancel)?
+            .context("expected highs source for open profile")?;
+        assert_eq!(prepared.path, paths_open.workspace.join("highs-source"));
+        assert_eq!(prepared.version.as_deref(), Some("1.15.1"));
+        assert_ne!(
+            fs::metadata(prepared.path.join("CMakeLists.txt"))?
+                .permissions()
+                .mode()
+                & 0o200,
+            0
+        );
+
+        // --backend scip --profile research disallows highs -> None even if source missing
+        let paths_research = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
+        let research_cfg = solve_config(&[
+            "rift",
+            mps.to_str().unwrap(),
+            "--backend",
+            "scip",
+            "--profile",
+            "research",
+        ])?;
+        let missing = temp.path().join("does-not-exist");
+        assert!(
+            prepare_source_from(&paths_research, &research_cfg, Some(&missing), &cancel)?.is_none()
+        );
+
+        // --backend highs --profile research requires source -> errors if missing
+        let highs_cfg = solve_config(&[
+            "rift",
+            mps.to_str().unwrap(),
+            "--backend",
+            "highs",
+            "--profile",
+            "research",
+        ])?;
+        assert!(prepare_source_from(&paths_research, &highs_cfg, Some(&missing), &cancel).is_err());
+        Ok(())
+    }
 }

@@ -1,7 +1,8 @@
 use super::{
-    adaptive::{id, render, text_input, token_usage},
+    adaptive::{id, render_json, text_input, token_usage},
     auth::Installation,
     codex::Client,
+    environment::{inline, string},
 };
 use crate::{
     cli::Format,
@@ -16,20 +17,18 @@ use anyhow::{Context, Result, bail, ensure};
 use rift_core::state::{EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
-    sync::watch,
-};
+use tokio::{io::AsyncWriteExt, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 const PROMPT: &str = include_str!("../../../../prompts/observer.md");
+const UPDATE: &str = include_str!("../../../../prompts/observer-update.md");
 const PROFILE: &str = "rift-observer";
 const DISABLED_FEATURES: &[&str] = &[
-    "shell_tool",
     "apps",
     "plugins",
     "hooks",
@@ -86,9 +85,9 @@ impl Observer {
                 None
             }
         };
-        let mut baseline_position = 0;
-        let mut adaptive_position = 0;
-        let mut previous = None::<String>;
+        let mut previous_snapshot = None::<SolveSnapshot>;
+        let mut turn_index = 0_u64;
+        let mut trigger = "initial";
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
         while self.running() {
@@ -96,49 +95,65 @@ impl Observer {
             let signature = Signature::from(&snapshot);
             let context = json!({
                 "language": language,
+                "trigger": trigger,
+                "readable_paths": {
+                    "status": self.paths.status(),
+                    "events": self.paths.root.join("events.jsonl"),
+                    "manifest": self.paths.root.join("manifest.json"),
+                    "baseline_log": self.paths.input.join("baseline.log"),
+                    "adaptive_workspace": self.paths.workspace,
+                    "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
+                },
                 "snapshot": snapshot,
-                "baseline_log_delta": delta(&self.paths.input.join("baseline.log"), &mut baseline_position).await?,
-                "adaptive_log_delta": delta(&self.paths.adaptive.join("transcript.jsonl"), &mut adaptive_position).await?,
-                "previous_report": previous,
+                "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
             });
-            let generated = if let Some(active) = &mut conversation {
-                self.summarize(active, render(PROMPT, &context)).await
+            let update_prompt = render_json(UPDATE, "{{observer_json}}", &context);
+            let prompt = if turn_index == 0 {
+                format!("{PROMPT}\n\n{update_prompt}")
             } else {
-                Ok(None)
+                update_prompt
             };
-            if !self.running() {
-                break;
-            }
-            let (text, source) = match generated {
-                Ok(Some(text)) => (text, "observer"),
-                result => {
-                    if let Err(error) = result {
+            turn_index += 1;
+            previous_snapshot = Some(snapshot.clone());
+            let (text, source) = if let Some(active) = &mut conversation {
+                match self.summarize(active, prompt).await {
+                    Ok(Some(text)) => Some((text, "observer")),
+                    Ok(None) => None,
+                    Err(error) => {
                         eprintln!("observer uses deterministic progress summaries: {error:#}");
                         if let Some(active) = conversation.take() {
                             active.stop().await;
                         }
+                        Some((summary(&snapshot, &language), "controller_summary"))
                     }
-                    (summary(&snapshot, &language), "controller_summary")
                 }
-            };
-            let text: String = text
-                .chars()
-                .filter(|&ch| ch == '\n' || ch == '\t' || !ch.is_control())
-                .collect();
-            let mut record = serde_json::to_vec(&json!({
-                "elapsed_ms": self.clock.elapsed(), "source": source, "text": text,
-            }))?;
-            record.push(b'\n');
-            output.write_all(&record).await?;
-            output.flush().await?;
-            if !self.terminal && self.config.format == Format::Text {
-                eprintln!("{text}");
+            } else {
+                Some((summary(&snapshot, &language), "controller_summary"))
             }
-            self.events.report(text.clone(), source).await?;
-            previous = Some(text);
-            if !self.wait_for_progress(signature, min, max).await? {
+            .unzip();
+            if !self.running() {
                 break;
             }
+            if let (Some(text), Some(source)) = (text, source) {
+                let text: String = text
+                    .chars()
+                    .filter(|&ch| ch == '\n' || ch == '\t' || !ch.is_control())
+                    .collect();
+                let mut record = serde_json::to_vec(&json!({
+                    "elapsed_ms": self.clock.elapsed(), "source": source, "text": text,
+                }))?;
+                record.push(b'\n');
+                output.write_all(&record).await?;
+                output.flush().await?;
+                if !self.terminal && self.config.format == Format::Text {
+                    eprintln!("{text}");
+                }
+                self.events.report(text, source).await?;
+            }
+            let Some(next_trigger) = self.wait_for_progress(signature, min, max).await? else {
+                break;
+            };
+            trigger = next_trigger;
         }
         if let Some(active) = conversation {
             active.stop().await;
@@ -157,7 +172,7 @@ impl Observer {
         previous: Signature,
         min: Duration,
         max: Duration,
-    ) -> Result<bool> {
+    ) -> Result<Option<&'static str>> {
         let started = Instant::now();
         let min = tokio::time::sleep(min);
         let max = tokio::time::sleep(max);
@@ -165,18 +180,20 @@ impl Observer {
         let mut min_elapsed = false;
         loop {
             if !self.running() {
-                return Ok(false);
+                return Ok(None);
             }
             if min_elapsed && Signature::from(&*self.snapshots.borrow()) != previous {
-                return Ok(true);
+                return Ok(Some("progress"));
             }
             tokio::select! {
-                _ = self.cancel.cancelled() => return Ok(false),
-                _ = &mut max => return Ok(true),
+                _ = self.cancel.cancelled() => return Ok(None),
+                _ = &mut max => return Ok(Some("heartbeat")),
                 _ = &mut min, if !min_elapsed => {
                     min_elapsed = true;
-                    if log_modified(&self.paths.adaptive.join("transcript.jsonl"), started) {
-                        return Ok(true);
+                    if log_modified(&self.paths.adaptive.join("transcript.jsonl"), started)
+                        || log_modified(&self.paths.input.join("baseline.log"), started)
+                    {
+                        return Ok(Some("progress"));
                     }
                 }
                 changed = self.snapshots.changed() => changed?,
@@ -186,18 +203,27 @@ impl Observer {
 
     async fn start(&self) -> Result<Conversation> {
         let cwd = self.paths.observer.join("work");
-        tokio::fs::create_dir(&cwd).await?;
-        let home = serde_json::to_string(&self.install.home)?;
-        let root = serde_json::to_string(&self.paths.root)?;
-        let cwd_json = serde_json::to_string(&cwd)?;
+        tokio::fs::create_dir_all(&cwd).await?;
+        let access = filesystem_access(
+            &self.paths,
+            &self.install.home,
+            #[cfg(target_os = "linux")]
+            self.install.executable(),
+            &cwd,
+            #[cfg(target_os = "linux")]
+            &self.cancel,
+        )?;
+        let filesystem = inline(&access)?;
+        let env = inline(&BTreeMap::from([
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+            ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
+        ]))?;
         let mut command = self.install.command();
         for config in [
             format!("default_permissions={PROFILE:?}"),
-            format!(
-                "permissions.{PROFILE}={{filesystem={{\":minimal\"=\"read\",{home}=\"deny\",{root}=\"deny\",{cwd_json}=\"read\",\"/tmp\"=\"deny\",\"/private/tmp\"=\"deny\"}},network={{enabled=false}}}}",
-            ),
+            format!("permissions.{PROFILE}={{filesystem={filesystem},network={{enabled=false}}}}"),
             "approval_policy=\"never\"".into(),
-            "shell_environment_policy={inherit=\"none\"}".into(),
+            format!("shell_environment_policy={{inherit=\"none\",set={env}}}"),
             "allow_login_shell=false".into(),
             "project_doc_max_bytes=0".into(),
             "web_search=\"disabled\"".into(),
@@ -227,7 +253,7 @@ impl Observer {
                 "thread/start",
                 json!({
                     "cwd":cwd, "permissions":PROFILE, "approvalPolicy":"never",
-                    "model":model, "ephemeral":true, "dynamicTools":[], "environments":[],
+                    "model":model, "ephemeral":true, "dynamicTools":[],
                 }),
             )
             .await?;
@@ -249,7 +275,6 @@ impl Observer {
             _ = self.cancel.cancelled() => return Ok(None),
             response = active.client.request("turn/start", json!({
                 "threadId": active.thread, "permissions":PROFILE, "input":text_input(prompt),
-                "environments":[],
                 "effort":self.config.settings.observer.effort,
             })) => response?,
         };
@@ -268,6 +293,7 @@ impl Observer {
                 continue;
             }
             match notification.method.as_str() {
+                "item/started" if params["item"]["type"] == "agentMessage" => text.clear(),
                 "item/agentMessage/delta" => {
                     if let Some(delta) = params["delta"].as_str()
                         && text.len() < 6_000
@@ -388,19 +414,43 @@ async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
     Ok(())
 }
 
-async fn delta(path: &Path, position: &mut u64) -> Result<String> {
-    let mut file = match tokio::fs::File::open(path).await {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(error) => return Err(error.into()),
+fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> Vec<String> {
+    let Some(previous) = previous else {
+        return Vec::new();
     };
-    let end = file.metadata().await?.len();
-    let start = (*position).min(end).max(end.saturating_sub(8_192));
-    file.seek(std::io::SeekFrom::Start(start)).await?;
-    let mut buffer = Vec::new();
-    file.take(end - start).read_to_end(&mut buffer).await?;
-    *position = end;
-    Ok(String::from_utf8_lossy(&buffer).into_owned())
+    let mut events = Vec::new();
+    if current.effective.primal != previous.effective.primal
+        && let Some(primal) = current.effective.primal
+    {
+        events.push(format!(
+            "verified_primal:{} ({:?})",
+            primal.bound.value.get(),
+            primal.bound.source
+        ));
+    }
+    if current.effective.dual != previous.effective.dual
+        && let Some(dual) = current.effective.dual
+    {
+        events.push(format!(
+            "effective_dual:{} ({:?}, {:?})",
+            dual.value.get(),
+            dual.source,
+            dual.trust
+        ));
+    }
+    if current.statistics.conflicts > previous.statistics.conflicts {
+        events.push(format!(
+            "conflicts:{}",
+            current.statistics.conflicts - previous.statistics.conflicts
+        ));
+    }
+    if current.baseline.status != previous.baseline.status {
+        events.push(format!("baseline_status:{:?}", current.baseline.status));
+    }
+    if current.adaptive.status != previous.adaptive.status {
+        events.push(format!("adaptive_status:{:?}", current.adaptive.status));
+    }
+    events
 }
 
 fn log_modified(path: &Path, since: Instant) -> bool {
@@ -445,6 +495,101 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
 }
 
 pub fn freeze_prompt(paths: &SessionPaths) -> Result<String> {
-    std::fs::write(paths.observer.join("prompt.md"), PROMPT)?;
-    Ok(blake3::hash(PROMPT.as_bytes()).to_hex().to_string())
+    let mut hash = blake3::Hasher::new();
+    for (file, prompt) in [("observer.md", PROMPT), ("observer-update.md", UPDATE)] {
+        hash.update(file.as_bytes());
+        hash.update(prompt.as_bytes());
+        std::fs::write(paths.observer.join(file), prompt)?;
+    }
+    Ok(hash.finalize().to_hex().to_string())
+}
+
+fn filesystem_access(
+    paths: &SessionPaths,
+    codex_home: &Path,
+    #[cfg(target_os = "linux")] codex_executable: &Path,
+    cwd: &Path,
+    #[cfg(target_os = "linux")] cancel: &CancellationToken,
+) -> Result<BTreeMap<String, &'static str>> {
+    let mut access = BTreeMap::new();
+    #[cfg(target_os = "macos")]
+    {
+        access.insert(":minimal".into(), "read");
+        for denied in ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"] {
+            if Path::new(denied).exists() {
+                access.insert(denied.into(), "deny");
+            }
+        }
+        access.insert(string(codex_home)?, "deny");
+        access.insert(string(&paths.root)?, "deny");
+    }
+    for path in [
+        cwd,
+        paths.input.as_path(),
+        paths.baseline.as_path(),
+        paths.adaptive.as_path(),
+    ] {
+        access.insert(string(path)?, "read");
+    }
+    for file in ["events.jsonl", "manifest.json", "config.toml"] {
+        access.insert(string(&paths.root.join(file))?, "read");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use super::environment::{is_visible, linux, readable_paths};
+        access.insert(string(codex_executable)?, "read");
+        access.insert(string(&paths.report_mailbox())?, "deny");
+        linux::grant_observer_runtime(&mut access, cancel)?;
+        let readable = readable_paths(&access);
+        anyhow::ensure!(
+            !is_visible(codex_home, &readable),
+            "Codex credentials must remain outside observer readable paths"
+        );
+        access.retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
+    }
+    Ok(access)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rift_core::SessionId;
+
+    #[test]
+    fn observer_sandbox_is_strictly_readonly_across_session_paths() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let id = SessionId(uuid::Uuid::new_v4());
+        let paths = SessionPaths::create(temp.path(), id)?;
+        let codex_home = temp.path().join("codex-home");
+        let work = paths.observer.join("work");
+        #[cfg(target_os = "linux")]
+        let cancel = CancellationToken::new();
+        let access = filesystem_access(
+            &paths,
+            &codex_home,
+            #[cfg(target_os = "linux")]
+            Path::new("/bin/sh"),
+            &work,
+            #[cfg(target_os = "linux")]
+            &cancel,
+        )?;
+        assert!(
+            access.values().all(|mode| *mode != "write"),
+            "observer sandbox must never grant write access: {access:?}"
+        );
+        for readable in [
+            paths.input.as_path(),
+            paths.baseline.as_path(),
+            paths.adaptive.as_path(),
+            &paths.root.join("events.jsonl"),
+        ] {
+            assert_eq!(
+                access.get(readable.to_str().unwrap()).copied(),
+                Some("read"),
+                "expected read access to {}",
+                readable.display()
+            );
+        }
+        Ok(())
+    }
 }

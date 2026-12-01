@@ -157,8 +157,6 @@ pub struct SolveArgs {
     pub network: Option<NetworkPolicy>,
     #[arg(long, value_enum)]
     pub packages: Option<PackagePolicy>,
-    #[arg(long)]
-    pub highs_source: bool,
     #[arg(long, conflicts_with = "no_trust_agent")]
     pub trust_agent: bool,
     #[arg(long)]

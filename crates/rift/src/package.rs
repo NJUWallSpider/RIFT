@@ -275,16 +275,14 @@ fn wheel_name(filename: &str) -> Result<String> {
 }
 
 fn permitted(name: &str, policy: &BackendPolicy, baseline: Backend) -> bool {
-    let enables = |backend: &str| match policy {
-        BackendPolicy::BaselineOnly => baseline.name() == backend,
-        BackendPolicy::Open | BackendPolicy::All => true,
-        BackendPolicy::Allowlist(list) => list.iter().any(|allowed| allowed == backend),
-    };
     match name {
         // SciPy's MILP and LP interfaces include HiGHS.
-        "scipy" | "highspy" => enables("highs"),
-        "pyscipopt" => enables("scip"),
-        "ortools" => matches!(policy, BackendPolicy::Open | BackendPolicy::All),
+        "scipy" | "highspy" => policy.allows("highs", baseline),
+        "pyscipopt" => policy.allows("scip", baseline),
+        "ortools" => {
+            matches!(policy, BackendPolicy::Open | BackendPolicy::All)
+                || policy.allows("ortools", baseline)
+        }
         "gurobipy" | "coptpy" => false,
         "numpy" | "networkx" | "sympy" | "mpmath" | "numba" | "llvmlite" | "pip" | "absl-py"
         | "protobuf" | "typing-extensions" | "pandas" | "python-dateutil" | "six" | "tzdata"

@@ -48,7 +48,6 @@ pub struct AdaptiveFeedback {
     pub revoked_claims: Vec<ClaimId>,
     pub current_primal: Option<Finite>,
     pub current_dual: Option<Finite>,
-    pub remaining_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -851,7 +850,6 @@ impl Controller {
                 revoked_claims,
                 current_primal: None,
                 current_dual: None,
-                remaining_ms: self.snapshot.remaining_ms,
             },
         }
     }

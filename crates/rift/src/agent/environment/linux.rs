@@ -14,6 +14,52 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+const OBSERVER_COMMANDS: &[&str] = &[
+    "awk",
+    "basename",
+    "bash",
+    "cat",
+    "cmp",
+    "cut",
+    "dash",
+    "date",
+    "diff",
+    "dirname",
+    "du",
+    "env",
+    "expr",
+    "false",
+    "file",
+    "find",
+    "grep",
+    "head",
+    "ls",
+    "od",
+    "paste",
+    "printf",
+    "ps",
+    "pwd",
+    "python3",
+    "readlink",
+    "realpath",
+    "rg",
+    "sed",
+    "seq",
+    "sh",
+    "sha256sum",
+    "sort",
+    "stat",
+    "tail",
+    "test",
+    "tr",
+    "true",
+    "uname",
+    "uniq",
+    "wc",
+    "which",
+    "xargs",
+];
+
 const COMMANDS: &[&str] = &[
     "ar",
     "as",
@@ -199,6 +245,23 @@ pub(super) fn grant_runtime(
     staged_bin: &Path,
     cancel: &CancellationToken,
 ) -> Result<()> {
+    grant_commands(access, COMMANDS, Some(staged_bin), true, cancel)
+}
+
+pub(in crate::agent) fn grant_observer_runtime(
+    access: &mut BTreeMap<String, &'static str>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    grant_commands(access, OBSERVER_COMMANDS, None, false, cancel)
+}
+
+fn grant_commands(
+    access: &mut BTreeMap<String, &'static str>,
+    commands: &[&str],
+    staged_bin: Option<&Path>,
+    include_toolchain: bool,
+    cancel: &CancellationToken,
+) -> Result<()> {
     let mut dynamic_inputs = BTreeSet::new();
     let multiarch = format!("{ARCH}-linux-gnu");
     let target_tools = Path::new("/usr").join(&multiarch).join("bin");
@@ -208,14 +271,14 @@ pub(super) fn grant_runtime(
         // Keep the conventional interpreter paths used by scripts on merged /usr.
         &["bash", "dash", "sh"][..]
     } else {
-        COMMANDS
+        commands
     };
-    for (directory, commands) in [
-        (usr_bin, COMMANDS),
+    for (directory, list) in [
+        (usr_bin, commands),
         (bin, bin_commands),
-        (&target_tools, COMMANDS),
+        (&target_tools, commands),
     ] {
-        for name in commands {
+        for name in list {
             let path = directory.join(name);
             let Some(real) = grant(access, &path)? else {
                 continue;
@@ -223,7 +286,8 @@ pub(super) fn grant_runtime(
             if *name == "python3" {
                 grant_python(access, &real, &mut dynamic_inputs)?;
             }
-            if matches!(*name, "clang" | "clang++")
+            if include_toolchain
+                && matches!(*name, "clang" | "clang++")
                 && let Some(prefix) = real.parent().and_then(Path::parent)
             {
                 grant(access, &prefix.join("lib/clang"))?;
@@ -232,19 +296,23 @@ pub(super) fn grant_runtime(
             dynamic_inputs.insert(real);
         }
     }
-    // GCC invokes the target-prefixed assembler and linker directly. Some
-    // distro aliases point through a second symlink before the final binary.
-    for tool in [
-        "ar", "as", "ld", "nm", "objcopy", "objdump", "ranlib", "strip",
-    ] {
-        let path = usr_bin.join(format!("{multiarch}-{tool}"));
-        if let Some(real) = grant(access, &path)? {
-            dynamic_inputs.insert(real);
+    if include_toolchain {
+        // GCC invokes the target-prefixed assembler and linker directly. Some
+        // distro aliases point through a second symlink before the final binary.
+        for tool in [
+            "ar", "as", "ld", "nm", "objcopy", "objdump", "ranlib", "strip",
+        ] {
+            let path = usr_bin.join(format!("{multiarch}-{tool}"));
+            if let Some(real) = grant(access, &path)? {
+                dynamic_inputs.insert(real);
+            }
         }
     }
-    for entry in fs::read_dir(staged_bin)? {
-        let entry = entry?;
-        dynamic_inputs.insert(entry.path().canonicalize()?);
+    if let Some(staged_bin) = staged_bin {
+        for entry in fs::read_dir(staged_bin)? {
+            let entry = entry?;
+            dynamic_inputs.insert(entry.path().canonicalize()?);
+        }
     }
     for path in SYSTEM_DATA {
         grant(access, Path::new(path))?;
@@ -262,10 +330,15 @@ pub(super) fn grant_runtime(
             }
         }
     }
-    grant_compiler_resources(access, &mut dynamic_inputs)?;
+    if include_toolchain {
+        grant_compiler_resources(access, &mut dynamic_inputs)?;
+    }
     grant_dynamic_libraries(access, dynamic_inputs, cancel)?;
-    let tools = staged_bin.parent().context("directory containing tools")?;
-    install_linker_scripts(access, staged_bin, &tools.join("linker"), scripts)
+    if let Some(staged_bin) = staged_bin {
+        let tools = staged_bin.parent().context("directory containing tools")?;
+        install_linker_scripts(access, staged_bin, &tools.join("linker"), scripts)?;
+    }
+    Ok(())
 }
 
 fn grant(access: &mut BTreeMap<String, &'static str>, path: &Path) -> Result<Option<PathBuf>> {

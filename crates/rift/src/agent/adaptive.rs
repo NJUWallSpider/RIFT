@@ -18,18 +18,29 @@ use rift_core::{
     state::SolveSnapshot,
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs::{self, Permissions},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-const INITIAL: &str = include_str!("../../../../prompts/adaptive.md");
-const CONFLICT: &str = include_str!("../../../../prompts/conflict.md");
+const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
+const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
+const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
+const CONTEXT: &str = include_str!("../../../../prompts/context.md");
+const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
+const SOLUTION_SCHEMA: &str = include_str!("../../../../schemas/solution-v1.json");
 
 pub struct Adaptive {
     pub install: Installation,
     pub environment: Environment,
     pub paths: SessionPaths,
     pub config: Arc<SolveConfig>,
+    pub baseline_version: String,
     pub sink: EventSink,
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub feedback: watch::Receiver<Option<AdaptiveFeedback>>,
@@ -135,10 +146,11 @@ impl Adaptive {
                 model: model.into(),
             })
             .await?;
+        let context_path = self.write_context_files()?;
         let turn = tokio::select! {
             _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
             response = client.request("turn/start", json!({
-                "threadId": thread_id, "input": text_input(self.initial_prompt()), "permissions": PROFILE,
+                "threadId": thread_id, "input": text_input(self.initial_prompt(&context_path)), "permissions": PROFILE,
                 "effort": self.config.settings.adaptive.effort,
             })) => response?,
         };
@@ -153,7 +165,20 @@ impl Adaptive {
                         changed?;
                         let feedback = self.feedback.borrow_and_update().clone();
                         if let Some(feedback) = feedback {
-                            let prompt = render(CONFLICT, &json!(feedback));
+                            let snapshot = self.snapshots.borrow().adaptive_status();
+                            let prompt = render_json(
+                                FEEDBACK,
+                                "{{feedback_json}}",
+                                &json!({
+                                    "kind": feedback.kind,
+                                    "detail": feedback.detail,
+                                    "claim_ids": feedback.related_claims,
+                                    "revoked_claim_ids": feedback.revoked_claims,
+                                    "current_primal": feedback.current_primal,
+                                    "current_dual": feedback.current_dual,
+                                    "snapshot": snapshot,
+                                }),
+                            );
                             let response = tokio::select! {
                                 _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
                                 response = client.request("turn/steer", json!({
@@ -207,43 +232,85 @@ impl Adaptive {
         result
     }
 
-    fn initial_prompt(&self) -> String {
-        let config = &self.config;
-        let input = &self.environment.input;
-        render(
-            INITIAL,
-            &json!({
-                "model_path": self.paths.model(),
-                "model_id": self.snapshots.borrow().model_id,
-                "metadata_path": input.join("model.meta.json"),
-                "workspace_path": self.paths.workspace,
-                "baseline_backend": config.settings.solver.backend,
-                "baseline_log": input.join("baseline.log"),
-                "status": self.paths.status(),
-                "report_command": self.environment.report,
-                "report_usage": [
-                    "rift report solution solution.json", "rift report bound --value 10",
-                    "rift report infeasible --evidence proof.md",
-                    "rift report optimal --solution-id 17 --bound 10",
-                    "rift report retract --claim-id 23", "rift status --json"
-                ],
-                "network_policy": config.settings.adaptive.network,
-                "package_policy": config.settings.adaptive.packages,
-                "backend_policy": config.settings.adaptive.backends,
+    fn write_context_files(&self) -> Result<PathBuf> {
+        let schema_path = self.paths.input.join("solution.schema.json");
+        write_readonly(&schema_path, SOLUTION_SCHEMA)?;
+        let snapshot = self.snapshots.borrow();
+        let context_json = json!({
+            "schema_version": rift_core::SCHEMA_VERSION,
+            "session_id": snapshot.session_id,
+            "model": {
+                "id": snapshot.model_id,
+                "path": self.paths.model(),
+                "metadata_path": self.paths.input.join("model.meta.json"),
+                "objective_sense": snapshot.objective_sense,
+            },
+            "workspace": self.paths.workspace,
+            "baseline": {
+                "backend": self.config.settings.solver.backend,
+                "version": self.baseline_version,
+                "log_path": self.paths.input.join("baseline.log"),
+            },
+            "status": {
+                "snapshot_path": self.paths.status(),
+                "command": [self.environment.report, "status", "--json"],
+            },
+            "report": {
+                "command_prefix": [self.environment.report, "report"],
+                "solution_formats": ["dense", "named_sparse"],
+                "solution_schema_path": schema_path,
+                "supported_claims": ["solution", "bound", "infeasible", "optimal", "retract"],
+                "evidence_option": "--evidence",
+                "usage": {
+                    "solution": "solution <file>",
+                    "bound": "bound --value <value> [--evidence <file>]",
+                    "infeasible": "infeasible [--evidence <file>]",
+                    "optimal": "optimal --solution-id <claim-id> --bound <value> [--evidence <file>]",
+                    "retract": "retract --claim-id <claim-id>",
+                },
+            },
+            "backend_policy": self.config.settings.adaptive.backends,
             "allowed_backends": self.environment.allowed_backends,
+            "allowed_tools": self.environment.allowed_tools(),
             "python_environment": self.environment.python_context(),
-            "highs_source_path": self.environment.highs_source.as_ref().map(|source| &source.path),
-                "cpu_threads": config.budget.adaptive_threads(), "memory_bytes": config.budget.memory_bytes,
-                "remaining_seconds": self.sink.clock.remaining().as_secs_f64(),
-                "trust_policy": config.trust_policy,
-            }),
-        )
+            "readable_roots": [self.paths.input, self.environment.tools_root],
+            "writable_roots": [self.paths.workspace],
+            "network_policy": self.config.settings.adaptive.network,
+            "package_policy": self.config.settings.adaptive.packages,
+            "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
+                "path": source.path,
+                "version": source.version,
+            })),
+            "relative_gap": self.config.gap_limit,
+            "trust_policy": self.config.trust_policy,
+        });
+        let context_path = self.paths.input.join("context.md");
+        let rendered = render_json(CONTEXT, "{{context_json}}", &context_json);
+        write_readonly(&context_path, &rendered)?;
+        Ok(context_path)
+    }
+
+    fn initial_prompt(&self, context_path: &Path) -> String {
+        let mut prompt = ADAPTIVE.replace("{{context_path}}", &context_path.display().to_string());
+        prompt.push_str("\n\n");
+        prompt.push_str(ENVIRONMENT);
+        if self.environment.highs_source.is_some() {
+            prompt.push_str("\n\n");
+            prompt.push_str(HIGHS_SOURCE);
+        }
+        prompt
     }
 }
 
 pub fn freeze_prompts(root: &Path) -> Result<String> {
     let mut hash = blake3::Hasher::new();
-    for (file, prompt) in [("initial.md", INITIAL), ("conflict.md", CONFLICT)] {
+    for (file, prompt) in [
+        ("adaptive.md", ADAPTIVE),
+        ("environment.md", ENVIRONMENT),
+        ("highs-source.md", HIGHS_SOURCE),
+        ("context.md", CONTEXT),
+        ("feedback.md", FEEDBACK),
+    ] {
         hash.update(file.as_bytes());
         hash.update(prompt.as_bytes());
         fs::write(root.join(file), prompt)?;
@@ -251,11 +318,17 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
     Ok(hash.finalize().to_hex().to_string())
 }
 
-pub fn render(template: &str, context: &Value) -> String {
-    template.replace(
-        "{{context}}",
-        &serde_json::to_string_pretty(context).expect("serializable context"),
-    )
+pub fn render_json(template: &str, placeholder: &str, context: &Value) -> String {
+    let encoded = serde_json::to_string_pretty(context)
+        .expect("serializable context")
+        .replace('`', "\\u0060");
+    template.replace(placeholder, &encoded)
+}
+
+fn write_readonly(path: &Path, content: &str) -> Result<()> {
+    fs::write(path, content)?;
+    fs::set_permissions(path, Permissions::from_mode(0o400))?;
+    Ok(())
 }
 
 pub fn text_input(text: String) -> Value {

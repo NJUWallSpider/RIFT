@@ -190,3 +190,37 @@ pub struct SolveSnapshot {
     pub provisional: Option<Termination>,
     pub termination: Option<Termination>,
 }
+
+/// Budget-free controller status view exposed to the adaptive lane.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AdaptiveStatus {
+    pub session_id: SessionId,
+    pub model_id: ModelId,
+    pub objective_sense: ObjectiveSense,
+    pub trust_policy: TrustPolicy,
+    pub phase: SessionPhase,
+    pub baseline: LaneState,
+    pub adaptive: LaneState,
+    pub effective: EffectiveBounds,
+    pub pending_verifications: usize,
+    pub provisional: Option<Termination>,
+    pub termination: Option<Termination>,
+}
+
+impl SolveSnapshot {
+    pub fn adaptive_status(&self) -> AdaptiveStatus {
+        AdaptiveStatus {
+            session_id: self.session_id,
+            model_id: self.model_id,
+            objective_sense: self.objective_sense,
+            trust_policy: self.trust_policy,
+            phase: self.phase,
+            baseline: self.baseline.clone(),
+            adaptive: self.adaptive.clone(),
+            effective: self.effective,
+            pending_verifications: self.pending_verifications,
+            provisional: self.provisional.clone(),
+            termination: self.termination.clone(),
+        }
+    }
+}

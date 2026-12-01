@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use rift_core::{
     ClaimId,
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
-    state::SolveSnapshot,
+    state::AdaptiveStatus,
 };
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -70,22 +70,21 @@ pub async fn submit(command: Report) -> Result<bool> {
 }
 
 pub async fn status(json: bool) -> Result<()> {
-    let snapshot: SolveSnapshot = exchange(&request(ReportOperation::Status)?, None).await?;
+    let status: AdaptiveStatus = exchange(&request(ReportOperation::Status)?, None).await?;
     if json {
-        println!("{}", serde_json::to_string(&snapshot)?);
+        println!("{}", serde_json::to_string(&status)?);
     } else {
         println!(
-            "{:?} | primal {} | dual {} | {} s left",
-            snapshot.phase,
-            snapshot
+            "{:?} | primal {} | dual {}",
+            status.phase,
+            status
                 .effective
                 .primal
                 .map_or("—".into(), |p| p.bound.value.get().to_string()),
-            snapshot
+            status
                 .effective
                 .dual
                 .map_or("—".into(), |d| d.value.get().to_string()),
-            snapshot.remaining_ms / 1000,
         );
     }
     Ok(())

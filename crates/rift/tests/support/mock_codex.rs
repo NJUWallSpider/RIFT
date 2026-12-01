@@ -95,8 +95,7 @@ fn serve(
                 )?;
             }
             "experimentalFeature/list" if observer => {
-                let mut data: Vec<_> = [
-                    "shell_tool",
+                let data: Vec<_> = [
                     "apps",
                     "plugins",
                     "hooks",
@@ -109,8 +108,11 @@ fn serve(
                 ]
                 .into_iter()
                 .map(|name| json!({"name":name,"enabled":false}))
+                .chain([
+                    json!({"name":"shell_tool","enabled":true}),
+                    json!({"name":"unified_exec","enabled":true}),
+                ])
                 .collect();
-                data.push(json!({"name":"unified_exec","enabled":true}));
                 send(
                     &mut output,
                     json!({"id":id,"result":{"data":data,"nextCursor":null}}),
@@ -121,10 +123,6 @@ fn serve(
                     std::process::exit(9);
                 }
                 if observer {
-                    ensure!(
-                        params["environments"] == json!([]),
-                        "observer thread has environment access"
-                    );
                     ensure!(
                         params["dynamicTools"] == json!([]),
                         "observer thread has dynamic tools"
@@ -149,16 +147,38 @@ fn serve(
                         params["permissions"] == "rift-observer",
                         "observer must have a separate profile"
                     );
+                    let prompt = params["input"][0]["text"]
+                        .as_str()
+                        .context("observer prompt")?;
+                    if turns == 1 {
+                        ensure!(
+                            prompt.contains("RIFT · 求解观察者"),
+                            "first observer turn must include observer.md"
+                        );
+                    } else {
+                        ensure!(
+                            !prompt.contains("RIFT · 求解观察者"),
+                            "subsequent observer turns should only send observer-update.md"
+                        );
+                    }
+                    let update_json = extract_fenced_json(prompt)?;
+                    let readable = &update_json["readable_paths"];
                     ensure!(
-                        params["environments"] == json!([]),
-                        "observer turn has environment access"
+                        readable["baseline_log"].is_string()
+                            && readable["adaptive_workspace"].is_string()
+                            && readable["adaptive_transcript"].is_string()
+                            && readable["events"].is_string()
+                            && readable["status"].is_string(),
+                        "observer update missing readable_paths: {update_json}"
                     );
-                    send(
-                        &mut output,
-                        json!({"method":"item/completed","params":{
-                            "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
-                        }}),
-                    )?;
+                    if scenario != "observer_silent" {
+                        send(
+                            &mut output,
+                            json!({"method":"item/completed","params":{
+                                "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
+                            }}),
+                        )?;
+                    }
                     send(
                         &mut output,
                         json!({"method":"thread/tokenUsage/updated","params":{
@@ -177,8 +197,23 @@ fn serve(
                     let prompt = params["input"][0]["text"]
                         .as_str()
                         .context("initial prompt")?;
-                    let context = prompt.rsplit_once("\n{").context("initial context")?.1;
-                    let context: Value = serde_json::from_str(&format!("{{{context}"))?;
+                    let context_path = extract_context_path(prompt)?;
+                    let context_md = std::fs::read_to_string(&context_path)
+                        .with_context(|| format!("read {context_path}"))?;
+                    let context = extract_fenced_json(&context_md)?;
+                    for forbidden in [
+                        "cpu_threads",
+                        "memory_bytes",
+                        "remaining_seconds",
+                        "remaining_ms",
+                        "token_limit",
+                        "disk_limit",
+                    ] {
+                        ensure!(
+                            context.get(forbidden).is_none(),
+                            "adaptive context unexpectedly exposed budget field {forbidden}"
+                        );
+                    }
                     let python = &context["python_environment"];
                     ensure!(
                         python["python"]
@@ -189,10 +224,10 @@ fn serve(
                                 .is_some_and(|path| path.ends_with("/tools/bin/uv"))
                             && python["packages"].is_object()
                             && context.get("wheelhouse_path").is_none(),
-                        "expected the prepared Python environment in the initial prompt"
+                        "expected the prepared Python environment in context.md"
                     );
                     let path = PathBuf::from(
-                        context["report_command"]
+                        context["report"]["command_prefix"][0]
                             .as_str()
                             .context("report command")?,
                     );
@@ -248,9 +283,13 @@ fn serve(
                 let prompt = params["input"][0]["text"]
                     .as_str()
                     .context("steering prompt")?;
+                let feedback = extract_fenced_json(prompt)?;
                 ensure!(
-                    prompt.contains("bound_conflict"),
-                    "steering omitted the conflict"
+                    feedback["kind"] == "bound_conflict"
+                        && feedback.get("remaining_ms").is_none()
+                        && feedback["snapshot"].get("remaining_ms").is_none()
+                        && feedback["snapshot"].get("resources").is_none(),
+                    "steering feedback invalid or leaked budget: {feedback}"
                 );
                 send(
                     &mut output,
@@ -268,6 +307,29 @@ fn serve(
         }
     }
     Ok(())
+}
+
+fn extract_context_path(prompt: &str) -> Result<String> {
+    let marker = "运行上下文：`";
+    let rest = prompt
+        .split_once(marker)
+        .context("initial prompt missing context_path")?
+        .1;
+    let path = rest
+        .split_once('`')
+        .context("initial prompt context_path missing closing backtick")?
+        .0;
+    Ok(path.to_owned())
+}
+
+fn extract_fenced_json(markdown: &str) -> Result<Value> {
+    let (_, body) = markdown
+        .split_once("```json\n")
+        .context("missing fenced json block")?;
+    let (json_text, _) = body
+        .split_once("\n```")
+        .context("unterminated fenced json block")?;
+    Ok(serde_json::from_str(json_text)?)
 }
 
 fn send(output: &mut impl Write, value: Value) -> Result<()> {

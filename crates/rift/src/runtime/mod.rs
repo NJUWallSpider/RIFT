@@ -232,18 +232,25 @@ async fn probe_sandbox_inner(
         b"NAME RIFT_PROBE\nROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n",
     )?;
     #[cfg(test)]
-    let (profile, network) = match fixture.as_ref() {
-        Some(SandboxFixture::OpenPackages) => ("open", "off"),
-        Some(SandboxFixture::Online) => ("performance", "on"),
-        _ => ("research", "off"),
+    let (profile, network, backend) = match fixture.as_ref() {
+        Some(SandboxFixture::OpenPackages) => ("open", "off", "highs"),
+        Some(SandboxFixture::Online) => ("performance", "on", "copt"),
+        Some(SandboxFixture::HighsSource | SandboxFixture::ResearchPackages) => {
+            ("research", "off", "highs")
+        }
+        #[cfg(target_os = "linux")]
+        Some(SandboxFixture::LinuxTools(_)) => ("research", "off", "highs"),
+        None => ("research", "off", "copt"),
     };
     #[cfg(not(test))]
-    let (profile, network) = ("research", "off");
+    let (profile, network, backend) = ("research", "off", "copt");
     let args = [
         "rift",
         model_path
             .to_str()
             .context("probe model path is not UTF-8")?,
+        "--backend",
+        backend,
         "--profile",
         profile,
         "--network",
@@ -252,10 +259,6 @@ async fn probe_sandbox_inner(
         "--resource-mode",
         "best-effort",
     ];
-    #[cfg(test)]
-    let args = args
-        .into_iter()
-        .chain(matches!(fixture, Some(SandboxFixture::HighsSource)).then_some("--highs-source"));
     let args = crate::cli::Cli::try_parse_from(args)?;
     let config = crate::config::Settings::default().resolve(args.solve)?;
     let model = rift_core::mps::parse_path(&model_path)?;
@@ -352,7 +355,7 @@ async fn probe_sandbox_inner(
                 probe_linux_toolchain(&environment, &client, unapproved).await?;
             }
             Some(SandboxFixture::HighsSource) => {
-                probe_highs_source(&environment, &client).await?;
+                probe_highs_source(&environment, &client, &model_path).await?;
             }
             Some(SandboxFixture::ResearchPackages) => {
                 probe_research_packages(&environment, &client).await?;
@@ -395,13 +398,13 @@ async fn probe_sandbox_inner(
 async fn probe_highs_source(
     environment: &Environment,
     client: &crate::agent::codex::Client,
+    model_file: &Path,
 ) -> Result<()> {
     let source = environment
         .highs_source
         .as_ref()
         .context("expected the HiGHS source")?;
     let cmake_file = source.path.join("CMakeLists.txt");
-    let model_file = environment.input.join("model.mps");
     environment
         .probe(
             client,
@@ -410,7 +413,7 @@ async fn probe_highs_source(
                 "write",
                 cmake_file.to_str().context("source path is not UTF-8")?,
             ],
-            false,
+            true,
         )
         .await?;
     environment
@@ -420,10 +423,8 @@ async fn probe_highs_source(
             &[
                 "-ec",
                 r#"
-cp -R "$1" highs
-chmod -R u+w highs
-printf '\n# sandbox copy\n' >> highs/CMakeLists.txt
-cmake -S highs -B build \
+printf '\n# sandbox writable\n' >> "$1/CMakeLists.txt"
+cmake -S "$1" -B build \
     -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON \
     -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF > configure.log 2>&1 || {
     tail -20 configure.log >&2
@@ -694,6 +695,7 @@ pub async fn solve(
         view.clone(),
         cancel.clone(),
     ));
+    let baseline_version = worker.manifest.version.clone();
     tasks.spawn(backend::run(
         worker,
         paths.clone(),
@@ -787,6 +789,7 @@ pub async fn solve(
                         environment,
                         paths,
                         config,
+                        baseline_version,
                         sink,
                         snapshots: view,
                         feedback: feedback_view,
@@ -1130,12 +1133,10 @@ async fn write_status(
 
 #[derive(Serialize)]
 struct Status {
-    elapsed_seconds: f64,
-    remaining_seconds: f64,
     objective_sense: rift_core::model::ObjectiveSense,
     baseline: LaneView,
     adaptive: LaneView,
-    snapshot: SolveSnapshot,
+    snapshot: rift_core::state::AdaptiveStatus,
 }
 
 #[derive(Serialize)]
@@ -1160,12 +1161,10 @@ impl From<&LaneState> for LaneView {
 impl Status {
     fn from_snapshot(snapshot: &SolveSnapshot) -> Self {
         Self {
-            elapsed_seconds: snapshot.elapsed_ms as f64 / 1_000.0,
-            remaining_seconds: snapshot.remaining_ms as f64 / 1_000.0,
             objective_sense: snapshot.objective_sense,
             baseline: (&snapshot.baseline).into(),
             adaptive: (&snapshot.adaptive).into(),
-            snapshot: snapshot.clone(),
+            snapshot: snapshot.adaptive_status(),
         }
     }
 }
