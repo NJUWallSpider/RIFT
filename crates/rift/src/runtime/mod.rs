@@ -233,8 +233,7 @@ async fn probe_sandbox_inner(
     )?;
     #[cfg(test)]
     let (profile, network) = match fixture.as_ref() {
-        Some(SandboxFixture::OpenPackages) => ("open", "packages-only"),
-        Some(SandboxFixture::ResearchPackages) => ("research", "packages-only"),
+        Some(SandboxFixture::OpenPackages) => ("open", "off"),
         Some(SandboxFixture::Online) => ("performance", "on"),
         _ => ("research", "off"),
     };
@@ -622,7 +621,7 @@ pub async fn solve(
         model: None,
         effort: config.settings.adaptive.effort.clone(),
         backend_policy: config.settings.adaptive.backends.clone(),
-        network_policy: config.settings.adaptive.network,
+        network_policy: config.settings.adaptive.network.name().into(),
         trust_agent: config.settings.solver.trust_agent,
         prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
         environment: None,

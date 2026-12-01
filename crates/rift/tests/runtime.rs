@@ -134,6 +134,23 @@ fn solves_frozen_input_and_replays_the_same_verified_result() {
         0,
     );
     assert_eq!(solved, replayed);
+
+    let manifest_path = fixture.root().join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest["adaptive"]["network_policy"], "off");
+    manifest["adaptive"]["network_policy"] = "packages-only".into();
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let replayed = checked(
+        fixture
+            .rift()
+            .args(["replay", "--json"])
+            .arg(fixture.root())
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(solved, replayed);
 }
 
 #[test]

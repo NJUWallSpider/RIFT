@@ -97,14 +97,21 @@ impl FromStr for BackendPolicy {
 pub enum NetworkPolicy {
     #[default]
     Off,
-    PackagesOnly,
     On,
+}
+
+impl NetworkPolicy {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PackagePolicy {
-    Disabled,
     #[default]
     Offline,
     Online,

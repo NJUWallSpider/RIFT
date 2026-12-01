@@ -112,7 +112,8 @@ pub struct AdaptiveManifest {
     pub model: Option<String>,
     pub effort: String,
     pub backend_policy: crate::config::BackendPolicy,
-    pub network_policy: crate::config::NetworkPolicy,
+    // Historical manifests may record policies that are no longer configurable.
+    pub network_policy: String,
     pub trust_agent: bool,
     pub prompt_hash: String,
     #[serde(default)]

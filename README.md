@@ -250,7 +250,7 @@ rift config show
 | `open` | 已安装、获准的开源后端和库 | `off`、`offline` |
 | `performance` | 所有已安装、获授权的后端 | 继承配置，可显式开启联网 |
 
-`--agent-backends` 可接受 `baseline-only`、`open`、`all`，也可传逗号分隔的名单，如 `highs,scip`。`--network off` 和 `packages-only` 都关闭 Agent 工具的公网访问和 Web Search。`packages-only` 用于从冻结的软件包目录安装。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
+`--agent-backends` 可接受 `baseline-only`、`open`、`all`，也可传逗号分隔的名单，如 `highs,scip`。`--network off`（默认）关闭 Agent 工具的公网访问和 Web Search，`--network on` 启用两者。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
 
 > [!IMPORTANT]
 > macOS 上文件、网络和报告套接字受原生沙箱控制。按完整路径启动名单外的独立程序仍可能成功，因此后端名单标记为 `advisory`，无法作为严格对照实验的执行保证。在线会话的后端名单也会标记为 `advisory`。
@@ -259,7 +259,7 @@ rift config show
 
 RIFT 在 Adaptive 启动前用 uv 创建独立的 `.venv`，并从发行包中预装符合本次策略的 Python 工具。macOS 发行包适配系统 CPython 3.9，Ubuntu 24.04 发行包适配系统 CPython 3.12。Adaptive 收到已安装包及版本的清单，可以直接用 `python` 跑脚本，用 `uv pip list` 查看环境。
 
-`--packages disabled` 提供只有标准库的环境。`--packages offline` 使用哈希校验过的本地包目录，`rift package install` 可从该目录重装包。`--packages online` 配合 `--network on` 时，Agent 可用 `uv pip install` 在线取包。
+`--packages offline`（默认）使用哈希校验过的本地包目录，`rift package install` 可从该目录重装包。`--packages online` 配合 `--network on` 时，Agent 可用 `uv pip install` 在线取包。
 
 若需要自备 wheel，在宿主机的对应 Python 环境中下载并生成索引，再启动求解。
 

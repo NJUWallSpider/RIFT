@@ -60,7 +60,6 @@ jobs:
           mkdir "$RUNNER_TEMP/rift-wheel-test"
           cd "$RUNNER_TEMP/rift-wheel-test"
           python_tag=$(/usr/bin/python3 -c "import sys; print('cp%d%d' % sys.version_info[:2])")
-          export RIFT_PACKAGE_POLICY=offline
           export RIFT_PACKAGE_REPOSITORY="$release/share/rift/wheelhouse/$python_tag"
           test -f "$RIFT_PACKAGE_REPOSITORY/packages.lock"
           PATH=/usr/bin:/bin "$release/bin/rift" package install ortools

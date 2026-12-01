@@ -140,9 +140,6 @@ pub async fn install(name: &str) -> Result<()> {
         valid_name(name),
         "package names use lowercase ASCII letters, numbers and dashes"
     );
-    let policy = std::env::var("RIFT_PACKAGE_POLICY")
-        .context("package installation is scoped to an adaptive workspace")?;
-    ensure!(policy != "disabled", "package installation is disabled");
     let repo = PathBuf::from(
         std::env::var_os("RIFT_PACKAGE_REPOSITORY")
             .context("this session has no frozen package catalog")?,

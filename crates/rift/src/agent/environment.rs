@@ -620,26 +620,12 @@ fn install_wheelhouse(
     environment: &mut BTreeMap<String, String>,
     cancel: &CancellationToken,
 ) -> Result<Option<Wheelhouse>> {
-    let packages = config.settings.adaptive.packages;
-    environment.insert(
-        "RIFT_PACKAGE_POLICY".into(),
-        match packages {
-            PackagePolicy::Disabled => "disabled",
-            PackagePolicy::Offline => "offline",
-            PackagePolicy::Online => "online",
-        }
-        .into(),
-    );
-    if packages == PackagePolicy::Disabled
-        || config.settings.adaptive.network != NetworkPolicy::On
-        || packages == PackagePolicy::Offline
+    if config.settings.adaptive.network == NetworkPolicy::Off
+        || config.settings.adaptive.packages == PackagePolicy::Offline
     {
         environment.insert("PIP_NO_INDEX".into(), "1".into());
         environment.insert("UV_OFFLINE".into(), "1".into());
         environment.insert("UV_NO_INDEX".into(), "1".into());
-    }
-    if packages == PackagePolicy::Disabled {
-        return Ok(None);
     }
     let candidate = match std::env::var_os("RIFT_WHEELHOUSE") {
         Some(path) => PathBuf::from(path),
