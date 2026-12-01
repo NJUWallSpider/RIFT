@@ -6,3 +6,5 @@ HiGHS project: https://github.com/ERGO-Code/HiGHS
 Rust dependency versions: Cargo.lock
 Generated App Server schemas depend on Codex CLI 0.172.0 (Apache-2.0).
 The objc2 framework bindings use the upstream MIT notice from madsmtm/objc2.
+The bundled uv executable is distributed under MIT OR Apache-2.0. Its wheel
+checksum, license texts, and SBOM are in share/rift/uv/.

@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+from zipfile import ZipFile
 
 
 def sha256(path):
@@ -50,11 +51,27 @@ def fetch(wheel, cache):
     raise AssertionError("unreachable")
 
 
+def stage_uv(entry, cache, bin_dir, notices):
+    wheel = fetch(entry, cache)
+    name, version, _ = wheel.name.split("-", 2)
+    dist = f"{name}-{version}"
+    notices.mkdir(parents=True, exist_ok=True)
+    with ZipFile(wheel) as archive:
+        executable = bin_dir / "uv"
+        with archive.open(f"{dist}.data/scripts/uv") as source, executable.open("wb") as output:
+            shutil.copyfileobj(source, output)
+        executable.chmod(0o755)
+        for member in ("licenses/LICENSE-APACHE", "licenses/LICENSE-MIT", "sboms/uv.cyclonedx.json"):
+            (notices / Path(member).name).write_bytes(archive.read(f"{dist}.dist-info/{member}"))
+    (notices / "pypi.sha256").write_text(f"{entry['sha256']}  {wheel.name}\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target")
     parser.add_argument("destination", type=Path)
     parser.add_argument("cache", type=Path)
+    parser.add_argument("--uv-bin-dir", type=Path)
     args = parser.parse_args()
     catalog = json.loads(Path(__file__).with_name("wheels.json").read_text())
     target = catalog["targets"][args.target]
@@ -68,6 +85,8 @@ def main():
     (directory / "pypi.sha256").write_text(
         "".join(f"{entry['sha256']}  {file.name}\n" for entry, file in zip(wheels, files))
     )
+    if args.uv_bin_dir is not None:
+        stage_uv(target["uv"], args.cache, args.uv_bin_dir, args.destination.parent / "uv")
     print(directory)
 
 

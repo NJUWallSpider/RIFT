@@ -48,7 +48,7 @@ mkdir -p "$source_dir"
 COPYFILE_DISABLE=1 tar -C "$highs" --exclude=.git --exclude=.DS_Store --exclude=build --exclude=_build -cf - . |
     tar -xf - -C "$source_dir"
 wheel_cache=${RIFT_WHEEL_CACHE:-"$build_root/rift-wheel-cache"}
-wheelhouse=$(python3 scripts/prepare-wheelhouse.py "$host" "$stage/share/rift/wheelhouse" "$wheel_cache")
+wheelhouse=$(python3 scripts/prepare-wheelhouse.py "$host" "$stage/share/rift/wheelhouse" "$wheel_cache" --uv-bin-dir "$stage/bin")
 "$stage/bin/rift" package index "$wheelhouse" > "$wheelhouse/packages.lock"
 cp -R prompts schemas "$stage/"
 cp LICENSE THIRD_PARTY_NOTICES README.md "$stage/"
@@ -59,6 +59,7 @@ bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
     python3 scripts/third-party-notices.py "$stage" "$highs"
 env -u RIFT_HIGHS_LIBRARY -u HIGHS_HOME "$stage/bin/rift-worker-highs" --probe
 env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$stage/bin/highs" --version
+"$stage/bin/uv" --version
 COPYFILE_DISABLE=1 tar -czf "$temporary/$name.tar.gz" -C "$temporary" "$name"
 mv "$temporary/$name.tar.gz" "dist/$name.tar.gz"
 printf '%s\n' "$PWD/dist/$name.tar.gz"

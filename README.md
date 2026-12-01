@@ -32,7 +32,7 @@ export PATH="$HOME/.local/opt/$rift_release/bin:$PATH"
 rift --version
 ```
 
-应看到 `rift 0.1.0`。整个解压目录就是安装目录，请一起保留 `bin/`、`lib/` 和 `share/`。包内含 HiGHS 1.15.1、HiGHS Worker 和离线 Python 包，日常使用无需 Rust 或额外安装 HiGHS。
+应看到 `rift 0.1.0`。整个解压目录就是安装目录，请一起保留 `bin/`、`lib/` 和 `share/`。包内含 HiGHS 1.15.1、HiGHS Worker、uv 和离线 Python 包，日常使用无需 Rust 或额外安装 HiGHS。Adaptive 使用 `/usr/bin/python3` 创建环境，macOS 可通过 `xcode-select --install` 安装对应工具，Ubuntu 可安装 `python3`。
 
 ### 2. 安装 Codex CLI
 
@@ -257,7 +257,9 @@ rift config show
 
 `--highs-source` 为 Agent 提供一份只读 HiGHS 源码。它可以把源码复制到工作区编译，该次会话的 Baseline 继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。
 
-发行包包含 macOS 系统 CPython 3.9 和 Ubuntu 24.04 系统 CPython 3.12 各自对应的离线 wheel 目录。使用 `--packages offline` 时，Agent 可在会话内执行 `rift package install networkx`，RIFT 会校验 wheel 哈希并从获批准的目录安装依赖。`--packages disabled` 关闭这项安装能力。`--packages online` 配合 `--network on` 时可让 Python 工具在线取包，`rift package install` 本身仍使用冻结目录。
+RIFT 在 Adaptive 启动前用 uv 创建独立的 `.venv`，并从发行包中预装符合本次策略的 Python 工具。macOS 发行包适配系统 CPython 3.9，Ubuntu 24.04 发行包适配系统 CPython 3.12。Adaptive 收到已安装包及版本的清单，可以直接用 `python` 跑脚本，用 `uv pip list` 查看环境。
+
+`--packages disabled` 提供只有标准库的环境。`--packages offline` 使用哈希校验过的本地包目录，`rift package install` 可从该目录重装包。`--packages online` 配合 `--network on` 时，Agent 可用 `uv pip install` 在线取包。
 
 若需要自备 wheel，在宿主机的对应 Python 环境中下载并生成索引，再启动求解。
 
@@ -353,6 +355,8 @@ bash scripts/package.sh "$rift_sources/HiGHS"
 报告问题时，可附 `rift --version`、`rift doctor` 的相关行、系统架构、实际命令和一份可公开的最小 MPS。分享日志前请检查模型内容及凭据。
 
 ## 开发与测试
+
+从源码运行 Adaptive 或执行运行时集成测试时，PATH 中需要有 uv。发行包内置 uv 0.11.23。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 cargo fmt --all -- --check

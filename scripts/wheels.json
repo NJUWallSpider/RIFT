@@ -48,6 +48,10 @@
   "targets": {
     "aarch64-apple-darwin": {
       "python": "cp39",
+      "uv": {
+        "url": "https://files.pythonhosted.org/packages/bf/88/042998975200a03d00321d3f922fa099ed7766883d129f4c2ae89f2fe476/uv-0.11.23-py3-none-macosx_11_0_arm64.whl",
+        "sha256": "03fbb0a1c7b6d15e96778bdd79e8d1826c6259fea17fc13337fb0744136953f2"
+      },
       "wheels": [
         {
           "url": "https://files.pythonhosted.org/packages/72/1d/098d11d368a986341ebb7a4c9c333f163cd06c092232ece51ee4b1e83cd5/highspy-1.15.1-cp39-cp39-macosx_11_0_arm64.whl",
@@ -89,6 +93,10 @@
     },
     "x86_64-unknown-linux-gnu": {
       "python": "cp312",
+      "uv": {
+        "url": "https://files.pythonhosted.org/packages/a5/ac/0546359a30b1a2f110a43e4271c94f4ebdc3ae6c8bcadc8d1fcdbc11ad57/uv-0.11.23-py3-none-musllinux_1_1_x86_64.whl",
+        "sha256": "d62410e5f60a961cfda00ead8a1cc5fd37d052afda021099e488e90c15419beb"
+      },
       "wheels": [
         {
           "url": "https://files.pythonhosted.org/packages/82/6b/18bec60d8585df860b8d33d310e99e7893eaabe3c8e9ebfa7e387ba9d2a4/highspy-1.15.1-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",

@@ -179,6 +179,18 @@ fn serve(
                         .context("initial prompt")?;
                     let context = prompt.rsplit_once("\n{").context("initial context")?.1;
                     let context: Value = serde_json::from_str(&format!("{{{context}"))?;
+                    let python = &context["python_environment"];
+                    ensure!(
+                        python["python"]
+                            .as_str()
+                            .is_some_and(|path| path.ends_with("/.venv/bin/python"))
+                            && python["uv"]
+                                .as_str()
+                                .is_some_and(|path| path.ends_with("/tools/bin/uv"))
+                            && python["packages"].is_object()
+                            && context.get("wheelhouse_path").is_none(),
+                        "expected the prepared Python environment in the initial prompt"
+                    );
                     let path = PathBuf::from(
                         context["report_command"]
                             .as_str()

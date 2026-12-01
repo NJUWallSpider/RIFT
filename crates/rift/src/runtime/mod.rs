@@ -463,6 +463,7 @@ async fn probe_research_packages(
             &[
                 "-ec",
                 r#"
+python -c 'import highspy, numpy; from importlib.util import find_spec; assert find_spec("pyscipopt") is None; assert find_spec("ortools") is None'
 for name in pyscipopt ortools; do
     if rift package install "$name" > package.log 2>&1; then
         printf '%s was installed despite the research profile\n' "$name" >&2
@@ -483,31 +484,21 @@ async fn probe_open_packages(
     environment: &Environment,
     client: &crate::agent::codex::Client,
 ) -> Result<()> {
-    for name in [
-        "scipy",
-        "numba",
-        "sympy",
-        "networkx",
-        "highspy",
-        "pyscipopt",
-        "ortools",
-    ] {
-        environment
-            .probe_command_until(
-                client,
-                &environment.report,
-                &["package", "install", name],
-                true,
-                180_000,
-            )
-            .await?;
-        eprintln!("Installed {name} in the offline sandbox");
-    }
     environment
         .probe_command_until(
             client,
-            Path::new("/usr/bin/python3"),
-            &["-c", include_str!("../../tests/offline_toolkit.py")],
+            Path::new("/bin/sh"),
+            &[
+                "-ec",
+                r#"
+python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
+uv pip list | grep -F highspy
+python -c "$1"
+rift package install networkx
+"#,
+                "offline-toolkit",
+                include_str!("../../tests/offline_toolkit.py"),
+            ],
             true,
             120_000,
         )
@@ -586,10 +577,10 @@ cmake --build build
     environment
         .probe_command(
             client,
-            Path::new("/usr/bin/python3"),
+            Path::new("/bin/sh"),
             &[
-                "-c",
-                "import networkx; assert networkx.path_graph(3).number_of_nodes() == 3",
+                "-ec",
+                "python -c 'import networkx; assert networkx.path_graph(3).number_of_nodes() == 3'",
             ],
             true,
         )

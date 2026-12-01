@@ -23,12 +23,18 @@ struct Catalog {
     wheel: Vec<Wheel>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Wheel {
-    name: String,
-    file: String,
+pub(crate) struct Wheel {
+    pub name: String,
+    pub file: String,
     blake3: String,
+}
+
+impl Wheel {
+    pub(crate) fn version(&self) -> &str {
+        self.file.split('-').nth(1).expect("catalog wheel version")
+    }
 }
 
 pub fn index(directory: &Path) -> Result<String> {
@@ -63,13 +69,13 @@ pub fn index(directory: &Path) -> Result<String> {
     Ok(toml::to_string_pretty(&Catalog { wheel: wheels })?)
 }
 
-pub fn freeze(
+pub(crate) fn freeze(
     source: &Path,
     target: &Path,
     policy: &BackendPolicy,
     baseline: Backend,
     cancel: &CancellationToken,
-) -> Result<String> {
+) -> Result<(String, Vec<Wheel>)> {
     let catalog: Catalog = toml::from_str(&fs::read_to_string(source.join("packages.lock"))?)
         .context("read frozen package catalog")?;
     fs::create_dir(target)?;
@@ -116,13 +122,17 @@ pub fn freeze(
         );
         installed.push(wheel);
     }
-    let text = toml::to_string_pretty(&Catalog { wheel: installed })?;
+    let catalog = Catalog { wheel: installed };
+    let text = toml::to_string_pretty(&catalog)?;
     fs::write(target.join("packages.lock"), &text)?;
     fs::set_permissions(
         target.join("packages.lock"),
         fs::Permissions::from_mode(0o400),
     )?;
-    Ok(blake3::hash(text.as_bytes()).to_hex().to_string())
+    Ok((
+        blake3::hash(text.as_bytes()).to_hex().to_string(),
+        catalog.wheel,
+    ))
 }
 
 pub async fn install(name: &str) -> Result<()> {
@@ -150,14 +160,39 @@ pub async fn install(name: &str) -> Result<()> {
         Ok(lock)
     })
     .await??;
-    let python = find_executable("python3", std::iter::empty()).context("Python is unavailable")?;
-    let mut command = Command::new(python);
-    command
-        .args(["-I", "-c", INSTALL])
-        .arg(links.path())
-        .arg(file)
-        .arg(pip.unwrap_or_default())
-        .env("PIP_CONFIG_FILE", "/dev/null");
+    let command = if let Some(python) = std::env::var_os("RIFT_PYTHON") {
+        let uv = find_executable("uv", std::iter::empty()).context("uv is unavailable")?;
+        let mut command = Command::new(uv);
+        command
+            .args([
+                "pip",
+                "install",
+                "--no-config",
+                "--no-cache",
+                "--offline",
+                "--no-index",
+                "--no-deps",
+                "--python",
+            ])
+            .arg(python)
+            .args(["--reinstall-package", name]);
+        // Restore missing packages from the same closed catalog as startup.
+        for wheel in fs::read_dir(links.path())? {
+            command.arg(wheel?.path());
+        }
+        command
+    } else {
+        let python =
+            find_executable("python3", std::iter::empty()).context("Python is unavailable")?;
+        let mut command = Command::new(python);
+        command
+            .args(["-I", "-c", INSTALL])
+            .arg(links.path())
+            .arg(file)
+            .arg(pip.unwrap_or_default())
+            .env("PIP_CONFIG_FILE", "/dev/null");
+        command
+    };
     let mut process = ManagedProcess::spawn(command)?;
     ensure!(
         process.wait().await?.success(),

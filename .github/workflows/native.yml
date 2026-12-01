@@ -23,6 +23,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - name: Install uv for source tests
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.11.23'
+          enable-cache: false
       - name: Check compiler and test workspace
         run: |
           test "$(rustc -vV | awk '/^host: / { print $2 }')" = '${{ matrix.target }}'
@@ -79,13 +84,16 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
             ubuntu:24.04 /opt/rift/bin/highs --version
-          rift="$release/bin/rift"
+          docker build --tag rift-ci-sandbox - <<'DOCKERFILE'
+          FROM ubuntu:24.04
+          RUN apt-get update && apt-get install -y --no-install-recommends python3
+          DOCKERFILE
           docker run --rm --network none --cap-add SYS_ADMIN \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --mount "type=bind,src=$vendor,dst=/opt/codex,readonly" \
-            --mount "type=bind,src=$rift,dst=/usr/local/bin/rift,readonly" \
+            --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
             -e RIFT_CODEX_PATH=/opt/codex/bin/codex -e RIFT_DATA_DIR=/tmp/rift-ci \
-            ubuntu:24.04 rift doctor | tee "$RUNNER_TEMP/rift-doctor.txt"
+            rift-ci-sandbox /opt/rift/bin/rift doctor | tee "$RUNNER_TEMP/rift-doctor.txt"
           rg -F 'Filesystem     restricted sandbox available' "$RUNNER_TEMP/rift-doctor.txt"
           rg -F 'Network        offline policy available' "$RUNNER_TEMP/rift-doctor.txt"
           rg -F 'Executables    denied outside granted locations in probe' "$RUNNER_TEMP/rift-doctor.txt"

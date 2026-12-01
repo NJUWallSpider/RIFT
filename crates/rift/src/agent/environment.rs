@@ -45,6 +45,8 @@ pub struct Environment {
     pub allowed_backends: Vec<String>,
     pub highs_source: Option<HighsSource>,
     pub wheelhouse: Option<Wheelhouse>,
+    uv: PathBuf,
+    python: PathBuf,
     access: BTreeMap<String, &'static str>,
     environment: BTreeMap<String, String>,
     online: bool,
@@ -61,8 +63,9 @@ pub struct HighsSource {
 }
 
 pub struct Wheelhouse {
-    pub path: PathBuf,
+    path: PathBuf,
     pub hash: String,
+    wheels: Vec<crate::package::Wheel>,
 }
 
 impl Environment {
@@ -84,10 +87,12 @@ impl Environment {
             .and_then(Path::parent)
             .context("directory containing the test build of rift")?
             .join("rift");
-        fs::copy(executable, &report)?;
+        fs::copy(&executable, &report)?;
         fs::set_permissions(&report, Permissions::from_mode(0o500))?;
         let scratch = paths.workspace.join("tmp");
         fs::create_dir_all(&scratch)?;
+        let venv = paths.workspace.join(".venv");
+        let python = venv.join("bin/python");
 
         let mut access = BTreeMap::new();
         #[cfg(target_os = "macos")]
@@ -136,16 +141,24 @@ impl Environment {
         if cfg!(target_os = "macos") && Path::new("/Library/Developer/CommandLineTools").is_dir() {
             access.insert("/Library/Developer/CommandLineTools".into(), "read");
         }
+        let uv = install_uv(&bin, executable.parent(), &mut access)?;
         let mut environment = BTreeMap::from([
-            ("PATH".into(), format!("{}:/usr/bin:/bin", string(&bin)?)),
+            (
+                "PATH".into(),
+                format!("{}:{}/bin:/usr/bin:/bin", string(&bin)?, string(&venv)?),
+            ),
             ("TMPDIR".into(), string(&scratch)?),
             report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
+            ("RIFT_PYTHON".into(), string(&python)?),
             ("PYTHONNOUSERSITE".into(), "1".into()),
-            (
-                "PYTHONPATH".into(),
-                string(&paths.workspace.join(".rift-python"))?,
-            ),
+            ("VIRTUAL_ENV".into(), string(&venv)?),
+            ("UV_CACHE_DIR".into(), string(&scratch.join("uv-cache"))?),
+            ("UV_LINK_MODE".into(), "copy".into()),
+            ("UV_NO_CONFIG".into(), "1".into()),
+            ("UV_NO_ENV_FILE".into(), "1".into()),
+            ("UV_NO_PROJECT".into(), "1".into()),
+            ("UV_PYTHON_DOWNLOADS".into(), "never".into()),
             ("PIP_CONFIG_FILE".into(), "/dev/null".into()),
             ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
         ]);
@@ -179,6 +192,8 @@ impl Environment {
             allowed_backends,
             highs_source,
             wheelhouse,
+            uv,
+            python,
             access,
             environment,
             online: config.settings.adaptive.network == NetworkPolicy::On,
@@ -187,6 +202,72 @@ impl Environment {
             #[cfg(target_os = "linux")]
             root: paths.root.clone(),
         })
+    }
+
+    pub fn python_context(&self) -> Value {
+        let packages: BTreeMap<_, _> = self
+            .wheelhouse
+            .iter()
+            .flat_map(|catalog| &catalog.wheels)
+            .map(|wheel| (wheel.name.as_str(), wheel.version()))
+            .collect();
+        json!({"python": self.python, "uv": self.uv, "packages": packages})
+    }
+
+    async fn prepare_python(&self, client: &Client) -> Result<()> {
+        self.probe_command_until(
+            client,
+            &self.uv,
+            &[
+                "venv",
+                "--quiet",
+                "--offline",
+                "--python",
+                "/usr/bin/python3",
+                ".venv",
+            ],
+            true,
+            30_000,
+        )
+        .await
+        .context("create adaptive Python environment")?;
+
+        if let Some(catalog) = &self.wheelhouse
+            && !catalog.wheels.is_empty()
+        {
+            let paths = catalog
+                .wheels
+                .iter()
+                .map(|wheel| string(&catalog.path.join(&wheel.file)))
+                .collect::<Result<Vec<_>>>()?;
+            // The frozen catalog already includes dependencies. Installing exact
+            // wheel paths without resolving dependencies also excludes direct URLs.
+            let args: Vec<_> = [
+                "pip",
+                "install",
+                "--quiet",
+                "--no-cache",
+                "--offline",
+                "--no-index",
+                "--no-deps",
+            ]
+            .into_iter()
+            .chain(paths.iter().map(String::as_str))
+            .collect();
+            self.probe_command_until(client, &self.uv, &args, true, 120_000)
+                .await
+                .context("install approved Python tools")?;
+            self.probe_command_until(
+                client,
+                &self.uv,
+                &["pip", "check", "--quiet", "--offline"],
+                true,
+                30_000,
+            )
+            .await
+            .context("check approved Python dependencies")?;
+        }
+        Ok(())
     }
 
     pub fn command(&self, install: &Installation) -> Result<Command> {
@@ -305,6 +386,7 @@ impl Environment {
                     .await?;
             }
             self.probe(client, &["status", "--json"], true).await?;
+            self.prepare_python(client).await?;
             Ok(())
         }
         .await;
@@ -377,6 +459,21 @@ impl Environment {
         }
         Ok(())
     }
+}
+
+fn install_uv(
+    bin: &Path,
+    release_bin: Option<&Path>,
+    access: &mut BTreeMap<String, &'static str>,
+) -> Result<PathBuf> {
+    let (_, executable) = executable_candidates("uv", release_bin.map(Path::to_path_buf))
+        .into_iter()
+        .next()
+        .context("uv is unavailable; install uv or use the RIFT release")?;
+    let uv = bin.join("uv");
+    symlink(&executable, &uv)?;
+    access.insert(string(&executable)?, "read");
+    Ok(uv)
 }
 
 #[cfg(target_os = "macos")]
@@ -538,6 +635,8 @@ fn install_wheelhouse(
         || packages == PackagePolicy::Offline
     {
         environment.insert("PIP_NO_INDEX".into(), "1".into());
+        environment.insert("UV_OFFLINE".into(), "1".into());
+        environment.insert("UV_NO_INDEX".into(), "1".into());
     }
     if packages == PackagePolicy::Disabled {
         return Ok(None);
@@ -556,7 +655,7 @@ fn install_wheelhouse(
         }
     };
     let wheelhouse = tools.join("wheelhouse");
-    let hash = crate::package::freeze(
+    let (hash, wheels) = crate::package::freeze(
         &candidate,
         &wheelhouse,
         &config.settings.adaptive.backends,
@@ -568,6 +667,7 @@ fn install_wheelhouse(
     Ok(Some(Wheelhouse {
         path: wheelhouse,
         hash,
+        wheels,
     }))
 }
 
