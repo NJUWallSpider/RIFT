@@ -2,7 +2,7 @@ use crate::cli::{Format, SolveArgs};
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
 use directories::ProjectDirs;
-use rift_core::{bounds::Finite, claim::TrustPolicy};
+use rift_core::bounds::Finite;
 use serde::{Deserialize, Serialize};
 use std::{env, fmt, fs, path::PathBuf, str::FromStr, time::Duration};
 
@@ -144,7 +144,6 @@ pub struct SolverSettings {
     pub backend: Backend,
     pub time_limit: f64,
     pub relative_gap: f64,
-    pub trust_agent: bool,
 }
 
 impl Default for SolverSettings {
@@ -153,7 +152,6 @@ impl Default for SolverSettings {
             backend: Backend::Highs,
             time_limit: 3600.0,
             relative_gap: 1e-4,
-            trust_agent: true,
         }
     }
 }
@@ -235,7 +233,6 @@ pub struct SolveConfig {
     pub settings: Settings,
     pub budget: ResourceBudget,
     pub gap_limit: Finite,
-    pub trust_policy: TrustPolicy,
     pub output: Option<PathBuf>,
     pub format: Format,
 }
@@ -265,9 +262,6 @@ impl Settings {
         solver.backend = args.backend.unwrap_or(solver.backend);
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
         solver.relative_gap = args.relative_gap.unwrap_or(solver.relative_gap);
-        if args.trust_agent || args.no_trust_agent {
-            solver.trust_agent = args.trust_agent;
-        }
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
         self.adaptive.model = args.model.or(self.adaptive.model);
@@ -315,17 +309,11 @@ impl Settings {
             threads,
             token_limit: self.resources.token_limit,
         };
-        let trust_policy = if solver.trust_agent {
-            TrustPolicy::AgentTrusted
-        } else {
-            TrustPolicy::Conservative
-        };
         Ok(SolveConfig {
             mps: args.mps.context("provide an MPS model path")?,
             settings: self,
             budget,
             gap_limit,
-            trust_policy,
             output: args.output,
             format,
         })

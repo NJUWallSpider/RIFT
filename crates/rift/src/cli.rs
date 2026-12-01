@@ -135,10 +135,6 @@ pub struct SolveArgs {
     pub agent_backends: Option<BackendPolicy>,
     #[arg(long, value_enum)]
     pub network: Option<NetworkPolicy>,
-    #[arg(long, conflicts_with = "no_trust_agent")]
-    pub trust_agent: bool,
-    #[arg(long)]
-    pub no_trust_agent: bool,
     #[arg(long)]
     pub no_observer: bool,
     #[arg(long)]

@@ -112,7 +112,6 @@ pub struct AdaptiveManifest {
     pub backend_policy: crate::config::BackendPolicy,
     // Historical manifests may record policies that are no longer configurable.
     pub network_policy: String,
-    pub trust_agent: bool,
     pub prompt_hash: String,
     #[serde(default)]
     pub environment: Option<serde_json::Value>,
@@ -144,7 +143,6 @@ impl Manifest {
                 objective_sense: model.sense,
                 relative_gap_limit: config.gap_limit,
                 time_limit_ms: config.budget.time_limit.as_millis() as u64,
-                trust_policy: config.trust_policy,
                 tolerances: Tolerances::default(),
             },
             baseline,

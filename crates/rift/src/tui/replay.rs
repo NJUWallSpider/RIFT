@@ -69,10 +69,7 @@ pub fn run(root: &Path, mut speed: f64, from_event: Option<u64>) -> Result<()> {
         manifest
             .model_name
             .unwrap_or_else(|| manifest.session_id.to_string()),
-        format!(
-            "Replay · {} · {:?}",
-            manifest.baseline.name, manifest.controller.trust_policy
-        ),
+        format!("Replay · {}", manifest.baseline.name),
         manifest.controller.time_limit_ms,
         settings.ui.theme,
     );

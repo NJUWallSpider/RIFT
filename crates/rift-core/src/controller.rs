@@ -1,7 +1,7 @@
 use crate::{
     ArtifactId, ClaimId, EventId, SessionId,
     bounds::{Finite, Gap, relative_gap},
-    claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel, TrustPolicy},
+    claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
     event::{AgentKind, Event, EventEnvelope, Lane},
     result::SolveResult,
     state::{
@@ -99,7 +99,6 @@ impl Controller {
             session_id,
             model_id: config.model_id,
             objective_sense: config.objective_sense,
-            trust_policy: config.trust_policy,
             phase: SessionPhase::Preparing,
             baseline: LaneState::default(),
             adaptive: LaneState::default(),
@@ -610,7 +609,12 @@ impl Controller {
                 .values()
                 .filter(|record| {
                     record.source == Lane::Adaptive
-                        && record.claim.unchecked_math()
+                        && matches!(
+                            record.claim,
+                            Claim::DualBound { .. }
+                                | Claim::Optimal { .. }
+                                | Claim::Infeasible { .. }
+                        )
                         && matches!(
                             record.disposition,
                             ClaimDisposition::Accepted | ClaimDisposition::Pending
@@ -630,10 +634,8 @@ impl Controller {
             ));
         }
 
-        let trust_agent = self.config.trust_policy == TrustPolicy::AgentTrusted;
         let mut dual = self.baseline.dual;
-        if trust_agent
-            && let Some(candidate) = self.adaptive.dual
+        if let Some(candidate) = self.adaptive.dual
             && dual.is_none_or(|best| candidate.value > best.value)
         {
             dual = Some(candidate);
@@ -679,7 +681,7 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
-        let decision = self.decide(primal, dual, gap, trust_agent);
+        let decision = self.decide(primal, dual, gap);
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
@@ -690,7 +692,6 @@ impl Controller {
         primal: Option<Incumbent>,
         dual: Option<AcceptedBound>,
         gap: Gap,
-        trust_agent: bool,
     ) -> Option<Termination> {
         use TerminationReason as Reason;
         let at = self.snapshot.elapsed_ms.min(self.config.time_limit_ms);
@@ -705,11 +706,7 @@ impl Controller {
         {
             return Some(stop.clone());
         }
-        let infeasible = self.baseline.infeasible.or(if trust_agent {
-            self.adaptive.infeasible
-        } else {
-            None
-        });
+        let infeasible = self.baseline.infeasible.or(self.adaptive.infeasible);
         if let Some(claim) = infeasible {
             return Some(
                 Termination::new(Reason::Infeasible, at)

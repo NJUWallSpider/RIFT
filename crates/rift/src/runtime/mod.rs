@@ -224,7 +224,6 @@ pub async fn solve(
         effort: config.settings.adaptive.effort.clone(),
         backend_policy: config.settings.adaptive.backends.clone(),
         network_policy: config.settings.adaptive.network.name().into(),
-        trust_agent: config.settings.solver.trust_agent,
         prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
         environment: None,
     });
@@ -768,7 +767,6 @@ mod tests {
     use crate::{cli::Format, framing};
     use rift_core::{
         bounds::Finite,
-        claim::TrustPolicy,
         mps::parse,
         protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
         state::ControllerConfig,
@@ -787,7 +785,6 @@ mod tests {
                 objective_sense: model.sense,
                 relative_gap_limit: Finite::ZERO,
                 time_limit_ms: 5_000,
-                trust_policy: TrustPolicy::Conservative,
                 tolerances: Tolerances::default(),
             },
         )?;

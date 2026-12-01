@@ -96,14 +96,9 @@ impl App {
             .to_string_lossy()
             .into_owned();
         let environment = format!(
-            "{} · {:?} network · {}",
+            "{} · {:?} network",
             config.settings.solver.backend.name(),
             config.settings.adaptive.network,
-            if config.settings.solver.trust_agent {
-                "agent trusted"
-            } else {
-                "conservative"
-            },
         );
         Self::with_panels(
             model,

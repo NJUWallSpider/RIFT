@@ -83,8 +83,7 @@ BOUNDS
 ENDATA
 MPS
 
-rift solve first.mps --backend highs --time-limit 60 --threads 2 \
-  --no-trust-agent --no-tui \
+rift solve first.mps --backend highs --time-limit 60 --threads 2 --no-tui \
   --format json --output first-result.json
 ```
 
@@ -116,7 +115,7 @@ rift solve problem.mps --time-limit 600 --threads 4 --theme dark --language zh
 ```sh
 mkdir -p results
 
-rift solve problem.mps --agent-backends baseline-only --no-trust-agent --no-observer \
+rift solve problem.mps --agent-backends baseline-only --no-observer \
   --time-limit 600 --relative-gap 0.001 --threads 4 \
   --no-tui --format json --output results/run.json
 
@@ -134,7 +133,7 @@ rift solve problem.mps --no-tui --format jsonl \
 | `primal_source`、`dual_source`、`termination.trust` | 解、界和终止结论的来源及信任等级 |
 | `solution_artifact` | 最佳可行解相对于会话目录的路径，找到可行解时为 `artifacts/solutions/best.json` |
 
-控制器会检查所有候选解是否满足原 MPS 的变量界、整数条件和约束。默认采信 Agent 报告的对偶界和终止声明。设置 `--no-trust-agent` 会要求对偶界和数学终止结论得到 Baseline 支持，同时仍可采用独立核验通过的 Agent 可行解。v0.1 的独立核验覆盖可行性，结果中的 `optimality_independently_verified` 为 `false`。
+控制器会检查所有候选解是否满足原 MPS 的变量界、整数条件和约束。Agent 报告的对偶界和终止声明会被直接采信，与已核验可行解矛盾时会被撤销。v0.1 的独立核验只覆盖可行性。
 
 ### 找到会话、核验解、重放
 
@@ -181,7 +180,6 @@ rift benchmark summarize "$rift_session"
 backend = "highs"
 time_limit = 3600.0      # 秒
 relative_gap = 0.0001    # 0.01%
-trust_agent = true
 
 [adaptive]
 effort = "high"

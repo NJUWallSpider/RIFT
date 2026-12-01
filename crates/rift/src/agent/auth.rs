@@ -6,9 +6,9 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
-    fs::{DirBuilder, OpenOptions},
-    io::{self, IsTerminal, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    fs::DirBuilder,
+    io::{self, IsTerminal},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
     process::Stdio,
     time::Duration,
@@ -191,26 +191,6 @@ impl Installation {
         command.arg("logout");
         let mut process = ManagedProcess::spawn(command)?;
         ensure!(process.wait().await?.success(), "Codex logout failed");
-        Ok(())
-    }
-
-    pub fn announce_trust_policy(&self) -> Result<()> {
-        let file = self.home.join("agent-trust-notice");
-        match OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(file)
-        {
-            Ok(mut file) => {
-                eprintln!(
-                    "RIFT trusts agent-reported dual bounds and terminal claims by default. Use --no-trust-agent for conservative termination."
-                );
-                writeln!(file, "shown")?;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
         Ok(())
     }
 }

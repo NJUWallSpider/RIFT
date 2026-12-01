@@ -189,9 +189,6 @@ async fn solve(args: SolveArgs) -> Result<u8> {
     let worker = backend::Worker::probe(config.settings.solver.backend).await?;
     let codex = agent::auth::Installation::locate().await?;
     codex.require_login(config.settings.ui.enabled).await?;
-    if config.settings.solver.trust_agent {
-        codex.announce_trust_policy()?;
-    }
     let format = config.format;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));

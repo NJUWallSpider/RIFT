@@ -70,7 +70,6 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             relative_gap_limit: config.gap_limit,
             time_limit_ms: 10_000,
             tolerances: Tolerances::default(),
-            trust_policy: config.trust_policy,
         },
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());

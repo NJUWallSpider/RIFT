@@ -1,7 +1,7 @@
 use crate::{
     ArtifactId, ModelId, SCHEMA_VERSION, SessionId,
     bounds::{Finite, Gap},
-    claim::{TrustLevel, TrustPolicy},
+    claim::TrustLevel,
     event::{Lane, LaneExit},
     model::ObjectiveSense,
     state::{
@@ -28,8 +28,6 @@ pub struct SolveResult {
     pub dual_source: Option<Lane>,
     pub primal_trust: Option<TrustLevel>,
     pub dual_trust: Option<TrustLevel>,
-    pub optimality_independently_verified: bool,
-    pub trust_agent: bool,
     pub solution_artifact: Option<String>,
     pub solution_hash: Option<ArtifactId>,
     pub baseline: LaneResult,
@@ -85,8 +83,6 @@ impl SolveResult {
             dual_source: dual.map(|d| d.source),
             primal_trust: primal.map(|p| p.trust),
             dual_trust: dual.map(|d| d.trust),
-            optimality_independently_verified: false,
-            trust_agent: snapshot.trust_policy == TrustPolicy::AgentTrusted,
             solution_artifact: effective
                 .primal
                 .map(|_| "artifacts/solutions/best.json".into()),

@@ -9,14 +9,6 @@ pub enum TrustLevel {
     AgentReported,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrustPolicy {
-    #[default]
-    AgentTrusted,
-    Conservative,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimDisposition {
@@ -49,15 +41,6 @@ pub enum Claim {
     Retract {
         claim_id: ClaimId,
     },
-}
-
-impl Claim {
-    pub(crate) fn unchecked_math(&self) -> bool {
-        matches!(
-            self,
-            Self::DualBound { .. } | Self::Optimal { .. } | Self::Infeasible { .. }
-        )
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

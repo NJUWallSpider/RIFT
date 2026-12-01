@@ -428,7 +428,7 @@ mod tests {
         use clap::Parser;
         use ratatui::{Terminal, backend::TestBackend};
         use rift_core::{
-            ModelId, SessionId, claim::TrustPolicy, controller::Controller, model::ObjectiveSense,
+            ModelId, SessionId, controller::Controller, model::ObjectiveSense,
             state::ControllerConfig, verifier::Tolerances,
         };
         let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
@@ -442,7 +442,6 @@ mod tests {
             ControllerConfig {
                 model_id: ModelId::of(b"fixture"),
                 objective_sense: ObjectiveSense::Minimize,
-                trust_policy: TrustPolicy::default(),
                 relative_gap_limit: Finite::ZERO,
                 time_limit_ms: 10_000,
                 tolerances: Tolerances::default(),

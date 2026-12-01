@@ -281,7 +281,6 @@ impl Adaptive {
                 "version": source.version,
             })),
             "relative_gap": self.config.gap_limit,
-            "trust_policy": self.config.trust_policy,
         });
         let context_path = self.paths.input.join("context.md");
         let rendered = render_json(CONTEXT, "{{context_json}}", &context_json);

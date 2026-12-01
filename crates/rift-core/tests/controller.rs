@@ -2,7 +2,7 @@ use proptest::prelude::*;
 use rift_core::{
     ArtifactId, ClaimId, SessionId,
     bounds::{Bound, Finite, Gap, relative_gap},
-    claim::{Claim, ClaimDisposition, TrustLevel, TrustPolicy},
+    claim::{Claim, ClaimDisposition, TrustLevel},
     controller::{Controller, Effect, FeedbackKind},
     event::{Event, EventEnvelope, Lane, LaneExit, LaneExitKind},
     model::{Model, ObjectiveSense},
@@ -33,7 +33,7 @@ fn solved_bound(value: f64) -> Claim {
 }
 
 impl Run {
-    fn new(sense: ObjectiveSense, policy: TrustPolicy, gap: f64) -> Self {
+    fn new(sense: ObjectiveSense, gap: f64) -> Self {
         let sense = match sense {
             ObjectiveSense::Minimize => "MIN",
             ObjectiveSense::Maximize => "MAX",
@@ -46,7 +46,6 @@ impl Run {
             objective_sense: model.sense,
             relative_gap_limit: number(gap),
             time_limit_ms: 1_000,
-            trust_policy: policy,
             tolerances: Tolerances::default(),
         };
         let id = SessionId(uuid::Uuid::nil());
@@ -68,8 +67,8 @@ impl Run {
         run
     }
 
-    fn min(policy: TrustPolicy) -> Self {
-        Self::new(ObjectiveSense::Minimize, policy, 0.0)
+    fn min() -> Self {
+        Self::new(ObjectiveSense::Minimize, 0.0)
     }
 
     fn event(&mut self, event: Event) -> Vec<Effect> {
@@ -166,7 +165,7 @@ fn either_lane_can_complete_first_with_correct_provenance() {
         (Lane::Baseline, TrustLevel::SolverReported),
         (Lane::Adaptive, TrustLevel::AgentReported),
     ] {
-        let mut run = Run::min(TrustPolicy::AgentTrusted);
+        let mut run = Run::min();
         let primal = run.primal(lane, 8.0);
         let optimal = run.claim(
             lane,
@@ -182,22 +181,19 @@ fn either_lane_can_complete_first_with_correct_provenance() {
         assert_eq!(result.primal_trust, Some(TrustLevel::Verified));
         assert_eq!(result.dual_trust, Some(trust));
         assert_eq!(result.termination.supporting_claims, [primal, optimal]);
-        assert!(!result.optimality_independently_verified);
     }
 }
 
 #[test]
-fn combines_claims_in_both_directions_under_applicable_trust_policy() {
-    for policy in [TrustPolicy::AgentTrusted, TrustPolicy::Conservative] {
-        let mut run = Run::min(policy);
-        run.primal(Lane::Adaptive, 9.0);
-        run.claim(Lane::Baseline, solved_bound(9.0));
-        run.finish(TerminationReason::Optimal);
-        let result = run.controller.result().unwrap();
-        assert_eq!(result.primal_source, Some(Lane::Adaptive));
-        assert_eq!(result.dual_source, Some(Lane::Baseline));
-    }
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+fn combines_claims_in_both_directions() {
+    let mut run = Run::min();
+    run.primal(Lane::Adaptive, 9.0);
+    run.claim(Lane::Baseline, solved_bound(9.0));
+    run.finish(TerminationReason::Optimal);
+    let result = run.controller.result().unwrap();
+    assert_eq!(result.primal_source, Some(Lane::Adaptive));
+    assert_eq!(result.dual_source, Some(Lane::Baseline));
+    let mut run = Run::min();
     run.primal(Lane::Baseline, 9.0);
     run.claim(Lane::Adaptive, solved_bound(9.0));
     run.finish(TerminationReason::Optimal);
@@ -208,30 +204,8 @@ fn combines_claims_in_both_directions_under_applicable_trust_policy() {
 }
 
 #[test]
-fn conservative_mode_exposes_adaptive_reports_and_excludes_them_from_termination() {
-    let mut run = Run::min(TrustPolicy::Conservative);
-    run.claim(Lane::Adaptive, Claim::Infeasible { evidence: None });
-    assert!(!run.controller.can_commit());
-    let primal = run.primal(Lane::Baseline, 9.0);
-    run.claim(
-        Lane::Adaptive,
-        Claim::Optimal {
-            solution: primal,
-            bound: number(9.0),
-            evidence: None,
-        },
-    );
-    assert!(run.controller.snapshot().adaptive.dual.is_some());
-    assert!(run.controller.snapshot().effective.dual.is_none());
-    assert!(!run.controller.can_commit());
-    run.exit(Lane::Baseline, LaneExitKind::Completed);
-    run.exit(Lane::Adaptive, LaneExitKind::Completed);
-    run.finish(TerminationReason::Exhausted);
-}
-
-#[test]
 fn objective_direction_and_central_gap_are_consistent() {
-    let mut run = Run::new(ObjectiveSense::Maximize, TrustPolicy::AgentTrusted, 0.02);
+    let mut run = Run::new(ObjectiveSense::Maximize, 0.02);
     run.primal(Lane::Baseline, 99.0);
     run.claim(Lane::Baseline, solved_bound(104.0));
     run.primal(Lane::Adaptive, 100.0);
@@ -246,7 +220,7 @@ fn objective_direction_and_central_gap_are_consistent() {
 
 #[test]
 fn conflicting_agent_bounds_are_revoked_and_verified_solutions_remain() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let primal = run.primal(Lane::Adaptive, 100.0);
     run.claim(Lane::Baseline, solved_bound(80.0));
     let weak = run.claim(Lane::Adaptive, solved_bound(90.0));
@@ -279,7 +253,7 @@ fn conflicting_agent_bounds_are_revoked_and_verified_solutions_remain() {
 
 #[test]
 fn pending_solution_can_refute_infeasible_before_commit() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let (_, verification) = run.pending_primal(Lane::Baseline, 100.0);
     let infeasible = run.claim(Lane::Adaptive, Claim::Infeasible { evidence: None });
     assert_eq!(
@@ -304,7 +278,7 @@ fn pending_solution_can_refute_infeasible_before_commit() {
 
 #[test]
 fn pending_optimal_only_becomes_accepted_after_its_solution() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let (solution, verification) = run.pending_primal(Lane::Adaptive, 7.0);
     let optimal = run.claim(
         Lane::Adaptive,
@@ -325,7 +299,7 @@ fn pending_optimal_only_becomes_accepted_after_its_solution() {
 
 #[test]
 fn better_queued_solution_refutes_an_adaptive_optimal() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let (better, verification) = run.pending_primal(Lane::Baseline, 10.0);
     let solution = run.primal(Lane::Adaptive, 11.0);
     let optimal = run.claim(
@@ -358,7 +332,7 @@ fn better_queued_solution_refutes_an_adaptive_optimal() {
 #[test]
 fn conflicts_with_verified_solutions_are_explicit_even_for_baseline() {
     for contradiction in [solved_bound(101.0), Claim::Infeasible { evidence: None }] {
-        let mut run = Run::min(TrustPolicy::Conservative);
+        let mut run = Run::min();
         let solution = run.primal(Lane::Adaptive, 100.0);
         let conflict = run.claim(Lane::Baseline, contradiction);
         run.finish(TerminationReason::Inconsistent);
@@ -371,7 +345,7 @@ fn conflicts_with_verified_solutions_are_explicit_even_for_baseline() {
 
 #[test]
 fn small_crossings_are_clamped_and_audited() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     run.primal(Lane::Baseline, 100.0);
     let dual = run.claim(Lane::Baseline, solved_bound(100.0 + 1e-9));
     assert!(run.journal.last().unwrap().1.iter().any(|effect| matches!(
@@ -382,7 +356,7 @@ fn small_crossings_are_clamped_and_audited() {
 
 #[test]
 fn retraction_restores_older_bounds_and_invalidates_dependent_optimality() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let older = run.claim(Lane::Adaptive, solved_bound(90.0));
     let latest = run.claim(Lane::Adaptive, solved_bound(92.0));
     run.claim(Lane::Adaptive, Claim::Retract { claim_id: latest });
@@ -414,7 +388,7 @@ fn retraction_restores_older_bounds_and_invalidates_dependent_optimality() {
 
 #[test]
 fn baseline_channel_cannot_use_adaptive_solution_or_be_retracted_by_agent() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let primal = run.primal(Lane::Adaptive, 100.0);
     let optimal = run.claim(
         Lane::Baseline,
@@ -444,13 +418,13 @@ fn crash_of_one_lane_allows_the_other_to_solve_or_both_to_exhaust() {
         (Lane::Baseline, Lane::Adaptive),
         (Lane::Adaptive, Lane::Baseline),
     ] {
-        let mut run = Run::min(TrustPolicy::AgentTrusted);
+        let mut run = Run::min();
         run.exit(loser, LaneExitKind::Failed);
         assert!(!run.controller.can_commit());
         run.claim(winner, Claim::Infeasible { evidence: None });
         run.finish(TerminationReason::Infeasible);
     }
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     run.exit(Lane::Baseline, LaneExitKind::Failed);
     run.exit(Lane::Adaptive, LaneExitKind::Completed);
     run.finish(TerminationReason::Exhausted);
@@ -458,7 +432,7 @@ fn crash_of_one_lane_allows_the_other_to_solve_or_both_to_exhaust() {
 
 #[test]
 fn deadline_discards_unfinished_verifications_and_late_claims() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let (primal, verification) = run.pending_primal(Lane::Baseline, 100.0);
     run.claim(Lane::Baseline, solved_bound(100.0));
     run.elapsed = run.config.time_limit_ms;
@@ -476,7 +450,7 @@ fn deadline_discards_unfinished_verifications_and_late_claims() {
 
 #[test]
 fn cancellation_closes_math_and_preserves_prior_artifacts() {
-    let mut run = Run::min(TrustPolicy::AgentTrusted);
+    let mut run = Run::min();
     let earlier = run.primal(Lane::Adaptive, 17.0);
     run.event(Event::CancellationRequested);
     run.event(Event::CommitDecision);
@@ -500,12 +474,10 @@ proptest! {
     #[test]
     fn replay_and_accepted_claim_invariants(
         operations in prop::collection::vec((0u8..8, -6i32..7, any::<bool>()), 0..45),
-        trust_agent in any::<bool>(),
         maximize in any::<bool>(),
     ) {
-        let policy = if trust_agent { TrustPolicy::AgentTrusted } else { TrustPolicy::Conservative };
         let sense = if maximize { ObjectiveSense::Maximize } else { ObjectiveSense::Minimize };
-        let mut run = Run::new(sense, policy, 0.0);
+        let mut run = Run::new(sense, 0.0);
         for (kind, value, baseline) in operations {
             let lane = if baseline { Lane::Baseline } else { Lane::Adaptive };
             match kind {

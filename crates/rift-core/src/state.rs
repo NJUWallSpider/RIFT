@@ -1,7 +1,7 @@
 use crate::{
     ClaimId, EventId, ModelId, SessionId,
     bounds::{Finite, Gap},
-    claim::{TrustLevel, TrustPolicy},
+    claim::TrustLevel,
     event::{Lane, LaneExit, LaneExitKind, TokenUsage},
     model::ObjectiveSense,
     verifier::{Tolerances, VerifiedSolution},
@@ -14,7 +14,6 @@ pub struct ControllerConfig {
     pub objective_sense: ObjectiveSense,
     pub relative_gap_limit: Finite,
     pub time_limit_ms: u64,
-    pub trust_policy: TrustPolicy,
     pub tolerances: Tolerances,
 }
 
@@ -86,8 +85,7 @@ pub struct Conclusion {
     pub trust: TrustLevel,
 }
 
-/// Outward-facing lane state in original objective units. Adaptive math is shown
-/// here even when the conservative policy excludes it from effective bounds.
+/// Outward-facing lane state in original objective units.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LaneState {
     pub status: LaneStatus,
@@ -169,7 +167,6 @@ pub struct SolveSnapshot {
     pub session_id: SessionId,
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
-    pub trust_policy: TrustPolicy,
     pub phase: SessionPhase,
     pub baseline: LaneState,
     pub adaptive: LaneState,
@@ -195,7 +192,6 @@ pub struct AdaptiveStatus {
     pub session_id: SessionId,
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
-    pub trust_policy: TrustPolicy,
     pub phase: SessionPhase,
     pub baseline: LaneState,
     pub adaptive: LaneState,
@@ -211,7 +207,6 @@ impl SolveSnapshot {
             session_id: self.session_id,
             model_id: self.model_id,
             objective_sense: self.objective_sense,
-            trust_policy: self.trust_policy,
             phase: self.phase,
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),

@@ -365,18 +365,17 @@ fn configuration_file_is_overridden_by_explicit_flags() {
     let fixture = Fixture::new();
     fs::write(
         fixture.temp.path().join("config.toml"),
-        "[solver]\nbackend = \"copt\"\ntrust_agent = false\n",
+        "[solver]\nbackend = \"copt\"\n",
     )
     .unwrap();
     let solved = checked(
         fixture
             .solve("", 5.0, true, "json")
-            .args(["--backend", "highs", "--trust-agent"])
+            .args(["--backend", "highs"])
             .output()
             .unwrap(),
         0,
     );
-    assert!(solved.trust_agent);
     assert_eq!(solved.baseline.backend.as_deref(), Some("highs"));
 }
 

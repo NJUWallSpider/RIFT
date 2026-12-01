@@ -6,8 +6,8 @@
   "required": [
     "schema_version", "session_id", "model_id", "status", "termination", "elapsed_seconds",
     "cleanup_seconds", "objective_sense", "primal_bound", "dual_bound", "relative_gap", "gap",
-    "primal_source", "dual_source", "primal_trust", "dual_trust", "optimality_independently_verified",
-    "trust_agent", "solution_artifact", "solution_hash", "baseline", "adaptive", "statistics"
+    "primal_source", "dual_source", "primal_trust", "dual_trust",
+    "solution_artifact", "solution_hash", "baseline", "adaptive", "statistics"
   ],
   "properties": {
     "schema_version": { "const": 1 },
@@ -45,8 +45,6 @@
     "dual_source": { "$ref": "#/$defs/source" },
     "primal_trust": { "$ref": "#/$defs/trust" },
     "dual_trust": { "$ref": "#/$defs/trust" },
-    "optimality_independently_verified": { "type": "boolean" },
-    "trust_agent": { "type": "boolean" },
     "solution_artifact": { "type": ["string", "null"] },
     "solution_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
     "baseline": { "$ref": "#/$defs/lane" },
