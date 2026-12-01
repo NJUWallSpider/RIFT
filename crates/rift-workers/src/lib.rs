@@ -25,6 +25,7 @@ use clap::Parser;
 use libloading::Library;
 use rift_core::{
     bounds::{Finite, ObjectiveSense},
+    dependencies,
     miplib::{self, Model, VariableKind},
     protocol::{PROTOCOL_VERSION, WorkerStatus},
 };
@@ -36,7 +37,7 @@ use std::{
     io,
     os::unix::ffi::OsStrExt,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -123,6 +124,12 @@ fn entry<B: NativeBackend>() -> Result<()> {
     rustix::stdio::dup2_stdout(io::stderr())?;
     let mut backend = B::open()?;
     let version = backend.version()?;
+    let expected = dependencies::version(B::NAME);
+    ensure!(
+        version == expected,
+        "RIFT requires {} {expected}, but the library reports {version}",
+        B::NAME
+    );
     if args.probe {
         let library_hash = library_hash(backend.solver_symbol())?;
         backend.probe()?;
@@ -316,51 +323,36 @@ pub(crate) fn c_string(pointer: *const c_char) -> Option<String> {
     }
 }
 
-pub(crate) fn library(
-    explicit: &str,
-    stem: &str,
-    vendor_home: &[&str],
-    additional: impl IntoIterator<Item = PathBuf>,
-) -> Result<Library> {
+pub(crate) fn library(backend: &str) -> Result<Library> {
     // SDKs are trusted, user-installed native code executing only in this worker.
-    if let Some(value) = env::var_os(explicit) {
+    let explicit = dependencies::library_override(backend);
+    let path = if let Some(value) = env::var_os(&explicit) {
         let path = PathBuf::from(value);
         ensure!(
             path.is_absolute(),
             "{explicit} must be an absolute library path"
         );
-        return unsafe { Library::new(&path) }.with_context(|| format!("load {}", path.display()));
-    }
-    let filename = if cfg!(target_os = "macos") {
-        format!("{stem}.dylib")
+        path
     } else {
-        format!("{stem}.so")
+        dependencies::library(backend).with_context(|| {
+            format!(
+                "{backend} {} is unavailable. Run rift setup --with {backend} or set {explicit}",
+                dependencies::version(backend)
+            )
+        })?
     };
-    let home = env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/lib"));
-    let bundled = env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|dir| dir.join("../lib")));
-    let installs = vendor_home
-        .iter()
-        .filter_map(|key| env::var_os(key).map(|root| PathBuf::from(root).join("lib")));
-    for dir in bundled
-        .into_iter()
-        .chain(installs)
-        .chain(home)
-        .chain([
-            PathBuf::from("/opt/homebrew/lib"),
-            PathBuf::from("/usr/local/lib"),
-        ])
-        .chain(additional)
-    {
-        let path = dir.join(&filename);
-        if path.is_file() {
-            return unsafe { Library::new(&path) }
-                .with_context(|| format!("load {}", path.display()));
+    let load = || unsafe {
+        #[cfg(target_os = "linux")]
+        if backend == "highs" {
+            use libloading::os::unix::{Library as UnixLibrary, RTLD_LAZY, RTLD_LOCAL};
+            // The Linux HiGHS build registers exit handlers in the shared library.
+            // Keep them mapped until the worker process has finished exiting.
+            return UnixLibrary::open(Some(&path), RTLD_LAZY | RTLD_LOCAL | libc::RTLD_NODELETE)
+                .map(Library::from);
         }
-    }
-    unsafe { Library::new(Path::new(&filename)) }
-        .with_context(|| format!("install {filename} or set {explicit}"))
+        Library::new(&path)
+    };
+    load().with_context(|| format!("load {}", path.display()))
 }
 
 macro_rules! api {

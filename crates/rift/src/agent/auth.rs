@@ -1,9 +1,9 @@
 use crate::{
-    backend::find_executable,
     config::data_dir,
     runtime::process::{ManagedProcess, capture},
 };
 use anyhow::{Context, Result, bail, ensure};
+use rift_core::dependencies;
 use std::{
     env,
     fs::DirBuilder,
@@ -14,9 +14,6 @@ use std::{
     time::Duration,
 };
 use tokio::{io::AsyncWriteExt, process::Command};
-
-/// Version of the generated App Server schema used in the protocol tests.
-pub const CODEX_VERSION: &str = "0.172.0";
 
 #[derive(Clone)]
 pub struct Installation {
@@ -48,9 +45,8 @@ impl Installation {
                 );
                 path
             }
-            None => {
-                find_executable("codex", std::iter::empty()).context("Codex CLI is unavailable")?
-            }
+            None => dependencies::executable("codex")
+                .context("Codex CLI is unavailable. Run rift setup")?,
         };
         #[cfg(target_os = "linux")]
         let executable = native_linux_executable(executable)?;
@@ -62,9 +58,10 @@ impl Installation {
             .trim()
             .strip_prefix("codex-cli ")
             .context("unrecognized Codex CLI version")?;
+        let expected = dependencies::version("codex");
         ensure!(
-            version == CODEX_VERSION,
-            "RIFT requires Codex CLI {CODEX_VERSION}; installed version is {version}"
+            version == expected,
+            "RIFT requires Codex CLI {expected}; installed version is {version}"
         );
         DirBuilder::new()
             .mode(0o700)

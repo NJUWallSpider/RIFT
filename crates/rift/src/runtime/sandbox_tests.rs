@@ -92,7 +92,9 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let socket = ReportSocket::bind()?;
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
-    let environment = Environment::adaptive(&paths, &config, model_id, socket.path(), &cancel)?;
+    let uv = crate::bootstrap::local_uv().await?;
+    let environment =
+        Environment::adaptive(&paths, &config, model_id, socket.path(), &uv, &cancel)?;
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
     let ipc = tokio::spawn(socket.serve(model_id, artifacts, sink, view, cancel.clone()));
     #[cfg(target_os = "linux")]
@@ -259,6 +261,7 @@ async fn probe_open_packages(
                 "-ec",
                 r#"
 python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
+highs --version | grep -F '1.16.0'
 uv pip list | grep -F highspy
 python -c "$1"
 "#,
@@ -353,7 +356,7 @@ async fn real_codex_enforces_filesystem_network_and_report_socket() -> Result<()
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-#[ignore = "requires Codex, Linux tools, the release wheelhouse and a harmless unapproved executable fixture"]
+#[ignore = "requires Codex, Linux tools, the locked wheel cache and a harmless unapproved executable fixture"]
 async fn real_codex_uses_only_granted_linux_tools() -> Result<()> {
     let fixture = std::env::var_os("RIFT_TEST_UNAPPROVED_TOOL")
         .context("set RIFT_TEST_UNAPPROVED_TOOL to the system fixture")?;
@@ -366,10 +369,10 @@ async fn real_codex_uses_only_granted_linux_tools() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned Codex binary, platform sandbox and the shipped wheelhouse"]
+#[ignore = "requires the pinned Codex binary, platform sandbox and the locked wheel cache"]
 async fn real_codex_installs_only_approved_offline_wheels() -> Result<()> {
     probe_sandbox_inner(Some(SandboxFixture::ResearchPackages)).await?;
-    eprintln!("The baseline-only backend policy rejected the SCIP and OR-Tools wheels");
+    eprintln!("The adaptive environment uses the locked HiGHS wheel");
     probe_sandbox_inner(Some(SandboxFixture::OpenPackages)).await?;
     Ok(())
 }
@@ -382,7 +385,7 @@ async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned Codex binary, C/C++ toolchain, CMake and the shipped HiGHS source"]
+#[ignore = "requires the pinned Codex binary, C/C++ toolchain, CMake and the locked HiGHS source"]
 async fn real_codex_builds_a_writable_copy_of_the_frozen_highs_source() -> Result<()> {
     probe_sandbox_inner(Some(SandboxFixture::HighsSource)).await?;
     Ok(())

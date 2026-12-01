@@ -16,10 +16,8 @@ jobs:
         include:
           - runner: macos-15
             target: aarch64-apple-darwin
-            highs-library: libhighs.dylib
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            highs-library: libhighs.so
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -31,7 +29,7 @@ jobs:
       - name: Install GMP headers on macOS
         if: runner.os == 'macOS'
         run: brew install gmp
-      - name: Install uv for source tests
+      - name: Install the required local uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: '0.11.23'
@@ -42,75 +40,74 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace --all-features
-      - name: Install pinned Codex CLI
-        run: |
-          npm install --prefix "$RUNNER_TEMP/rift-codex" --no-audit --no-fund '@openai/codex@0.172.0'
-          echo "$RUNNER_TEMP/rift-codex/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build release archive
-        run: |
-          git init "$RUNNER_TEMP/HiGHS"
-          git -C "$RUNNER_TEMP/HiGHS" fetch --depth=1 https://github.com/ERGO-Code/HiGHS.git 04024d701f79feb8e2f18bc3df0dffc04ef05088
-          git -C "$RUNNER_TEMP/HiGHS" checkout --detach FETCH_HEAD
-          bash scripts/package.sh "$RUNNER_TEMP/HiGHS"
-      - name: Test worker from extracted archive
+        run: bash scripts/package.sh
+      - name: Install locked dependencies from the release
         run: |
           mkdir "$RUNNER_TEMP/rift-package"
           tar -xzf dist/"rift-v0.1.0-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/rift-package"
           release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
-          RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR="$release/bin" \
-            RIFT_SOLCHECKER_PATH="$release/bin/rift-solchecker" \
-            cargo test --locked -p rift --test native -- --ignored --nocapture
-          RIFT_HIGHS_LIBRARY="$release/lib/${{ matrix.highs-library }}" \
-            RIFT_SOLCHECKER_PATH="$release/bin/rift-solchecker" \
-            cargo test --locked -p rift-workers --lib differential -- --ignored
-      - name: Check bundled HiGHS sources and offline wheel dependencies
+          test "$(find "$release/bin" -type f | wc -l)" -eq 6
+          test ! -e "$release/lib"
+          test ! -e "$release/share"
+          mkdir "$RUNNER_TEMP/empty-path"
+          if env PATH="$RUNNER_TEMP/empty-path" RIFT_DATA_DIR="$RUNNER_TEMP/missing-uv" \
+            "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
+            exit 1
+          fi
+          rg -F 'install uv 0.11.23 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
+          test ! -e "$RUNNER_TEMP/missing-uv"
+          export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
+          "$release/bin/rift"
+          dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
+          test ! -e "$dependencies/scip"
+          test ! -e "$dependencies/gurobi"
+          test ! -e "$dependencies/copt"
+          test ! -e "$dependencies/uv"
+          "$release/bin/rift" setup --with scip
+          "$release/bin/rift" doctor
+          echo "RIFT_DATA_DIR=$RIFT_DATA_DIR" >> "$GITHUB_ENV"
+          echo "RIFT_RELEASE=$release" >> "$GITHUB_ENV"
+          echo "RIFT_TEST_DEPS=$dependencies" >> "$GITHUB_ENV"
+      - name: Test packaged workers and checker
         run: |
-          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
-          test -f "$release/share/rift/highs-source/CMakeLists.txt"
+          export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
+          RIFT_TEST_BACKENDS=highs,scip RIFT_WORKER_DIR="$RIFT_RELEASE/bin" \
+            cargo test --locked -p rift --test native -- --ignored --nocapture
+          cargo test --locked -p rift-workers --lib --features scip differential -- --ignored
+      - name: Check offline Python dependencies
+        run: |
+          uv=$(command -v uv)
+          python="$RIFT_TEST_DEPS/python/bin/python3"
           mkdir "$RUNNER_TEMP/rift-wheel-test"
           cd "$RUNNER_TEMP/rift-wheel-test"
-          python_tag=$(/usr/bin/python3 -c "import sys; print('cp%d%d' % sys.version_info[:2])")
-          "$release/bin/uv" venv --quiet --offline --python /usr/bin/python3 .venv
-          "$release/bin/uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps \
-            "$release/share/rift/wheelhouse/$python_tag"/*.whl
-          "$release/bin/uv" pip check --quiet --python .venv/bin/python --offline
-          .venv/bin/python -c 'from ortools.sat.python import cp_model; import pandas; assert cp_model.CpModel()'
+          "$uv" venv --quiet --offline --python "$python" .venv
+          "$uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps \
+            "$RIFT_TEST_DEPS/wheelhouse/"*.whl
+          "$uv" pip check --quiet --python .venv/bin/python --offline
+          .venv/bin/python "$GITHUB_WORKSPACE/crates/rift/tests/offline_toolkit.py"
       - name: Probe macOS filesystem and network isolation
         if: runner.os == 'macOS'
         run: |
-          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
-          otool -l "$release/bin/highs" | rg -F '@loader_path/../lib'
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
-          RIFT_WHEELHOUSE="$release/share/rift/wheelhouse/cp39" \
-            cargo test --locked -p rift --bin rift real_codex_installs_only_approved_offline_wheels -- --ignored --nocapture
+          cargo test --locked -p rift --bin rift real_codex_installs_only_approved_offline_wheels -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
         if: runner.os == 'Linux'
         run: |
-          codex=$(find "$RUNNER_TEMP/rift-codex/node_modules" -path '*/vendor/x86_64-unknown-linux-musl/bin/codex' -type f -print -quit)
-          test -n "$codex"
-          vendor=$(dirname "$(dirname "$codex")")
-          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
-          docker run --rm --network none \
-            --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
-            ubuntu:24.04 /opt/rift/bin/highs --version
           cargo build --locked -p rift --bin rift
           probe=$(cargo test --locked -p rift --bin rift --no-run --message-format=json |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "rift") | .executable')
           test -x "$probe"
           build=$(dirname "$(dirname "$probe")")
-          docker build --tag rift-ci-sandbox - <<'DOCKERFILE'
-          FROM ubuntu:24.04
-          RUN apt-get update && apt-get install -y --no-install-recommends python3
-          DOCKERFILE
+          uv=$(realpath "$(command -v uv)")
           docker run --rm --network none --cap-add SYS_ADMIN \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --mount "type=bind,src=$vendor,dst=/opt/codex,readonly" \
-            --mount "type=bind,src=$release,dst=/opt/rift,readonly" \
+            --mount "type=bind,src=$RIFT_DATA_DIR,dst=/opt/rift-data,readonly" \
             --mount "type=bind,src=$build,dst=$build,readonly" \
-            -e RIFT_CODEX_PATH=/opt/codex/bin/codex -e RIFT_DATA_DIR=/tmp/rift-ci \
-            -e PATH=/opt/rift/bin:/usr/bin:/bin \
-            rift-ci-sandbox "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
+            --mount "type=bind,src=$uv,dst=/usr/local/bin/uv,readonly" \
+            -e RIFT_DATA_DIR=/opt/rift-data \
+            ubuntu:24.04 "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rift-${{ matrix.target }}

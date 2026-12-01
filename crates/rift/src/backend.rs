@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     ClaimId,
     claim::{Claim, ClaimDisposition},
+    dependencies,
     event::{Event, Lane, LaneExit, LaneExitKind},
     protocol::{PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
 };
@@ -101,6 +102,12 @@ impl Worker {
         ensure!(
             probe.protocol_version == PROTOCOL_VERSION,
             "incompatible worker protocol"
+        );
+        let expected = dependencies::version(backend.name());
+        ensure!(
+            crate::bootstrap::using_fixtures() || probe.version == expected,
+            "{name} reported {}, but RIFT requires {expected}",
+            probe.version
         );
         if let Some(hash) = &probe.library_hash {
             blake3::Hash::from_hex(hash).context("invalid native solver library hash")?;
@@ -221,6 +228,7 @@ async fn drive(
         .arg("--event-channel")
         .arg("stdout")
         .current_dir(&paths.baseline)
+        .env("RIFT_DATA_DIR", dependencies::data_dir()?)
         .env_remove("RIFT_MODEL_ID")
         .env_remove("RIFT_REPORT_SOCKET")
         .env_remove("RIFT_REPORT_MAILBOX")

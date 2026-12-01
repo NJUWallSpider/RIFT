@@ -8,7 +8,7 @@ use crate::{
     session::SessionPaths,
 };
 use anyhow::{Context, Result};
-use rift_core::ModelId;
+use rift_core::{ModelId, dependencies};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -48,6 +48,7 @@ pub struct Environment {
     pub wheelhouse: Option<Wheelhouse>,
     uv: PathBuf,
     python: PathBuf,
+    base_python: PathBuf,
     access: BTreeMap<String, &'static str>,
     environment: BTreeMap<String, String>,
     online: bool,
@@ -81,6 +82,7 @@ impl Environment {
         config: &SolveConfig,
         model: ModelId,
         socket: &Path,
+        uv: &Path,
         cancel: &CancellationToken,
     ) -> Result<Self> {
         let root = paths.root.join("tools");
@@ -148,7 +150,7 @@ impl Environment {
         if cfg!(target_os = "macos") && Path::new("/Library/Developer/CommandLineTools").is_dir() {
             access.insert("/Library/Developer/CommandLineTools".into(), "read");
         }
-        let uv = install_uv(&bin, executable.parent(), &mut access)?;
+        let (uv, base_python) = stage_python(&bin, uv, &mut access)?;
         let mut environment = BTreeMap::from([
             (
                 "PATH".into(),
@@ -177,7 +179,8 @@ impl Environment {
         ] {
             environment.insert(name.into(), config.budget.threads.to_string());
         }
-        let mut allowed_backends = install_solver_tools(config, &bin, &mut access)?;
+        let mut allowed_backends =
+            install_solver_tools(config, &bin, &mut access, &mut environment)?;
         let wheelhouse = install_wheelhouse(config, &root, &mut environment, cancel)?;
         let highs_source = prepare_source(paths, config, cancel)?;
         extend_backend_interfaces(
@@ -206,6 +209,7 @@ impl Environment {
             wheelhouse,
             uv,
             python,
+            base_python,
             access,
             environment,
             online: config.settings.adaptive.network == NetworkPolicy::On,
@@ -258,7 +262,7 @@ impl Environment {
                 "--quiet",
                 "--offline",
                 "--python",
-                "/usr/bin/python3",
+                &string(&self.base_python)?,
                 ".venv",
             ],
             true,
@@ -502,19 +506,23 @@ impl Environment {
     }
 }
 
-fn install_uv(
+fn stage_python(
     bin: &Path,
-    release_bin: Option<&Path>,
+    executable: &Path,
     access: &mut BTreeMap<String, &'static str>,
-) -> Result<PathBuf> {
-    let (_, executable) = executable_candidates("uv", release_bin.map(Path::to_path_buf))
-        .into_iter()
-        .next()
-        .context("uv is unavailable; install uv or use the RIFT release")?;
+) -> Result<(PathBuf, PathBuf)> {
+    let python = if crate::bootstrap::using_fixtures() {
+        PathBuf::from("/usr/bin/python3")
+    } else {
+        let prefix =
+            dependencies::installed("python").context("Python is unavailable. Run rift setup")?;
+        access.insert(string(&prefix.canonicalize()?)?, "read");
+        prefix.join("bin/python3").canonicalize()?
+    };
     let uv = bin.join("uv");
-    symlink(&executable, &uv)?;
-    access.insert(string(&executable)?, "read");
-    Ok(uv)
+    symlink(executable, &uv)?;
+    access.insert(string(executable)?, "read");
+    Ok((uv, python))
 }
 
 #[cfg(target_os = "macos")]
@@ -568,11 +576,12 @@ fn install_solver_tools(
     config: &SolveConfig,
     bin: &Path,
     access: &mut BTreeMap<String, &'static str>,
+    environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<AllowedBackend>> {
     let mut allowed = Vec::new();
-    let release_bin = std::env::current_exe()?.parent().map(Path::to_path_buf);
     for (backend, exe, key, prefix) in SOLVERS {
-        let library = std::env::var_os(format!("RIFT_{key}_LIBRARY")).map(PathBuf::from);
+        let managed = matches!(backend, "highs" | "scip" | "gurobi" | "copt");
+        let library = std::env::var_os(dependencies::library_override(backend)).map(PathBuf::from);
         let home = std::env::var_os(format!("{key}_HOME")).map(PathBuf::from);
         let preferred = [
             home.as_ref().map(|path| path.join("bin")),
@@ -580,7 +589,6 @@ fn install_solver_tools(
                 .as_ref()
                 .and_then(|path| path.parent()?.parent())
                 .map(|path| path.join("bin")),
-            release_bin.clone(),
         ];
         let executables = executable_candidates(
             exe,
@@ -596,7 +604,7 @@ fn install_solver_tools(
             .adaptive
             .backends
             .allows(backend, config.settings.solver.backend);
-        let permissions = if enabled { "read" } else { "deny" };
+        let permissions = if enabled && !managed { "read" } else { "deny" };
         let nearby_libraries = executables
             .iter()
             .filter_map(|(_, path)| Some(path.parent()?.parent()?.join("lib")));
@@ -623,14 +631,55 @@ fn install_solver_tools(
             access.insert(string(found)?, permissions);
             access.insert(string(resolved)?, permissions);
         }
-        if enabled && let Some((_, executable)) = executables.first() {
-            let staged = bin.join(exe);
-            symlink(executable, &staged)?;
-            allowed.push(AllowedBackend {
-                name: backend.into(),
-                interfaces: vec![staged.display().to_string()],
-            });
+        if !enabled {
+            continue;
         }
+        let staged = bin.join(exe);
+        if managed {
+            let archive = if backend == "highs" {
+                "highs-cli"
+            } else {
+                backend
+            };
+            let Some(executable) = dependencies::executable(archive) else {
+                continue;
+            };
+            let executable = executable.canonicalize()?;
+            let sdk = executable
+                .parent()
+                .and_then(Path::parent)
+                .context("solver SDK root")?;
+            access.insert(string(&executable)?, "read");
+            for directory in ["lib", "lib64"].map(|name| sdk.join(name)) {
+                if directory.is_dir() {
+                    let directory = directory.canonicalize()?;
+                    access.retain(|path, mode| {
+                        *mode != "deny" || !Path::new(path).starts_with(&directory)
+                    });
+                    access.insert(string(&directory)?, "read");
+                    set_solver_library_access(&directory, prefix, "read", access)?;
+                }
+            }
+            if cfg!(target_os = "macos") && backend == "gurobi" {
+                environment.insert("GUROBI_HOME".into(), string(sdk)?);
+                // The vendor executable embeds an absolute install name.
+                fs::write(
+                    &staged,
+                    "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$GUROBI_HOME/lib\"\nexec \"$GUROBI_HOME/bin/gurobi_cl\" \"$@\"\n",
+                )?;
+                fs::set_permissions(&staged, Permissions::from_mode(0o500))?;
+            } else {
+                symlink(executable, &staged)?;
+            }
+        } else if let Some((_, executable)) = executables.first() {
+            symlink(executable, &staged)?;
+        } else {
+            continue;
+        }
+        allowed.push(AllowedBackend {
+            name: backend.into(),
+            interfaces: vec![staged.display().to_string()],
+        });
     }
     Ok(allowed)
 }
@@ -655,18 +704,8 @@ fn extend_backend_interfaces(
     };
     if let Some(catalog) = wheelhouse {
         for wheel in &catalog.wheels {
-            match wheel.name.as_str() {
-                "highspy" => {
-                    add_interface("highs", format!("python:highspy ({})", wheel.version()))
-                }
-                "scipy" => add_interface("highs", format!("python:scipy ({})", wheel.version())),
-                "pyscipopt" => {
-                    add_interface("scip", format!("python:pyscipopt ({})", wheel.version()))
-                }
-                "ortools" => {
-                    add_interface("ortools", format!("python:ortools ({})", wheel.version()))
-                }
-                _ => {}
+            if wheel.name == "highspy" {
+                add_interface("highs", format!("python:highspy ({})", wheel.version()));
             }
         }
     }
@@ -715,19 +754,10 @@ fn install_wheelhouse(
         environment.insert("UV_OFFLINE".into(), "1".into());
         environment.insert("UV_NO_INDEX".into(), "1".into());
     }
-    let candidate = match std::env::var_os("RIFT_WHEELHOUSE") {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let path = crate::config::data_dir()?.join("wheelhouse");
-            if path.is_dir() {
-                path
-            } else if let Some(bundled) = bundled_wheelhouse(cancel)? {
-                bundled
-            } else {
-                return Ok(None);
-            }
-        }
-    };
+    if crate::bootstrap::using_fixtures() {
+        return Ok(None);
+    }
+    let candidate = dependencies::root()?.join("wheelhouse");
     let wheelhouse = tools.join("wheelhouse");
     let (hash, wheels) = crate::package::freeze(
         &candidate,
@@ -744,55 +774,23 @@ fn install_wheelhouse(
     }))
 }
 
-fn bundled_wheelhouse(cancel: &CancellationToken) -> Result<Option<PathBuf>> {
-    use std::{
-        process::Stdio,
-        time::{Duration, Instant},
-    };
-
-    let root = release_assets()?.join("wheelhouse");
-    if !root.is_dir() || !Path::new("/usr/bin/python3").is_file() {
-        return Ok(None);
-    }
-    let mut child = std::process::Command::new("/usr/bin/python3")
-        .args([
-            "-I",
-            "-S",
-            "-c",
-            "import sys; print('cp%d%d' % sys.version_info[:2])",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while child.try_wait()?.is_none() {
-        if cancel.is_cancelled() || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(None);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let output = child.wait_with_output()?;
-    let tag = String::from_utf8(output.stdout)?;
-    let directory = root.join(tag.trim());
-    Ok((output.status.success() && directory.is_dir()).then_some(directory))
-}
-
 fn prepare_source(
     paths: &SessionPaths,
     config: &SolveConfig,
     cancel: &CancellationToken,
 ) -> Result<Option<HighsSource>> {
-    let override_source = std::env::var_os("RIFT_HIGHS_SOURCE").map(PathBuf::from);
-    prepare_source_from(paths, config, override_source.as_deref(), cancel)
+    let source = if crate::bootstrap::using_fixtures() {
+        std::env::var_os("RIFT_TEST_HIGHS_SOURCE").map(PathBuf::from)
+    } else {
+        dependencies::installed("highs-source")
+    };
+    prepare_source_from(paths, config, source.as_deref(), cancel)
 }
 
 fn prepare_source_from(
     paths: &SessionPaths,
     config: &SolveConfig,
-    override_source: Option<&Path>,
+    source: Option<&Path>,
     cancel: &CancellationToken,
 ) -> Result<Option<HighsSource>> {
     if !config
@@ -803,15 +801,9 @@ fn prepare_source_from(
     {
         return Ok(None);
     }
-    let source = match override_source {
-        Some(path) => path.to_path_buf(),
-        None => release_assets()?.join("highs-source"),
-    };
-    anyhow::ensure!(
-        source.is_dir(),
-        "HiGHS source is unavailable at {}. Set RIFT_HIGHS_SOURCE to a source tree",
-        source.display()
-    );
+    let source = source
+        .filter(|path| path.is_dir())
+        .context("HiGHS source is unavailable. Run rift setup")?;
     let source = source.canonicalize()?;
     let target = paths.workspace.join("highs-source");
     anyhow::ensure!(
@@ -839,15 +831,6 @@ fn highs_version(source: &Path) -> Option<String> {
         parts.push(number.to_string());
     }
     Some(parts.join("."))
-}
-
-fn release_assets() -> Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let prefix = executable
-        .parent()
-        .and_then(Path::parent)
-        .context("find the RIFT installation prefix")?;
-    Ok(prefix.join("share/rift"))
 }
 
 fn copy_source(
@@ -949,7 +932,7 @@ mod tests {
         fs::create_dir(&source)?;
         fs::write(
             source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=15\nHIGHS_PATCH=1\n",
+            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
         )?;
         fs::write(source.join("CMakeLists.txt"), "project(HiGHS)\n")?;
         let mps = temp.path().join("m.mps");
@@ -969,7 +952,10 @@ mod tests {
         let prepared = prepare_source_from(&paths_open, &open_cfg, Some(&source), &cancel)?
             .context("expected highs source for the open backend policy")?;
         assert_eq!(prepared.path, paths_open.workspace.join("highs-source"));
-        assert_eq!(prepared.version.as_deref(), Some("1.15.1"));
+        assert_eq!(
+            prepared.version.as_deref(),
+            Some(dependencies::version("highs"))
+        );
         assert_ne!(
             fs::metadata(prepared.path.join("CMakeLists.txt"))?
                 .permissions()

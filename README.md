@@ -12,7 +12,7 @@ Adaptive 每次求解只发起一轮 Codex 任务，控制器可在该轮内发�
 
 ### 1. 解压 RIFT
 
-先用 `uname -m` 确认架构。RIFT v0.1 的原生 CI 目标是 macOS 15 和 Ubuntu 24.04。
+先用 `uname -m` 确认架构。以下发行包面向 Apple Silicon 上的 macOS 15 及以上版本，以及 Ubuntu 24.04 x86-64。
 
 | 平台 | `uname -m` | 压缩包 |
 | --- | --- | --- |
@@ -32,19 +32,23 @@ export PATH="$HOME/.local/opt/$rift_release/bin:$PATH"
 rift --version
 ```
 
-应看到 `rift 0.1.0`。整个解压目录就是安装目录，请一起保留 `bin/`、`lib/` 和 `share/`。包内含 HiGHS 1.15.1、HiGHS Worker、`rift-solchecker`、uv 和离线 Python 包。Checker 依赖系统 GMP，macOS 可用 `brew install gmp`，Ubuntu 可用 `sudo apt install libgmp10`。Adaptive 使用 `/usr/bin/python3` 创建环境，macOS 可通过 `xcode-select --install` 安装对应工具，Ubuntu 可安装 `python3`。
+应看到 `rift 0.1.0`。请保留整个解压目录。发行包包含 RIFT、MIPLIB Solution Checker、四个 Worker、提示词和协议文件。
 
-### 2. 安装 Codex CLI
+### 2. 一键安装运行依赖
 
-RIFT v0.1 固定使用 **Codex CLI 0.172.0**。已有这个版本可以跳过安装。以下命令将它装在当前用户目录，需先有 Node.js 和 `npm`。[Node.js 安装](https://nodejs.org/en/download)
+先安装 **uv 0.11.23** 并将它加入 `PATH`。可以运行 `uv --version` 检查版本。[`uv 0.11.23` 下载](https://github.com/astral-sh/uv/releases/tag/0.11.23)
+
+联网后执行 `rift` 或 `rift setup`。RIFT 先检查本机的 uv，再下载并校验 GMP 6.3.0、HiGHS 1.16.0、Codex CLI 0.172.0、CPython 3.12.16 和固定版本的 Adaptive Python 包。下载使用系统的 Bash、curl、tar 和 SHA-256 工具，校验通过后才写入缓存。
 
 ```sh
-npm install --prefix "$HOME/.local/share/rift-codex" --no-audit --no-fund @openai/codex@0.172.0
-export PATH="$HOME/.local/share/rift-codex/node_modules/.bin:$PATH"
-codex --version
+rift
+# 可选，同时安装三个额外求解器
+rift setup --with scip,gurobi,copt
 ```
 
-应看到 `codex-cli 0.172.0`。要让新终端也能找到这两个程序，把两个安装目录的实际 `bin` 路径加入 shell 启动文件，在 Zsh 通常是 `~/.zshrc`，在 Bash 通常是 `~/.bashrc`。也可用 `RIFT_CODEX_PATH` 指定 Codex 可执行文件的绝对路径。
+第一次直接运行 `rift solve` 也会安装该次求解所需的依赖。单独运行 `rift verify` 时只安装 GMP，`rift login` 只安装 Codex CLI。版本、下载地址和 SHA-256 都记录在发行包的 [dependencies.json](dependencies.json) 中。下载支持标准的 `HTTPS_PROXY` 环境变量。
+
+下载保存在 RIFT 数据目录的 `dependencies/` 下，按平台和版本锁存放。macOS 默认数据目录为 `~/Library/Application Support/rift`，Linux 默认使用 `${XDG_DATA_HOME:-$HOME/.local/share}/rift`。可用 `RIFT_DATA_DIR` 覆盖，也可通过 `rift doctor` 查看实际路径。已有准确版本的 Codex 可通过 `RIFT_CODEX_PATH` 指定绝对路径。
 
 ### 3. 登录和检查
 
@@ -57,7 +61,7 @@ rift doctor
 rift backends
 ```
 
-检查 `Authentication` 是否显示 `authenticated`，以及 `Checker` 和 `highs` 是否显示版本。默认包里的 SCIP、Gurobi 和 COPT 会显示 `unavailable`，配置方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
+检查 `Authentication` 是否显示 `authenticated`，以及 `Checker` 和 `highs` 是否显示版本。尚未安装的求解器会显示 `unavailable`，安装方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
 
 Linux 上 RIFT 会把各路线绑到各自的 CPU 核，有可写 cgroup 时再加 CPU 配额，见 [Linux CPU 限制](#linux-cpu-限制)。
 
@@ -245,17 +249,9 @@ rift config show
 > [!IMPORTANT]
 > macOS 上文件、网络和报告套接字受原生沙箱控制。按完整路径启动名单外的独立程序仍可能成功，因此后端名单标记为 `advisory`，无法作为严格对照实验的执行保证。在线会话的后端名单也会标记为 `advisory`。
 
-当本次策略允许 `highs` 后端时（例如默认 `--backend highs`，或 `--agent-backends open`、`all` 下 `allowed_backends` 包含 `highs`），RIFT 会自动在 Adaptive 工作区内准备一份**天然可写**的 HiGHS 源码副本，可直接原地修改并编译；该次会话的 Baseline 仍继续使用冻结的求解器。需要编译时请安装 C/C++ 工具链和 CMake。可用 `RIFT_HIGHS_SOURCE` 指定另一份本地源码。当策略未启用 `highs` 后端时，不会提供 HiGHS 源码。
+当策略允许 `highs` 时，RIFT 会在 Adaptive 工作区放置一份可写的 HiGHS 1.16.0 源码，Adaptive 可以原地修改、编译并用于实验。编译需要主机的 C/C++ 工具链和 CMake。Baseline 使用已锁定的 HiGHS 共享库。
 
-RIFT 在 Adaptive 启动前用 uv 创建独立的 `.venv`，并从发行包中预装符合本次策略的 Python 工具。macOS 发行包适配系统 CPython 3.9，Ubuntu 24.04 发行包适配系统 CPython 3.12。Adaptive 收到已安装包及版本的清单，可以直接用 `python` 跑脚本，用 `uv pip list` 查看环境。
-
-若需要自备 wheel，在宿主机的对应 Python 环境中下载到一个目录，再启动求解。每个包只放一个 wheel，RIFT 按后端策略筛选后复制进会话。
-
-```sh
-mkdir -p wheelhouse
-python3 -m pip download --only-binary=:all: --dest wheelhouse pip mpmath==1.3.0
-export RIFT_WHEELHOUSE="$PWD/wheelhouse"
-```
+每次求解使用下载的 CPython 3.12.16 和本机的 uv 0.11.23 创建独立的 `.venv`，从本地缓存离线安装固定版本的 Python 包。Adaptive 可以用 `uv pip list` 查看实际环境，允许 HiGHS 时可以使用同版本的 `highspy`。SCIP 使用 10.1.0 的原生命令行。
 
 ### Linux CPU 限制
 
@@ -281,69 +277,53 @@ rift solve problem.mps --threads 4
 
 ## 安装其他求解器
 
-发行包自带 HiGHS。选择其他 Baseline 后端时，先安装与系统架构匹配的厂商 SDK，并配置所需许可，再从 RIFT 源码根目录编译对应 Worker。Worker 运行时加载 SDK 共享库。
+使用 `rift setup --with scip,gurobi,copt`，也可只选其中一项。直接在 `rift solve` 中选择某个 Baseline 后端或在 `--agent-backends` 中明确列出可选求解器时，RIFT 会按需下载。`open` 和 `all` 策略会使用已安装且符合各自规则的可选求解器。
 
-| `--backend` / Cargo feature | 共享库路径变量 | 厂商文档 |
+| 后端 | 唯一支持版本 | 下载来源与许可 |
 | --- | --- | --- |
-| `highs` | `RIFT_HIGHS_LIBRARY` | [HiGHS](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1) |
-| `scip` | `RIFT_SCIP_LIBRARY` | [SCIP 下载](https://www.scipopt.org/index.php#download) |
-| `gurobi` | `RIFT_GUROBI_LIBRARY` | [Gurobi C API](https://docs.gurobi.com/projects/optimizer/en/current/reference/c/overview.html) · [许可配置](https://support.gurobi.com/hc/en-us/articles/360013417211-Where-do-I-place-the-Gurobi-license-file-gurobi-lic) |
-| `copt` | `RIFT_COPT_LIBRARY` | [COPT 安装与许可配置](https://guide.coap.online/copt/en-doc/install.html) |
+| HiGHS | 1.16.0 | [HiGHS](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.16.0) · [Homebrew 共享库](https://formulae.brew.sh/formula/highs) |
+| SCIP | 10.1.0 | [SCIP](https://github.com/scipopt/scip/releases/tag/v10.1.0) |
+| Gurobi | 14.0.0 | [Gurobi](https://support.gurobi.com/hc/en-us/articles/360048138771-Gurobi-release-and-support-history) · [许可配置](https://support.gurobi.com/hc/en-us/articles/360013417211-Where-do-I-place-the-Gurobi-license-file-gurobi-lic) |
+| COPT | 8.0.7 | [COPT](https://github.com/COPT-Public/COPT-Release) · [许可配置](https://guide.coap.online/copt/en-doc/install.html#setting-up-license) |
 
-以 COPT 为例，把厂商提供的配套 `license.key` 和 `license.dat` 放在 `~/copt/`。下方以 macOS 的 `/Applications/copt80` 为安装目录，请换成实际路径。Linux 设置 `RIFT_COPT_LIBRARY` 时使用安装目录下的 `lib/libcopt.so`。[COPT 设置许可](https://guide.coap.online/copt/en-doc/install.html#setting-up-license)
+Gurobi 和 COPT 使用你已有的厂商许可。按厂商文档配置后，用 `rift backends` 检查 Worker。原生 Worker 默认只查 RIFT 管理的缓存。开发时可用 `RIFT_HIGHS_LIBRARY`、`RIFT_SCIP_LIBRARY`、`RIFT_GUROBI_LIBRARY` 或 `RIFT_COPT_LIBRARY` 指定绝对库路径，Worker 仍会检查精确版本。
 
 ```sh
-cargo build --release --locked -p rift-workers --features copt --bin rift-worker-copt
-export RIFT_WORKER_DIR="$PWD/target/release"
-export RIFT_COPT_LIBRARY=/Applications/copt80/lib/libcopt.dylib
-export COPT_LICENSE_DIR="$HOME/copt"
-rift backends
-
-rift solve crates/rift-workers/tests/fixtures/native-shape.mps \
-  --backend copt
+rift solve first.mps --backend scip
 ```
-
-配置 SCIP 或 Gurobi 时，替换 `--features`、`--bin` 和共享库变量。共享库变量须指向实际库文件的绝对路径，例如 `libscip.so` 或对应版本的 `libgurobi*.dylib` 文件。`rift backends` 显示对应版本后，用小模型做一次求解测试，也可运行[原生 Worker 集成测试](#开发与测试)。
 
 ## 从源码构建
 
-需要 Rust 1.96.0、CMake、C/C++ 工具链、Git、Python 3 和前面安装的 Codex CLI 0.172.0。用 Rustup 安装 Rust，仓库的 `rust-toolchain.toml` 会选择固定版本。[Rustup 安装](https://rustup.rs/)
+构建发行包需要 Rust 1.96.0、C/C++ 工具链、GMP 和 zlib 开发头文件、Python 3。仓库的 `rust-toolchain.toml` 会选择 Rust 版本。[Rustup 安装](https://rustup.rs/)
 
-- macOS 安装 Command Line Tools（`xcode-select --install`）和 CMake。已有 Homebrew 时可用 `brew install cmake gmp`。[CMake 下载](https://cmake.org/download/)
-- Ubuntu 24.04 执行 `sudo apt update`，再执行 `sudo apt install build-essential cmake git python3 libgmp-dev zlib1g-dev`。
+- macOS 使用 Command Line Tools 和 `brew install gmp`。
+- Ubuntu 24.04 使用 `sudo apt install build-essential python3 libgmp-dev zlib1g-dev`。
 
-在 RIFT 仓库根目录运行下列命令。直接使用 GitHub 的 **Code → Download ZIP** 解压出的源码目录也可以。
+在仓库根目录运行。
 
 ```sh
-rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
-
-rift_sources=$(mktemp -d)
-git init "$rift_sources/HiGHS"
-git -C "$rift_sources/HiGHS" fetch --depth=1 https://github.com/ERGO-Code/HiGHS.git \
-  04024d701f79feb8e2f18bc3df0dffc04ef05088
-git -C "$rift_sources/HiGHS" checkout --detach FETCH_HEAD
-
-bash scripts/package.sh "$rift_sources/HiGHS"
+bash scripts/package.sh
 ```
 
-脚本编译 RIFT、MIPLIB Solution Checker 和固定版本的 HiGHS，校验离线 wheel，生成协议 Schema，并将压缩包写入 `dist/`。需要重复打包时可以设置 `RIFT_WHEEL_CACHE` 指向已填充的缓存。生成包后按[安装](#安装)解压并设置 `PATH`。[HiGHS 1.15.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)
+脚本编译 RIFT、MIPLIB Solution Checker 和四个 Worker，生成协议 Schema，并将压缩包写入 `dist/`。发布包的运行依赖由首次启动下载。
 
 ## 故障排查
 
 | 现象 | 处理 |
 | --- | --- |
 | `rift: command not found` | 确认解压目录中的 `bin/` 已加入当前 shell 的 `PATH`。 |
-| Codex 版本不符或找不到 | 用 `command -v codex` 和 `codex --version` 确认当前命中的是 0.172.0，或设置 `RIFT_CODEX_PATH`。 |
+| Codex 版本不符或找不到 | 用 `rift setup` 安装锁定版本。若设置了 `RIFT_CODEX_PATH`，检查它是否指向 Codex CLI 0.172.0。 |
 | `AUTH_REQUIRED` | 用求解时相同的 `RIFT_DATA_DIR` 设置执行 `rift login`。SSH 上可用 `rift login --device-auth`。 |
-| `rift-worker-… is unavailable` 或加载库失败 | 先运行 `rift backends`。检查 Worker 是否在 `bin/` 或 `RIFT_WORKER_DIR`，再核对 SDK 库的绝对路径和库的架构。COPT 与 Gurobi 也需要对应许可。 |
+| 找不到 uv 或版本不符 | 确认 `uv --version` 显示 `0.11.23`，再运行 `rift setup`。 |
+| `rift-worker-… is unavailable` 或加载库失败 | 运行 `rift setup --with <求解器>` 后用 `rift backends` 查看状态。Gurobi 和 COPT 需要厂商许可。 |
 | `create adaptive Python environment`、`bwrap: loopback: Failed RTM_NEWADDR` | 检查主机是否允许 Codex/Bubblewrap 创建所需的用户和网络命名空间。受限主机可使用符合要求的 Linux 虚拟机。 |
-| `rift-solchecker` 启动或加载失败 | 确认 `rift-solchecker` 与 `rift` 位于同一个 `bin/`，并安装系统 GMP。可用 `rift doctor` 查看 Checker 状态。 |
+| `rift-solchecker` 启动或加载失败 | 确认 `rift-solchecker` 与 `rift` 位于同一个 `bin/`，并用 `rift setup` 安装 GMP。可用 `rift doctor` 查看 Checker 状态。 |
 
 报告问题时，可附 `rift --version`、`rift doctor` 的相关行、系统架构、实际命令和一份可公开的最小 MPS。分享日志前请检查模型内容及凭据。
 
 ## 开发与测试
 
-从源码运行 Adaptive 或执行运行时集成测试时，PATH 中需要有 uv。发行包内置 uv 0.11.23。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
+运行集成测试需要在 `PATH` 中提供 uv 0.11.23。
 
 ```sh
 cargo fmt --all -- --check
@@ -351,7 +331,7 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
 ```
 
-用安装好的包检查原生 HiGHS Worker，将目录变量改成实际解压后的 `bin/` 绝对路径。要测试其他已安装后端，可以修改 `RIFT_TEST_BACKENDS` 并设置相应的共享库和许可环境变量。
+用安装好的包检查原生 HiGHS Worker，将目录变量改成实际解压后的 `bin/` 绝对路径。要测试其他已安装后端，可以修改 `RIFT_TEST_BACKENDS`，并为商业求解器配置许可。
 
 ```sh
 RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR=/absolute/path/to/rift/bin \

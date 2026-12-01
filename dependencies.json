@@ -1,0 +1,243 @@
+{
+  "versions": {
+    "gmp": "6.3.0",
+    "highs": "1.16.0",
+    "scip": "10.1.0",
+    "gurobi": "14.0.0",
+    "copt": "8.0.7",
+    "python": "3.12.16",
+    "uv": "0.11.23",
+    "codex": "0.172.0"
+  },
+  "targets": {
+    "aarch64-apple-darwin": {
+      "archives": {
+        "gmp": {
+          "url": "https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/download/GMP-v6.3.0%2B5/GMP.v6.3.0.aarch64-apple-darwin.tar.gz",
+          "sha256": "0ae3713894c68fa64884742a658f1f381ebf8757f9eb89118503f0428e59607b",
+          "strip": 0,
+          "library": "lib/libgmp.10.dylib"
+        },
+        "highs": {
+          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:c758868c9632031d093d776611d21f22c455ea0b7619b3a27702e16134d6fcd8",
+          "sha256": "c758868c9632031d093d776611d21f22c455ea0b7619b3a27702e16134d6fcd8",
+          "strip": 2,
+          "library": "lib/libhighs.dylib"
+        },
+        "highs-cli": {
+          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.0/highs-1.16.0-arm-apple-static-mit.tar.gz",
+          "sha256": "a3a1504a173aa1a6dffefd3243bcc4bb2d095e04683095fa43cf311edb36321c",
+          "strip": 0,
+          "executable": "bin/highs"
+        },
+        "highs-source": {
+          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.0",
+          "sha256": "0fa9da512955fb08c6cca7bfb274ca12e8a0e8a12e44189bd6e0c355ce7701bc",
+          "strip": 1,
+          "files": [
+            "CMakeLists.txt",
+            "Version.txt"
+          ]
+        },
+        "scip": {
+          "url": "https://github.com/scipopt/scip/releases/download/v10.1.0/scipoptsuite-10.1.0-macos13-arm64.tgz",
+          "sha256": "62a2dc8eea45ede50a1f2aad6ad8f4bc1dfff8fe19521c8d145745c95aa90559",
+          "strip": 1,
+          "executable": "bin/scip",
+          "library": "lib/libscip.dylib"
+        },
+        "gurobi": {
+          "url": "https://packages.gurobi.com/14.0/gurobi14.0.0_macos_universal2.tar.gz",
+          "sha256": "0d99dc0bf8a97a6c81d99cd434d1e035fe2138e3e0e1b6648c2030f70193303b",
+          "strip": 2,
+          "executable": "bin/gurobi_cl",
+          "library": "lib/libgurobi140.dylib"
+        },
+        "copt": {
+          "url": "https://pub.shanshu.ai/download/copt/8.0.7/osx64/CardinalOptimizer-8.0.7-universal_mac.tar.gz",
+          "sha256": "ff9cf8538723163f19b4409f67b6cbdff53e8f0c33ab51a3e9ea14a043015e1c",
+          "strip": 1,
+          "executable": "bin/copt_cmd",
+          "library": "lib/libcopt.dylib"
+        },
+        "python": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+          "sha256": "9d6d9d0d85feda3f9cb4eb3e048f0fed21ed280feda087927eaa4fbc7124826f",
+          "strip": 1,
+          "executable": "bin/python3",
+          "files": [
+            "lib/python3.12/os.py"
+          ]
+        },
+        "codex": {
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-apple-darwin.tar.gz",
+          "sha256": "0970016d48209a09c4039139629ed79b4a31c5e3d864e792c043419d98fa6466",
+          "strip": 0,
+          "executable": "bin/codex",
+          "files": [
+            "codex-package.json"
+          ]
+        }
+      },
+      "wheels": {
+        "highspy": {
+          "url": "https://files.pythonhosted.org/packages/e4/34/b48c3a326f7812aff3fd48348911ac02749a627a805c278165623a9439fc/highspy-1.16.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "sha256": "c78b62adbda7e41a181fe05e2083491e88e5f206e389cbcf3982c533483ddb81"
+        },
+        "llvmlite": {
+          "url": "https://files.pythonhosted.org/packages/a2/9c/24139d3712d2d352e300c39c0e00d167472c08b3bd350c3c33d72c88ff8d/llvmlite-0.43.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "sha256": "35d80d61d0cda2d767f72de99450766250560399edc309da16937b93d3b676e7"
+        },
+        "numba": {
+          "url": "https://files.pythonhosted.org/packages/65/42/39559664b2e7c15689a638c2a38b3b74c6e69a04e2b3019b9f7742479188/numba-0.60.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "sha256": "38d6ea4c1f56417076ecf8fc327c831ae793282e0ff51080c5094cb726507b1c"
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/75/5b/ca6c8bd14007e5ca171c7c03102d17b4f4e0ceb53957e8c44343a9546dcc/numpy-1.26.4-cp312-cp312-macosx_11_0_arm64.whl",
+          "sha256": "03a8c78d01d9781b28a6989f6fa1bb2c4f2d51201cf99d3dd875df6fbd96b23b"
+        },
+        "pandas": {
+          "url": "https://files.pythonhosted.org/packages/db/7c/9a60add21b96140e22465d9adf09832feade45235cd22f4cb1668a25e443/pandas-2.2.2-cp312-cp312-macosx_11_0_arm64.whl",
+          "sha256": "e9b79011ff7a0f4b1d6da6a61aa1aa604fb312d6647de5bad20013682d1429ce"
+        }
+      }
+    },
+    "x86_64-unknown-linux-gnu": {
+      "archives": {
+        "gmp": {
+          "url": "https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/download/GMP-v6.3.0%2B5/GMP.v6.3.0.x86_64-linux-gnu-cxx11.tar.gz",
+          "sha256": "c3678b0f2d329af6dccb3c02f443109e84c45ff0422f22cea020fe193153d91b",
+          "strip": 0,
+          "library": "lib/libgmp.so.10"
+        },
+        "highs": {
+          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:0d871d4f78a7cf450d092bc74ad4339ef60093e3e0efee8c519dd67a9c2f8e83",
+          "sha256": "0d871d4f78a7cf450d092bc74ad4339ef60093e3e0efee8c519dd67a9c2f8e83",
+          "strip": 2,
+          "library": "lib/libhighs.so"
+        },
+        "highs-cli": {
+          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.0/highs-1.16.0-x86_64-linux-gnu-static-mit.tar.gz",
+          "sha256": "efff37587a1af0a1c7086be7a232c19de3b545f62fb7e2f19cd49b37c7718fe1",
+          "strip": 0,
+          "executable": "bin/highs"
+        },
+        "highs-source": {
+          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.0",
+          "sha256": "0fa9da512955fb08c6cca7bfb274ca12e8a0e8a12e44189bd6e0c355ce7701bc",
+          "strip": 1,
+          "files": [
+            "CMakeLists.txt",
+            "Version.txt"
+          ]
+        },
+        "scip": {
+          "url": "https://github.com/scipopt/scip/releases/download/v10.1.0/scipoptsuite-10.1.0-glibc2_34-amd64.tgz",
+          "sha256": "40cd290767af04f9f8af925cde538460e00b8cc7434a74e63018b3dd94e8d62c",
+          "strip": 1,
+          "executable": "bin/scip",
+          "library": "lib64/libscip.so",
+          "companion": {
+            "name": "PCRE2 10.49.1",
+            "url": "https://github.com/JuliaBinaryWrappers/PCRE2_jll.jl/releases/download/PCRE2-v10.49.1%2B0/PCRE2.v10.49.1.x86_64-linux-gnu.tar.gz",
+            "sha256": "81a9d677e1a6e4ecb7f876d7fe941a5fc8d233c6c519bbdf8c1710da9929ae9b",
+            "files": {
+              "lib/libpcre2-8.so.0": "lib64/libpcre2-8.so.0",
+              "lib/libpcre2-posix.so.3": "lib64/libpcre2-posix.so.3",
+              "share/licenses/PCRE2/COPYING": "share/licenses/PCRE2/COPYING",
+              "share/licenses/PCRE2/LICENCE.md": "share/licenses/PCRE2/LICENCE.md"
+            }
+          }
+        },
+        "gurobi": {
+          "url": "https://packages.gurobi.com/14.0/gurobi14.0.0_linux64.tar.gz",
+          "sha256": "83094f93c30e7283c55c94aba9b41024912f7011075a500b550c83bb77905412",
+          "strip": 2,
+          "executable": "bin/gurobi_cl",
+          "library": "lib/libgurobi140.so"
+        },
+        "copt": {
+          "url": "https://pub.shanshu.ai/download/copt/8.0.7/linux64/CardinalOptimizer-8.0.7-lnx64.tar.gz",
+          "sha256": "2ccc00a88dee16f89df28a58edfdb96b53bf095e1134f40d1e1c086d24294af0",
+          "strip": 1,
+          "executable": "bin/copt_cmd",
+          "library": "lib/libcopt.so"
+        },
+        "python": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+          "sha256": "7e1adaea26c959d13aa1120be1ae62a1ea1bb52adcb382679fffe9217e22adff",
+          "strip": 1,
+          "executable": "bin/python3",
+          "files": [
+            "lib/python3.12/os.py"
+          ]
+        },
+        "codex": {
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991",
+          "strip": 0,
+          "executable": "bin/codex",
+          "files": [
+            "codex-package.json"
+          ]
+        }
+      },
+      "wheels": {
+        "highspy": {
+          "url": "https://files.pythonhosted.org/packages/98/ce/9e233be2d74110f5053b487aeff3259c987a5ba5b96c5c502e460d3e9bc9/highspy-1.16.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+          "sha256": "3e52f3bf63d818d3a8cb9f437beb35cb5d77fbadd462317c6cdaa1933e476ec7"
+        },
+        "llvmlite": {
+          "url": "https://files.pythonhosted.org/packages/00/5f/323c4d56e8401c50185fd0e875fcf06b71bf825a863699be1eb10aa2a9cb/llvmlite-0.43.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "df6509e1507ca0760787a199d19439cc887bfd82226f5af746d6977bd9f66844"
+        },
+        "numba": {
+          "url": "https://files.pythonhosted.org/packages/8b/41/ac11cf33524def12aa5bd698226ae196a1185831c05ed29dc0c56eaa308b/numba-0.60.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "sha256": "0ebaa91538e996f708f1ab30ef4d3ddc344b64b5227b67a57aa74f401bb68b9d"
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/0f/50/de23fde84e45f5c4fda2488c759b69990fd4512387a8632860f3ac9cd225/numpy-1.26.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "675d61ffbfa78604709862923189bad94014bef562cc35cf61d3a07bba02a7ed"
+        },
+        "pandas": {
+          "url": "https://files.pythonhosted.org/packages/40/10/79e52ef01dfeb1c1ca47a109a01a248754ebe990e159a844ece12914de83/pandas-2.2.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "eee3a87076c0756de40b05c5e9a6069c035ba43e8dd71c379e68cab2c20f16ad"
+        }
+      }
+    }
+  },
+  "wheels": {
+    "mpmath": {
+      "url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+      "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    },
+    "networkx": {
+      "url": "https://files.pythonhosted.org/packages/d5/f0/8fbc882ca80cf077f1b246c0e3c3465f7f415439bdea6b899f6b19f61f70/networkx-3.2.1-py3-none-any.whl",
+      "sha256": "f18c69adc97877c42332c170849c96cefa91881c99a7cb3e95b7c659ebdc1ec2"
+    },
+    "pip": {
+      "url": "https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl",
+      "sha256": "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd"
+    },
+    "python-dateutil": {
+      "url": "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+      "sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427"
+    },
+    "pytz": {
+      "url": "https://files.pythonhosted.org/packages/9c/3d/a121f284241f08268b21359bd425f7d4825cffc5ac5cd0e1b3d82ffd2b10/pytz-2024.1-py2.py3-none-any.whl",
+      "sha256": "328171f4e3623139da4983451950b28e95ac706e13f3f2630a879749e7a8b319"
+    },
+    "six": {
+      "url": "https://files.pythonhosted.org/packages/d9/5a/e7c31adbe875f2abbb91bd84cf2dc52d792b5a01506781dbcf25c91daf11/six-1.16.0-py2.py3-none-any.whl",
+      "sha256": "8abb2f1d86890a2dfb989f9a77cfcfd3e47c2a354b01111771326f8aa26e0254"
+    },
+    "sympy": {
+      "url": "https://files.pythonhosted.org/packages/99/ff/c87e0622b1dadea79d2fb0b25ade9ed98954c9033722eb707053d310d4f3/sympy-1.13.3-py3-none-any.whl",
+      "sha256": "54612cf55a62755ee71824ce692986f23c88ffa77207b30c1368eda4a7060f73"
+    },
+    "tzdata": {
+      "url": "https://files.pythonhosted.org/packages/65/58/f9c9e6be752e9fcb8b6a0ee9fb87e6e7a1f6bcab2cdc73f02bb7ba91ada0/tzdata-2024.1-py2.py3-none-any.whl",
+      "sha256": "9068bc196136463f5245e51efda838afa15aaeca9903f49050dfa2679db4d252"
+    }
+  }
+}

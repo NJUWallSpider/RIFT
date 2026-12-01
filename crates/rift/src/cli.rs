@@ -21,6 +21,17 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     Solve(Box<SolveArgs>),
+    /// Download and verify RIFT's pinned runtime dependencies.
+    Setup {
+        /// Also install the selected optional solvers.
+        #[arg(
+            long = "with",
+            value_delimiter = ',',
+            value_enum,
+            value_name = "SOLVER"
+        )]
+        optional: Vec<Backend>,
+    },
     /// Sign in using Codex's official authentication flow.
     Login {
         #[arg(long, conflicts_with = "device_auth")]

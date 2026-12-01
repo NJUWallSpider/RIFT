@@ -27,7 +27,7 @@ impl Fixture {
         fs::create_dir(&highs_source).unwrap();
         fs::write(
             highs_source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=15\nHIGHS_PATCH=1\n",
+            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
         )
         .unwrap();
         fs::write(
@@ -48,7 +48,11 @@ impl Fixture {
         command
             .env("RIFT_WORKER_DIR", self.temp.path())
             .env("RIFT_CODEX_PATH", env!("CARGO_BIN_EXE_rift-test-codex"))
-            .env("RIFT_HIGHS_SOURCE", self.temp.path().join("highs-source"))
+            .env("RIFT_TEST_FIXTURES", "1")
+            .env(
+                "RIFT_TEST_HIGHS_SOURCE",
+                self.temp.path().join("highs-source"),
+            )
             .env("RIFT_DATA_DIR", self.temp.path())
             .env("RIFT_CONFIG_FILE", self.temp.path().join("config.toml"));
         command
@@ -630,15 +634,14 @@ fn highs_source_is_writable_in_workspace_when_allowed_and_omitted_when_disallowe
     assert!(status_json["snapshot"].get("remaining_ms").is_none());
     assert!(status_json["snapshot"].get("resources").is_none());
 
-    // When highs is disallowed by backend policy, missing RIFT_HIGHS_SOURCE does not error
-    // and workspace/highs-source is not created.
+    // The SCIP-only session does not use or require the HiGHS source.
     let research = Fixture::new();
     let scip_result = checked(
         research
             .solve("bound_hold", 5.0, true, "json")
             .args(["--agent-backends", "scip"])
             .env("RIFT_TEST_CODEX_SCENARIO", "cooperate")
-            .env_remove("RIFT_HIGHS_SOURCE")
+            .env_remove("RIFT_TEST_HIGHS_SOURCE")
             .output()
             .unwrap(),
         0,
@@ -656,7 +659,7 @@ fn highs_source_is_writable_in_workspace_when_allowed_and_omitted_when_disallowe
     let missing_result = checked(
         missing
             .solve("incumbent_hold", 3.0, true, "json")
-            .env_remove("RIFT_HIGHS_SOURCE")
+            .env_remove("RIFT_TEST_HIGHS_SOURCE")
             .output()
             .unwrap(),
         0,

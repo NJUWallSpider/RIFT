@@ -2,7 +2,7 @@ use crate::{
     NativeBackend, Options, Outcome, Output, api, bound_value, c_string, callback, finite, library,
     native_sense,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use libloading::Library;
 use rift_core::{
     miplib::{Model, VariableKind},
@@ -10,7 +10,6 @@ use rift_core::{
 };
 use std::{
     ffi::{CStr, c_char, c_void},
-    path::{Path, PathBuf},
     ptr,
 };
 
@@ -81,7 +80,7 @@ impl NativeBackend for Gurobi {
     const NAME: &'static str = "gurobi";
 
     fn open() -> Result<Self> {
-        let _library = gurobi_library()?;
+        let _library = library(Self::NAME)?;
         let api = Api::load(&_library)?;
         Ok(Self { api, _library })
     }
@@ -439,43 +438,4 @@ unsafe extern "C" fn progress(model: Ptr, data: Ptr, where_: i32, context: Ptr) 
         }
         0
     })
-}
-
-fn gurobi_library() -> Result<Library> {
-    let mut directories = Vec::new();
-    if let Some(home) = std::env::var_os("GUROBI_HOME") {
-        directories.push(PathBuf::from(home).join("lib"));
-    }
-    if let Ok(installs) = std::fs::read_dir("/Library") {
-        directories.extend(
-            installs
-                .filter_map(Result::ok)
-                .filter(|item| item.file_name().to_string_lossy().starts_with("gurobi"))
-                .map(|item| item.path().join("macos_universal2/lib")),
-        );
-    }
-    if std::env::var_os("RIFT_GUROBI_LIBRARY").is_none() {
-        let mut candidates = Vec::new();
-        for directory in directories {
-            let Ok(files) = std::fs::read_dir(directory) else {
-                continue;
-            };
-            candidates.extend(files.filter_map(Result::ok).filter_map(|file| {
-                let path = file.path();
-                let version = numeric_version(&path)?;
-                Some((version, path))
-            }));
-        }
-        if let Some((_, path)) = candidates.into_iter().max() {
-            let sdk = unsafe { Library::new(&path) }
-                .with_context(|| format!("load {}", path.display()))?;
-            return Ok(sdk);
-        }
-    }
-    library("RIFT_GUROBI_LIBRARY", "libgurobi", &["GUROBI_HOME"], [])
-}
-
-fn numeric_version(path: &Path) -> Option<u32> {
-    let stem = path.file_stem()?.to_str()?.strip_prefix("libgurobi")?;
-    stem.parse().ok()
 }

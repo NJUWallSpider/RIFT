@@ -12,7 +12,7 @@ def notices(directory):
     )
 
 
-def main(release, highs):
+def main(release):
     metadata = json.load(sys.stdin)
     packages = {package["id"]: package for package in metadata["packages"]}
     graph = {node["id"]: node["deps"] for node in metadata["resolve"]["nodes"]}
@@ -36,15 +36,6 @@ def main(release, highs):
                 print(f"\n{path.name}\n", file=output)
                 print(path.read_text(encoding="utf-8"), file=output)
 
-        append("HiGHS 1.15.1 (MIT and third-party notices)", [
-            highs / "LICENSE.txt",
-            highs / "THIRD_PARTY_NOTICES.md",
-            *sorted(
-                path for directory in (highs / "extern").iterdir() if directory.is_dir()
-                for path in notices(directory)
-            ),
-        ])
-
         for key in sorted(used, key=lambda key: (packages[key]["name"], packages[key]["version"])):
             package = packages[key]
             if package["source"] is None:
@@ -66,4 +57,4 @@ def main(release, highs):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(Path(sys.argv[1]))

@@ -3,6 +3,7 @@
 pub mod bounds;
 pub mod claim;
 pub mod controller;
+pub mod dependencies;
 pub mod event;
 pub mod miplib;
 pub mod protocol;

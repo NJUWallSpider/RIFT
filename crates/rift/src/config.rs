@@ -44,7 +44,7 @@ impl BackendPolicy {
     pub fn allows(&self, backend: &str, baseline: Backend) -> bool {
         match self {
             Self::BaselineOnly => baseline.name() == backend,
-            Self::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk" | "ortools"),
+            Self::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk"),
             Self::All => true,
             Self::Allowlist(list) => list.iter().any(|allowed| allowed == backend),
         }
@@ -88,8 +88,7 @@ impl FromStr for BackendPolicy {
                 let mut allowed = Vec::new();
                 for name in value.split(',') {
                     ensure!(
-                        ["highs", "scip", "gurobi", "copt", "cbc", "glpk", "ortools"]
-                            .contains(&name),
+                        ["highs", "scip", "gurobi", "copt", "cbc", "glpk"].contains(&name),
                         "unknown allowed backend {name:?}"
                     );
                     if !allowed.iter().any(|item| item == name) {
@@ -326,10 +325,7 @@ fn directories() -> Result<ProjectDirs> {
 }
 
 pub fn data_dir() -> Result<PathBuf> {
-    match env::var_os("RIFT_DATA_DIR") {
-        Some(path) => Ok(PathBuf::from(path)),
-        None => Ok(directories()?.data_dir().to_owned()),
-    }
+    Ok(rift_core::dependencies::data_dir()?)
 }
 
 pub fn config_path() -> Result<PathBuf> {

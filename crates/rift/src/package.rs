@@ -103,17 +103,9 @@ fn wheel_name(filename: &str) -> Result<String> {
 
 fn permitted(name: &str, policy: &BackendPolicy, baseline: Backend) -> bool {
     match name {
-        // SciPy's MILP and LP interfaces include HiGHS.
-        "scipy" | "highspy" => policy.allows("highs", baseline),
-        "pyscipopt" => policy.allows("scip", baseline),
-        "ortools" => {
-            matches!(policy, BackendPolicy::Open | BackendPolicy::All)
-                || policy.allows("ortools", baseline)
-        }
-        "gurobipy" | "coptpy" => false,
-        "numpy" | "networkx" | "sympy" | "mpmath" | "numba" | "llvmlite" | "pip" | "absl-py"
-        | "protobuf" | "typing-extensions" | "pandas" | "python-dateutil" | "six" | "tzdata"
-        | "pytz" | "immutabledict" => true,
+        "highspy" => policy.allows("highs", baseline),
+        "numpy" | "networkx" | "sympy" | "mpmath" | "numba" | "llvmlite" | "pip" | "pandas"
+        | "python-dateutil" | "six" | "tzdata" | "pytz" => true,
         _ => false,
     }
 }
@@ -128,7 +120,7 @@ mod tests {
         let source = directory.path().join("wheels");
         fs::create_dir(&source)?;
         let math = "mpmath-1.3.0-py3-none-any.whl";
-        let solver = "highspy-1.15.1-cp312-cp312-manylinux_x86_64.whl";
+        let solver = "highspy-1.16.0-cp312-cp312-manylinux_x86_64.whl";
         fs::write(source.join(math), "math sample")?;
         fs::write(source.join(solver), "not the chosen backend")?;
         fs::write(source.join("pypi.sha256"), "ignored")?;

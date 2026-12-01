@@ -7,14 +7,30 @@ if [[ $# != 1 ]]; then
 fi
 
 output=$1
-codex=${RIFT_CODEX_PATH:-codex}
-if [[ $("$codex" --version) != 'codex-cli 0.172.0' ]]; then
-    echo 'Schema generation requires Codex CLI 0.172.0' >&2
-    exit 1
-fi
+scripts=$(cd "$(dirname "$0")" && pwd)
+host=$(rustc -vV | awk '/^host: / { print $2 }')
+read -r version url digest < <(python3 - "$scripts/../dependencies.json" "$host" <<'PY'
+import json
+import sys
 
+with open(sys.argv[1]) as manifest:
+    lock = json.load(manifest)
+archive = lock["targets"][sys.argv[2]]["archives"]["codex"]
+print(lock["versions"]["codex"], archive["url"], archive["sha256"])
+PY
+)
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
+codex=${RIFT_CODEX_PATH:-codex}
+if [[ -z ${RIFT_CODEX_PATH:-} && $("$codex" --version 2>/dev/null || true) != "codex-cli $version" ]]; then
+    bash "$scripts/install-dependency.sh" "$url" "$digest" "$temporary/codex.tar.gz"
+    tar -xzf "$temporary/codex.tar.gz" -C "$temporary"
+    codex="$temporary/bin/codex"
+fi
+if [[ $("$codex" --version) != "codex-cli $version" ]]; then
+    echo "Schema generation requires Codex CLI $version" >&2
+    exit 1
+fi
 mkdir -p "$output/v1" "$output/v2"
 mkdir "$temporary/home"
 CODEX_HOME="$temporary/home" "$codex" app-server generate-json-schema --experimental --out "$temporary/schema"

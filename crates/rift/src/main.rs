@@ -2,6 +2,7 @@ mod agent;
 mod artifact;
 mod backend;
 mod benchmark;
+mod bootstrap;
 mod cli;
 mod config;
 mod framing;
@@ -20,7 +21,7 @@ use clap::Parser;
 use cli::{BenchmarkCommand, Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
 use rift_core::{
-    ModelId,
+    ModelId, dependencies,
     miplib::{self, SolutionChecker},
     state::TerminationReason,
 };
@@ -34,7 +35,12 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
-    match dispatch(Cli::parse()).await {
+    let result = if std::env::args_os().len() == 1 {
+        bootstrap::setup(Vec::new()).await.map(|()| 0)
+    } else {
+        dispatch(Cli::parse()).await
+    };
+    match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("rift: {error:#}");
@@ -47,11 +53,15 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
         Some(Command::Solve(args)) => solve(*args).await,
+        Some(Command::Setup { optional }) => {
+            bootstrap::setup(optional).await?;
+            Ok(0)
+        }
         Some(Command::Login {
             with_api_key,
             device_auth,
         }) => {
-            agent::auth::Installation::locate()
+            bootstrap::codex()
                 .await?
                 .login(with_api_key, device_auth)
                 .await?;
@@ -61,7 +71,10 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             agent::auth::Installation::locate().await?.logout().await?;
             Ok(0)
         }
-        Some(Command::Verify { model, solution }) => verify_solution(&model, &solution),
+        Some(Command::Verify { model, solution }) => {
+            bootstrap::checker().await?;
+            verify_solution(&model, &solution)
+        }
         Some(Command::Replay {
             session_directory,
             json,
@@ -102,6 +115,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         Some(Command::Doctor) => {
             println!("RIFT Environment Check\n");
             println!("Platform       {}", session::target());
+            println!("Dependencies   {}", dependencies::root()?.display());
             match agent::auth::Installation::locate().await {
                 Ok(codex) => {
                     println!("Codex          {}", codex.version);
@@ -118,22 +132,29 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 Err(error) => println!("Checker        {error}"),
             }
             print_backends().await;
-            for (name, commands) in [
-                ("Python", &["python3"][..]),
-                ("C++ compiler", &["c++", "clang++", "g++"][..]),
-            ] {
-                let available = commands
-                    .iter()
-                    .any(|command| backend::find_executable(command, std::iter::empty()).is_some());
+            for (label, name) in [("GMP", "gmp"), ("Python", "python")] {
+                let installed = dependencies::installed(name).is_some();
                 println!(
-                    "{name:14} {}",
-                    if available {
-                        "available"
-                    } else {
-                        "unavailable"
-                    }
+                    "{label:14} {}{}",
+                    dependencies::version(name),
+                    if installed { "" } else { " is not installed" }
                 );
             }
+            match bootstrap::local_uv().await {
+                Ok(uv) => println!(
+                    "uv             {} ({})",
+                    dependencies::version("uv"),
+                    uv.display()
+                ),
+                Err(error) => println!("uv             {error:#}"),
+            }
+            let compiler = ["c++", "clang++", "g++"]
+                .into_iter()
+                .any(|command| backend::find_executable(command, std::iter::empty()).is_some());
+            println!(
+                "C++ compiler   {}",
+                if compiler { "available" } else { "unavailable" }
+            );
             for (label, description) in runtime::resources::diagnose() {
                 println!("{label:14} {description}");
             }
@@ -189,13 +210,14 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         metadata.is_file(),
         "the MPS path must refer to a regular file"
     );
+    let uv = bootstrap::prepare_solve(&config).await?;
     let worker = backend::Worker::probe(config.settings.solver.backend).await?;
-    let codex = agent::auth::Installation::locate().await?;
+    let codex = bootstrap::codex().await?;
     codex.require_login(config.settings.ui.enabled).await?;
     let format = config.format;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
-    let outcome = runtime::solve(config, worker, codex, requested_cancel).await;
+    let outcome = runtime::solve(config, worker, codex, uv, requested_cancel).await;
     signal.abort();
     let outcome = outcome?;
     match format {

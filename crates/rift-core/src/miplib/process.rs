@@ -46,6 +46,16 @@ pub(super) fn invoke(
     }
     let stdout = tempfile::tempfile().map_err(checker_error)?;
     let stderr = tempfile::tempfile().map_err(checker_error)?;
+    if let Some(library) = crate::dependencies::library("gmp")
+        && let Some(directory) = library.parent()
+    {
+        let variable = if cfg!(target_os = "macos") {
+            "DYLD_LIBRARY_PATH"
+        } else {
+            "LD_LIBRARY_PATH"
+        };
+        command.env(variable, directory);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(stdout.try_clone().map_err(checker_error)?)

@@ -49,6 +49,7 @@ pub async fn solve(
     config: SolveConfig,
     worker: Worker,
     codex: Installation,
+    uv: PathBuf,
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
@@ -199,7 +200,14 @@ pub async fn solve(
                 let config = Arc::clone(&config);
                 let prepare_cancel = cancel.clone();
                 tokio::task::spawn_blocking(move || {
-                    Environment::adaptive(&paths, &config, model, &socket_path, &prepare_cancel)
+                    Environment::adaptive(
+                        &paths,
+                        &config,
+                        model,
+                        &socket_path,
+                        &uv,
+                        &prepare_cancel,
+                    )
                 })
                 .await
             };

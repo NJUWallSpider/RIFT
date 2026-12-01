@@ -12,7 +12,6 @@ use rift_core::{
 use std::ffi::CStr;
 use std::{
     ffi::{CString, c_char, c_void},
-    path::PathBuf,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -99,13 +98,7 @@ impl NativeBackend for Scip {
     const NAME: &'static str = "scip";
 
     fn open() -> Result<Self> {
-        let additional = [PathBuf::from("/opt/scip/lib")];
-        let _library = library(
-            "RIFT_SCIP_LIBRARY",
-            "libscip",
-            &["SCIPOPTDIR", "SCIP_HOME"],
-            additional,
-        )?;
+        let _library = library(Self::NAME)?;
         let api = Api::load(&_library)?;
         Ok(Self { api, _library })
     }

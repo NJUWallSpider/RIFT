@@ -10,7 +10,6 @@ use rift_core::{
 };
 use std::{
     ffi::{CStr, c_char, c_void},
-    path::PathBuf,
     ptr,
 };
 
@@ -97,15 +96,7 @@ impl NativeBackend for Copt {
     const NAME: &'static str = "copt";
 
     fn open() -> Result<Self> {
-        let library = library(
-            "RIFT_COPT_LIBRARY",
-            "libcopt",
-            &["COPT_HOME"],
-            [
-                PathBuf::from("/Applications/copt80/lib"),
-                PathBuf::from("/opt/copt80/lib"),
-            ],
-        )?;
+        let library = library(Self::NAME)?;
         let api = Api::load(&library)?;
         Ok(Self {
             api,

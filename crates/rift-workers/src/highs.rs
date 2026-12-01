@@ -90,7 +90,7 @@ impl NativeBackend for Highs {
     const NAME: &'static str = "highs";
 
     fn open() -> Result<Self> {
-        let library = library("RIFT_HIGHS_LIBRARY", "libhighs", &["HIGHS_HOME"], [])?;
+        let library = library(Self::NAME)?;
         let api = Api::load(&library)?;
         let highs = Instance::open(&api)?;
         // HiGHS advertises its integer ABI explicitly. This adapter uses the
