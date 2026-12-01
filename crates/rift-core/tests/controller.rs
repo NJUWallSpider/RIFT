@@ -1,21 +1,17 @@
 use proptest::prelude::*;
 use rift_core::{
-    ArtifactId, ClaimId, SessionId,
-    bounds::{Bound, Finite, Gap, relative_gap},
+    ArtifactId, ClaimId, ModelId, SessionId,
+    bounds::{Bound, Finite, Gap, ObjectiveSense, relative_gap},
     claim::{Claim, ClaimDisposition, TrustLevel},
     controller::{Controller, Effect, FeedbackKind},
     event::{Event, EventEnvelope, Lane, LaneExit, LaneExitKind},
-    model::{Model, ObjectiveSense},
-    mps::parse,
-    solution::Solution,
+    miplib::{SolutionQuality, VerificationResult, VerifiedSolution},
     state::{ControllerConfig, SessionPhase, TerminationReason},
-    verifier::{Tolerances, VerificationResult, verify},
 };
 
 struct Run {
     config: ControllerConfig,
     id: SessionId,
-    model: Model,
     controller: Controller,
     journal: Vec<(EventEnvelope, Vec<Effect>)>,
     elapsed: u64,
@@ -34,24 +30,15 @@ fn solved_bound(value: f64) -> Claim {
 
 impl Run {
     fn new(sense: ObjectiveSense, gap: f64) -> Self {
-        let sense = match sense {
-            ObjectiveSense::Minimize => "MIN",
-            ObjectiveSense::Maximize => "MAX",
-        };
-        let mps =
-            format!("OBJSENSE {sense}\nROWS\n N obj\nCOLUMNS\n x obj 1\nBOUNDS\n FR b x\nENDATA\n");
-        let model = parse(mps.as_bytes()).unwrap();
         let config = ControllerConfig {
-            model_id: model.id,
-            objective_sense: model.sense,
+            model_id: ModelId::of(b"controller fixture"),
+            objective_sense: sense,
             relative_gap_limit: number(gap),
             time_limit_ms: 1_000,
-            tolerances: Tolerances::default(),
         };
         let id = SessionId(uuid::Uuid::nil());
         let mut run = Self {
             controller: Controller::new(id, config.clone()).unwrap(),
-            model,
             config,
             id,
             journal: vec![],
@@ -85,14 +72,19 @@ impl Run {
     }
 
     fn pending_primal(&mut self, lane: Lane, value: f64) -> (ClaimId, Event) {
-        let solution = Solution::dense(vec![value]);
-        let artifact = ArtifactId::of(&serde_json::to_vec(&solution).unwrap());
+        let artifact = ArtifactId::of(&value.to_le_bytes());
         let id = self.claim(lane, Claim::PrimalSolution { solution: artifact });
-        let result = match verify(&self.model, solution, self.config.tolerances) {
-            Ok(checked) => VerificationResult::Accepted {
-                solution: checked.verified(artifact),
+        let result = VerificationResult::Accepted {
+            solution: VerifiedSolution {
+                model_id: self.config.model_id,
+                artifact_id: artifact,
+                quality: SolutionQuality {
+                    objective: number(value),
+                    max_bound_violation: Finite::ZERO,
+                    max_row_violation: Finite::ZERO,
+                    max_integrality_violation: Finite::ZERO,
+                },
             },
-            Err(error) => VerificationResult::Rejected { error },
         };
         (
             id,
@@ -178,7 +170,7 @@ fn either_lane_can_complete_first_with_correct_provenance() {
         run.finish(TerminationReason::Optimal);
         let result = run.controller.result().unwrap();
         assert_eq!(result.primal_source, Some(lane));
-        assert_eq!(result.primal_trust, Some(TrustLevel::Verified));
+        assert_eq!(result.primal_trust, Some(TrustLevel::MiplibVerified));
         assert_eq!(result.dual_trust, Some(trust));
         assert_eq!(result.termination.supporting_claims, [primal, optimal]);
     }
@@ -511,7 +503,7 @@ proptest! {
             if record.disposition == ClaimDisposition::Accepted
                 && matches!(record.claim, Claim::PrimalSolution { .. })
             {
-                prop_assert_eq!(record.trust, TrustLevel::Verified);
+                prop_assert_eq!(record.trust, TrustLevel::MiplibVerified);
                 prop_assert!(record.verified.is_some());
             }
             if record.disposition == ClaimDisposition::Accepted

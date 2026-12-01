@@ -30,7 +30,7 @@ pub enum Command {
     },
     /// Sign out of RIFT's Codex profile.
     Logout,
-    /// Check a solution independently against an original MPS model.
+    /// Check a MIPLIB SOL file against an original MPS or MPS.GZ model.
     Verify {
         model: PathBuf,
         solution: PathBuf,
@@ -159,9 +159,8 @@ pub struct SolveArgs {
 
 #[derive(Subcommand)]
 pub enum Report {
-    Solution {
-        path: PathBuf,
-    },
+    /// Submit a MIPLIB SOL file for independent verification.
+    Solution { path: PathBuf },
     Bound {
         #[arg(long, allow_hyphen_values = true)]
         value: f64,

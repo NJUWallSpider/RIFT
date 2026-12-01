@@ -33,7 +33,6 @@ const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
 const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
-const SOLUTION_SCHEMA: &str = include_str!("../../../../schemas/solution-v1.json");
 
 pub struct Adaptive {
     pub install: Installation,
@@ -233,8 +232,6 @@ impl Adaptive {
     }
 
     fn write_context_files(&self) -> Result<PathBuf> {
-        let schema_path = self.paths.input.join("solution.schema.json");
-        write_readonly(&schema_path, SOLUTION_SCHEMA)?;
         let snapshot = self.snapshots.borrow();
         let context_json = json!({
             "schema_version": rift_core::SCHEMA_VERSION,
@@ -257,8 +254,7 @@ impl Adaptive {
             },
             "report": {
                 "command_prefix": [self.environment.report, "report"],
-                "solution_formats": ["dense", "named_sparse"],
-                "solution_schema_path": schema_path,
+                "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "optimal", "retract"],
                 "evidence_option": "--evidence",
                 "usage": {

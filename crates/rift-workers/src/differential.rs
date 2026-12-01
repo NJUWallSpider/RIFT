@@ -1,8 +1,5 @@
 use anyhow::{Context, Result};
-use rift_core::{
-    model::{Model, VariableKind},
-    mps,
-};
+use rift_core::miplib::{self, Model, VariableKind};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString},
@@ -61,8 +58,9 @@ fn compare_reader(round_trip: fn(&CStr, &CStr) -> Result<()>) -> Result<()> {
             &CString::new(output.as_os_str().as_encoded_bytes())?,
         )
         .with_context(|| format!("native {format} MPS round trip"))?;
-        let expected = mps::parse_path(&input)?;
-        let exported = mps::parse_path(&output).context("parse the native MPS export")?;
+        let expected = miplib::read_model(&input, || false)?;
+        let exported =
+            miplib::read_model(&output, || false).context("parse the native MPS export")?;
         compare_models(&expected, &exported);
         fs::remove_file(&output)?;
     }

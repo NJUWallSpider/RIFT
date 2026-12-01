@@ -1,8 +1,22 @@
 use rift_core::{
-    ModelId,
-    model::{Model, ObjectiveSense, VariableKind},
-    mps::{MpsError, parse, parse_until},
+    bounds::ObjectiveSense,
+    miplib::{Model, ModelMetadata, SolutionChecker, VariableKind, VerificationError, read_model},
 };
+
+fn parse(input: &[u8]) -> Result<Model, VerificationError> {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), input).unwrap();
+    read_model(file.path(), || false)
+}
+
+fn metadata(input: &str) -> ModelMetadata {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), input).unwrap();
+    SolutionChecker::new(file.path())
+        .unwrap()
+        .inspect(|| false)
+        .unwrap()
+}
 
 fn model(input: &str) -> Model {
     parse(input.as_bytes()).expect("valid MPS")
@@ -43,12 +57,12 @@ BOUNDS
 ENDATA
 ";
     let model = model(input);
-    assert_eq!(model.id, ModelId::of(input.as_bytes()));
-    assert_eq!(model.name.as_ref(), "test");
+    let metadata = metadata(input);
+    assert_eq!(metadata.name.as_ref(), "test");
     assert_eq!(model.sense, ObjectiveSense::Maximize);
     assert_eq!(model.objective_offset, 3.5);
     assert_eq!(model.objective, [25.0, -7.0, 0.0]);
-    assert_eq!(model.metadata().column_order, ["z", "a", "zero"]);
+    assert_eq!(metadata.column_order.join(","), "z,a,zero");
     let bounds: Vec<_> = model
         .rows
         .iter()
@@ -83,7 +97,8 @@ fn parses_fixed_cards_with_spaces_and_empty_group_field() {
     ]
     .concat();
     let model = model(&input);
-    assert_eq!(model.metadata().column_order, ["col one"]);
+    assert_eq!(model.columns[0].name.as_ref(), "col one");
+    assert_eq!(metadata(&input).sol_aliases, vec![(0, "col_one".into())]);
     assert_eq!(&*model.rows[0].name, "MY ROW");
     assert_eq!(model.rows[0].upper, 7.0);
     assert_eq!(model.matrix.values, [5.0]);
@@ -155,7 +170,14 @@ fn handles_zero_variables_and_cancelling_duplicates() {
     let model = model(
         "ROWS\n N cost\n E row\nCOLUMNS\n x cost 1e16 row 8\n y row 0\n x cost 1 row -8\n x cost -1e16\nENDATA",
     );
-    assert_eq!(model.metadata().column_order, ["x", "y"]);
+    assert_eq!(
+        model
+            .columns
+            .iter()
+            .map(|column| &*column.name)
+            .collect::<Vec<_>>(),
+        ["x", "y"]
+    );
     assert_eq!(model.matrix.offsets, [0, 0]);
     assert_eq!(model.objective, [1.0, 0.0]);
 }
@@ -176,13 +198,16 @@ fn rejects_unsupported_and_ambiguous_models() {
     ] {
         let input = format!("{prefix}{section}ENDATA\n");
         assert!(
-            matches!(parse(input.as_bytes()), Err(MpsError::Unsupported { .. })),
+            matches!(
+                parse(input.as_bytes()),
+                Err(VerificationError::Checker { .. })
+            ),
             "{input}"
         );
     }
     assert!(matches!(
         parse(&b"ROWS\n N obj 1 1 0 0\nCOLUMNS\nENDATA\n"[..]),
-        Err(MpsError::Unsupported { .. })
+        Err(VerificationError::Checker { .. })
     ));
 }
 
@@ -200,14 +225,20 @@ fn rejects_invalid_references_syntax_and_numbers() {
         "ROWS\n G r\nCOLUMNS\n x r 1\nRHS\n b r 1e308\nRANGES\n b r 1e308\nENDATA",
     ] {
         assert!(
-            matches!(parse(input.as_bytes()), Err(MpsError::Invalid { .. })),
+            matches!(
+                parse(input.as_bytes()),
+                Err(VerificationError::Checker { .. })
+            ),
             "{input}"
         );
     }
     for value in ["nan", "inf", "1e310", "xyz", "1e-9999", "12d"] {
         let text = format!("ROWS\n N o\nCOLUMNS\n x o {value}\nENDATA");
         assert!(
-            matches!(parse(text.as_bytes()), Err(MpsError::Invalid { .. })),
+            matches!(
+                parse(text.as_bytes()),
+                Err(VerificationError::Checker { .. })
+            ),
             "{text}"
         );
     }
@@ -216,7 +247,7 @@ fn rejects_invalid_references_syntax_and_numbers() {
 #[test]
 fn parsing_can_be_interrupted() {
     assert!(matches!(
-        parse_until(&b"NAME X\n"[..], || true),
-        Err(MpsError::Interrupted)
+        read_model(std::path::Path::new("unused.mps"), || true),
+        Err(VerificationError::Interrupted)
     ));
 }

@@ -20,14 +20,13 @@ use clap::Parser;
 use cli::{BenchmarkCommand, Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
 use rift_core::{
-    mps,
-    solution::Solution,
+    ModelId,
+    miplib::{self, SolutionChecker},
     state::TerminationReason,
-    verifier::{Tolerances, verify},
 };
 use std::{
     fs::File,
-    io::{self, BufReader, IsTerminal},
+    io::{self, IsTerminal},
     path::Path,
     process::ExitCode,
 };
@@ -113,6 +112,10 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                     );
                 }
                 Err(error) => println!("Codex          {error:#}"),
+            }
+            match miplib::version() {
+                Ok(version) => println!("Checker        {version}"),
+                Err(error) => println!("Checker        {error}"),
             }
             print_backends().await;
             for (name, commands) in [
@@ -223,16 +226,21 @@ async fn cancel_on_signal(cancel: CancellationToken) {
 }
 
 fn verify_solution(model: &Path, path: &Path) -> Result<u8> {
-    let model = mps::parse_path(model)?;
-    let file = File::open(path).with_context(|| format!("open solution {}", path.display()))?;
-    let solution: Solution = serde_json::from_reader(BufReader::new(file))?;
-    match verify(&model, solution, Tolerances::default()) {
+    let metadata = model
+        .metadata()
+        .with_context(|| format!("open {}", model.display()))?;
+    ensure!(metadata.is_file(), "MPS input must be a regular file");
+    let file = File::open(model).with_context(|| format!("open {}", model.display()))?;
+    let model_id = ModelId(blake3::Hasher::new().update_reader(file)?.finalize());
+    let checker = SolutionChecker::new(model)?;
+    match checker.check(path, || false) {
         Ok(checked) => {
             println!(
                 "{}",
                 serde_json::json!({
                     "accepted": true,
-                    "model_id": checked.model_id,
+                    "model_id": model_id,
+                    "trust": "miplib_verified",
                     "quality": checked.quality,
                 })
             );

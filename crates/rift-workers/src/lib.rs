@@ -16,6 +16,7 @@ mod differential;
 pub mod gurobi;
 #[cfg(feature = "highs")]
 pub mod highs;
+mod output;
 #[cfg(feature = "scip")]
 pub mod scip;
 
@@ -23,29 +24,27 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::Parser;
 use libloading::Library;
 use rift_core::{
-    bounds::Finite,
-    model::{Model, ObjectiveSense, VariableKind},
-    mps,
-    protocol::{MAX_CONTROL_FRAME, PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
-    solution::Solution,
-    verifier::{Tolerances, VerificationError, verify},
+    bounds::{Finite, ObjectiveSense},
+    miplib::{self, Model, VariableKind},
+    protocol::{PROTOCOL_VERSION, WorkerStatus},
 };
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::{
     env,
     ffi::{CStr, OsStr, c_char, c_void},
     fs::File,
-    io::{self, BufReader, BufWriter, Write},
+    io,
     os::unix::ffi::OsStrExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
     },
     time::{Duration, Instant},
 };
+
+pub use output::{Candidate, Output};
 
 pub trait NativeBackend: Sized {
     const NAME: &'static str;
@@ -93,7 +92,7 @@ pub struct Outcome {
     pub status: WorkerStatus,
     pub native_status: String,
     pub bound: Option<Finite>,
-    pub solution: Option<Vec<f64>>,
+    pub solution: Option<Candidate>,
 }
 
 pub fn main<B: NativeBackend>() {
@@ -149,21 +148,10 @@ fn entry<B: NativeBackend>() -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(SIGINT, Arc::clone(&stop))?;
     signal_hook::flag::register(SIGTERM, Arc::clone(&stop))?;
-    let model = mps::parse_until(BufReader::new(File::open(path)?), || {
+    let model = miplib::read_model(&path, || {
         stop.load(Ordering::Relaxed) || options.seconds_remaining() == 0.0
     })?;
-    let (send, receive) = mpsc::sync_channel(8);
-    let progress = Arc::new(Mutex::new(Progress::default()));
-    let writer = {
-        let progress = Arc::clone(&progress);
-        std::thread::spawn(move || write_events(channel, version, receive, progress))
-    };
-    let output = Output {
-        send,
-        progress,
-        stop,
-        sense: model.sense,
-    };
+    let (output, writer) = Output::start(channel, version, &model, stop);
     output.log(&format!(
         "{} loaded {} columns, {} rows and {} nonzeros\n",
         B::NAME,
@@ -176,27 +164,14 @@ fn entry<B: NativeBackend>() -> Result<()> {
     } else {
         backend.solve(&model, &options, &output)
     };
-    let result = result.and_then(|mut outcome| {
+    let result = result.and_then(|outcome| {
         output.log(&format!(
             "{}: {} after {:.3}s\n",
             B::NAME,
             outcome.native_status,
             options.started.elapsed().as_secs_f64()
         ));
-        if let Some(solution) = outcome.solution.take() {
-            output
-                .send
-                .send(Message::Incumbent(solution))
-                .context("send final incumbent")?;
-        }
-        output
-            .send
-            .send(Message::Frame(WorkerMessage::Finished {
-                status: outcome.status,
-                native_status: outcome.native_status,
-                bound: outcome.bound,
-            }))
-            .context("send native terminal state")
+        output.finish(outcome)
     });
     drop(output);
     writer
@@ -241,145 +216,13 @@ fn solve_empty(model: &Model) -> Result<Outcome> {
             solution: None,
         });
     }
-    let checked = verify(model, Solution::dense(Vec::new()), Tolerances::default())
-        .map_err(|err: VerificationError| anyhow!(err))?;
+
     Ok(Outcome {
         status: WorkerStatus::Optimal,
         native_status: "empty_model_optimal".into(),
-        bound: Some(checked.quality.objective),
-        solution: Some(checked.values),
+        bound: Some(Finite::try_from(model.objective_offset)?),
+        solution: Some(Candidate::new(model.objective_offset, Vec::new())?),
     })
-}
-
-enum Message {
-    Frame(WorkerMessage),
-    Incumbent(Vec<f64>),
-    Progress,
-}
-
-#[derive(Default)]
-struct Progress {
-    bound: Option<Finite>,
-    nodes: Option<u64>,
-}
-
-pub struct Output {
-    send: SyncSender<Message>,
-    progress: Arc<Mutex<Progress>>,
-    stop: Arc<AtomicBool>,
-    sense: ObjectiveSense,
-}
-
-impl Output {
-    pub fn cancelled(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-
-    pub fn incumbent(&self, values: Vec<f64>) {
-        if self.send.send(Message::Incumbent(values)).is_err() {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-    }
-
-    /// Coalesce progress; an incumbent always has its own reliable frame.
-    pub fn progress(&self, bound: Option<Finite>, nodes: Option<u64>) {
-        let mut progress = self.progress.lock().expect("native progress mutex");
-        if let Some(bound) = bound
-            && progress.bound.is_none_or(|old| {
-                self.sense.normalize(bound.get()) > self.sense.normalize(old.get())
-            })
-        {
-            progress.bound = Some(bound);
-        }
-        if let Some(nodes) = nodes {
-            progress.nodes = Some(nodes);
-        }
-        drop(progress);
-        let _ = self.send.try_send(Message::Progress);
-    }
-
-    pub fn log(&self, text: &str) {
-        // Limit the encoded JSON size even when every byte needs escaping.
-        let mut offset = 0;
-        while offset < text.len() {
-            let mut end = (offset + 4096).min(text.len());
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            if self
-                .send
-                .send(Message::Frame(WorkerMessage::Log {
-                    text: text[offset..end].into(),
-                }))
-                .is_err()
-            {
-                self.stop.store(true, Ordering::Relaxed);
-                break;
-            }
-            offset = end;
-        }
-    }
-}
-
-fn write_events(
-    channel: File,
-    version: String,
-    receive: Receiver<Message>,
-    progress: Arc<Mutex<Progress>>,
-) -> Result<()> {
-    let mut channel = BufWriter::new(channel);
-    write_frame(
-        &mut channel,
-        &WorkerMessage::Version {
-            protocol_version: PROTOCOL_VERSION,
-            version,
-        },
-    )?;
-    let mut last_bound = None;
-    let mut last_nodes = None;
-    for message in receive {
-        let progress = std::mem::take(&mut *progress.lock().expect("native progress mutex"));
-        if let Some(value) = progress.bound
-            && last_bound != Some(value)
-        {
-            write_frame(&mut channel, &WorkerMessage::DualBound { value })?;
-            last_bound = Some(value);
-        }
-        if let Some(nodes) = progress.nodes
-            && last_nodes != Some(nodes)
-        {
-            write_frame(&mut channel, &WorkerMessage::Progress { nodes })?;
-            last_nodes = Some(nodes);
-        }
-        match message {
-            Message::Frame(frame) => write_frame(&mut channel, &frame)?,
-            Message::Incumbent(values) => {
-                let data = serde_json::to_vec(&Solution::dense(values))?;
-                write_frame(
-                    &mut channel,
-                    &WorkerMessage::Incumbent {
-                        solution_bytes: data.len() as u64,
-                    },
-                )?;
-                channel.write_all(&data)?;
-                channel.flush()?;
-            }
-            Message::Progress => {}
-        }
-    }
-    Ok(())
-}
-
-fn write_frame(channel: &mut impl Write, message: &WorkerMessage) -> Result<()> {
-    let frame = serde_json::to_vec(message)?;
-    ensure!(
-        frame.len() <= MAX_CONTROL_FRAME,
-        "native control frame exceeds the size limit"
-    );
-    channel.write_all(&(frame.len() as u32).to_be_bytes())?;
-    channel.write_all(&frame)?;
-    channel.flush()?;
-    Ok(())
 }
 
 pub(crate) fn callback<T>(fallback: T, f: impl FnOnce() -> T) -> T {

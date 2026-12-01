@@ -1,6 +1,5 @@
 use crate::{
-    ClaimId, ModelId, SCHEMA_VERSION, bounds::Finite, claim::TrustLevel,
-    verifier::VerificationError,
+    ClaimId, ModelId, SCHEMA_VERSION, bounds::Finite, claim::TrustLevel, miplib::VerificationError,
 };
 use serde::{Deserialize, Serialize};
 

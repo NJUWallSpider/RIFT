@@ -1,9 +1,9 @@
 use crate::{
     ArtifactId, ModelId, SCHEMA_VERSION, SessionId,
+    bounds::ObjectiveSense,
     bounds::{Finite, Gap},
     claim::TrustLevel,
     event::{Lane, LaneExit},
-    model::ObjectiveSense,
     state::{
         LaneState, LaneStatus, SolveSnapshot, SolveStatistics, Termination, TerminationReason,
     },
@@ -83,9 +83,7 @@ impl SolveResult {
             dual_source: dual.map(|d| d.source),
             primal_trust: primal.map(|p| p.trust),
             dual_trust: dual.map(|d| d.trust),
-            solution_artifact: effective
-                .primal
-                .map(|_| "artifacts/solutions/best.json".into()),
+            solution_artifact: primal.map(|_| "artifacts/solutions/best.sol".into()),
             solution_hash: effective.primal.map(|p| p.solution.artifact_id),
             baseline: (&snapshot.baseline).into(),
             adaptive: (&snapshot.adaptive).into(),

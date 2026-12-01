@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use libloading::Library;
 use rift_core::{
-    model::{Model, VariableKind},
+    miplib::{Model, VariableKind},
     protocol::WorkerStatus,
 };
 #[cfg(test)]
@@ -48,6 +48,7 @@ api!(Api {
     dual_bound: unsafe extern "C" fn(Ptr) -> f64 = "SCIPgetDualbound",
     nodes: unsafe extern "C" fn(Ptr) -> i64 = "SCIPgetNTotalNodes",
     best_sol: unsafe extern "C" fn(Ptr) -> Ptr = "SCIPgetBestSol",
+    solution_objective: unsafe extern "C" fn(Ptr, Ptr) -> f64 = "SCIPgetSolOrigObj",
     solution_value: unsafe extern "C" fn(Ptr, Ptr, Ptr) -> f64 = "SCIPgetSolVal",
     interrupt: unsafe extern "C" fn(Ptr) -> i32 = "SCIPinterruptSolve",
     include_event: unsafe extern "C" fn(Ptr, *mut Ptr, *const c_char, *const c_char, Option<EventExec>, Ptr) -> i32 = "SCIPincludeEventhdlrBasic",
@@ -345,8 +346,14 @@ impl<'a> Instance<'a> {
             None
         };
         let solution = unsafe { (api.best_sol)(self.ptr) };
-        let solution =
-            (!solution.is_null()).then(|| original_values(api, self.ptr, solution, variables));
+        let solution = (!solution.is_null())
+            .then(|| {
+                crate::Candidate::new(
+                    unsafe { (api.solution_objective)(self.ptr, solution) },
+                    original_values(api, self.ptr, solution, variables),
+                )
+            })
+            .transpose()?;
         Ok(Outcome {
             status,
             native_status: format!("SCIP_STATUS({raw})"),
@@ -432,9 +439,10 @@ unsafe extern "C" fn progress(scip: Ptr, _handler: Ptr, event: Ptr, raw: Ptr) ->
         if kind == BEST_SOLUTION {
             let solution = unsafe { (api.event_sol)(event) };
             if !solution.is_null() {
-                context
-                    .output
-                    .incumbent(original_values(api, scip, solution, &context.variables));
+                context.output.incumbent(
+                    unsafe { (api.solution_objective)(scip, solution) },
+                    original_values(api, scip, solution, &context.variables),
+                );
             }
         }
         OK

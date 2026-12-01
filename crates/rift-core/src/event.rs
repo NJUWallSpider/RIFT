@@ -1,4 +1,4 @@
-use crate::{ArtifactId, ClaimId, EventId, SessionId, claim::Claim, verifier::VerificationResult};
+use crate::{ArtifactId, ClaimId, EventId, SessionId, claim::Claim, miplib::VerificationResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

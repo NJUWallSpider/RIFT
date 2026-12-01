@@ -428,14 +428,14 @@ mod tests {
         use clap::Parser;
         use ratatui::{Terminal, backend::TestBackend};
         use rift_core::{
-            ModelId, SessionId, controller::Controller, model::ObjectiveSense,
-            state::ControllerConfig, verifier::Tolerances,
+            ModelId, SessionId, bounds::ObjectiveSense, controller::Controller,
+            state::ControllerConfig,
         };
         let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
         let config = Settings::default().resolve(args.solve)?;
         let temp = tempfile::tempdir()?;
         let id = SessionId(uuid::Uuid::new_v4());
-        let paths = SessionPaths::create(temp.path(), id)?;
+        let paths = SessionPaths::create(temp.path(), id, false)?;
         let mut app = App::new(&paths, &config);
         let controller = Controller::new(
             id,
@@ -444,7 +444,6 @@ mod tests {
                 objective_sense: ObjectiveSense::Minimize,
                 relative_gap_limit: Finite::ZERO,
                 time_limit_ms: 10_000,
-                tolerances: Tolerances::default(),
             },
         )?;
         for (width, height, theme) in [(143, 38, Theme::Dark), (76, 31, Theme::Light)] {

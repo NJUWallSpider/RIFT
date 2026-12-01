@@ -51,7 +51,9 @@
 
 你可以在任意辅助模型上搜索，但提交前必须还原到原始变量空间，明确所有原始变量的取值。必要时进行修复或回代。不要提交松弛解、部分赋值或仅在变换模型上可行的解。
 
-Controller 会独立检查变量界、整数性、行约束并重算目标值。Solver 的 feasible 状态不能代替这一检查。候选解被拒绝时，根据实际违反的约束或数值问题修复，不能通过修改原模型或验收容差让它通过。
+提交 MIPLIB SOL 文件。首行写 `=obj=` 与原目标值，目标值包含 MPS 的常数项。之后每行写一个原始变量名与取值，用空格或制表符分隔。保留求解器的完整数值精度，省略的变量取零。若模型元数据有 `sol_aliases`，其中的索引对应 `column_order`，在 SOL 里使用对应的别名。
+
+Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约束，并重算目标值。线性容差为 `1e-6`，整数性容差为 `1e-5`。候选解被拒绝时，根据返回的诊断修复候选解。
 
 ### 4.2 有效全局界
 
@@ -79,7 +81,7 @@ Controller 会独立检查变量界、整数性、行约束并重算目标值。
 
 一旦获得首个原始可行解、更好的原始可行解或有依据的更紧全局界，立即提交。
 
-- `rift report solution <solution-file>`：提交完整原始变量解，读取核验结果和 Claim ID。
+- `rift report solution <solution.sol>`：提交完整原始变量解，读取核验结果和 Claim ID。
 - `rift report bound --value <value>`：提交有依据的全局界及其证据。
 - `rift report infeasible --evidence <evidence-file>`：提交原问题不可行结论及其证据。
 - `rift report optimal --solution-id <accepted-claim-id> --bound <value>`：引用已接受的原始可行解，并提交与之闭合的有效全局界。仅在确实有最优性依据时使用。

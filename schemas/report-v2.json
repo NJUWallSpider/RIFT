@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:rift:report:1",
+  "$id": "urn:rift:report:2",
   "title": "RIFT report request header",
   "type": "object",
   "properties": {
-    "protocol_version": { "const": 1 },
+    "protocol_version": { "const": 2 },
     "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "model_id": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
     "type": { "enum": ["primal_solution", "dual_bound", "infeasible", "optimal", "retract", "status"] },

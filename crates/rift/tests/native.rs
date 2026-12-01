@@ -1,11 +1,10 @@
 use rift_core::{
-    model::ObjectiveSense,
-    mps,
+    bounds::ObjectiveSense,
+    miplib::SolutionChecker,
     protocol::{MAX_CONTROL_FRAME, PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
-    solution::Solution,
-    verifier::{Tolerances, verify},
 };
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufReader, Read},
     path::{Path, PathBuf},
@@ -119,10 +118,9 @@ fn installed_backends_agree_in_original_model_space() {
                     result.values
                 );
             }
-            let model = mps::parse(mps.as_bytes()).unwrap();
-            assert_eq!(result.values.len(), model.columns.len(), "{backend}/{name}");
-            assert_eq!(model.sense, ObjectiveSense::Maximize);
-            assert_eq!(model.objective_offset, 7.0);
+            assert_eq!(result.values.len(), values.len(), "{backend}/{name}");
+            assert_eq!(result.sense, ObjectiveSense::Maximize);
+            assert_eq!(result.offset, 7.0);
         }
         let result = solve(&worker, library_hash, root.path(), "infeasible", INFEASIBLE);
         assert_eq!(result.status, WorkerStatus::Infeasible, "{backend}");
@@ -131,6 +129,8 @@ fn installed_backends_agree_in_original_model_space() {
 }
 
 struct NativeResult {
+    sense: ObjectiveSense,
+    offset: f64,
     status: WorkerStatus,
     bound: Option<f64>,
     values: Vec<f64>,
@@ -140,7 +140,9 @@ struct NativeResult {
 fn solve(worker: &Path, library_hash: &str, root: &Path, name: &str, input: &str) -> NativeResult {
     let path = root.join(format!("{name}.mps"));
     fs::write(&path, input).unwrap();
-    let model = mps::parse(input.as_bytes()).unwrap();
+    let checker = SolutionChecker::new(&path).unwrap();
+    let metadata = checker.inspect(|| false).unwrap();
+    let candidate = root.join("worker.sol");
     let stderr = root.join("worker.stderr");
     let mut child = Command::new(worker)
         .current_dir(root)
@@ -177,11 +179,25 @@ fn solve(worker: &Path, library_hash: &str, root: &Path, name: &str, input: &str
             WorkerMessage::Incumbent { solution_bytes } => {
                 let mut bytes = vec![0_u8; solution_bytes as usize];
                 stream.read_exact(&mut bytes).unwrap();
-                let solution: Solution = serde_json::from_slice(&bytes).unwrap();
-                let checked = verify(&model, solution, Tolerances::default())
+                fs::write(&candidate, &bytes).unwrap();
+                let checked = checker
+                    .check(&candidate, || false)
                     .unwrap_or_else(|error| panic!("{} {name}: {error}", worker.display()));
                 objective = Some(checked.quality.objective.get());
-                values = checked.values;
+                let text = std::str::from_utf8(&bytes).unwrap();
+                let assignments: HashMap<_, f64> = text
+                    .lines()
+                    .skip(1)
+                    .map(|line| {
+                        let (column, value) = line.split_once(' ').unwrap();
+                        (column, value.parse().unwrap())
+                    })
+                    .collect();
+                values = metadata
+                    .column_order
+                    .iter()
+                    .map(|column| assignments.get(&**column).copied().unwrap_or_default())
+                    .collect();
             }
             WorkerMessage::Finished {
                 status: native_status,
@@ -207,6 +223,8 @@ fn solve(worker: &Path, library_hash: &str, root: &Path, name: &str, input: &str
         version.as_deref().unwrap_or("?")
     );
     NativeResult {
+        sense: metadata.objective_sense,
+        offset: metadata.objective_offset,
         status: status.expect("native terminal status"),
         bound,
         values,

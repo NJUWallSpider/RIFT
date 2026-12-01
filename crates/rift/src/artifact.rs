@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use rift_core::{ArtifactId, solution::Solution};
+use rift_core::{ArtifactId, miplib::CheckedSolution};
 use std::{
     fs::{self, File, Permissions},
     io::{self, BufWriter, Write},
@@ -42,7 +42,7 @@ impl ArtifactStore {
 
     pub fn path(&self, kind: ArtifactKind, id: ArtifactId) -> PathBuf {
         let name = match kind {
-            ArtifactKind::Solution => format!("{id}.json"),
+            ArtifactKind::Solution => format!("{id}.sol"),
             ArtifactKind::Evidence => id.to_string(),
         };
         self.directory(kind).join(name)
@@ -74,14 +74,18 @@ impl ArtifactStore {
         Ok(id)
     }
 
-    pub fn store_checked(&self, solution: Solution) -> Result<ArtifactId> {
+    pub fn store_checked(
+        &self,
+        solution: &CheckedSolution,
+        interrupted: impl FnMut() -> bool,
+    ) -> Result<ArtifactId> {
         let file = NamedTempFile::new_in(&self.solutions)?;
         let writer = HashingWriter {
             file: file.as_file(),
             hash: blake3::Hasher::new(),
         };
         let mut buffer = BufWriter::with_capacity(64 * 1024, writer);
-        serde_json::to_writer(&mut buffer, &solution)?;
+        solution.write_sol(&mut buffer, interrupted)?;
         buffer.flush()?;
         let HashingWriter { hash, .. } = buffer
             .into_inner()
@@ -106,7 +110,7 @@ impl ArtifactStore {
     pub fn publish_best(&self, id: ArtifactId) -> Result<()> {
         fs::hard_link(
             self.path(ArtifactKind::Solution, id),
-            self.solutions.join("best.json"),
+            self.solutions.join("best.sol"),
         )
         .context("publish verified best solution")
     }

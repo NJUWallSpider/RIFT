@@ -1,8 +1,25 @@
 //! Real-Codex checks that the Adaptive sandbox isolates files, network and
 //! the report socket. They run locally and in CI, never for users.
 
-use super::*;
-use std::path::Path;
+use super::{
+    Clock, EventSink,
+    resources::{Resources, Role},
+};
+use crate::{
+    agent::{Environment, auth::Installation},
+    artifact::ArtifactStore,
+    ipc::ReportSocket,
+    session::SessionPaths,
+};
+use anyhow::{Context, Result};
+use rift_core::{
+    ModelId, SessionId, bounds::ObjectiveSense, controller::Controller, state::ControllerConfig,
+};
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 enum SandboxFixture {
     #[cfg(target_os = "linux")]
@@ -19,10 +36,9 @@ async fn probe_sandbox() -> Result<()> {
 
 async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     use clap::Parser;
-    use rift_core::state::ControllerConfig;
     let temp = tempfile::tempdir_in("/tmp")?;
     let id = SessionId(uuid::Uuid::new_v4());
-    let paths = SessionPaths::create(temp.path(), id)?;
+    let paths = SessionPaths::create(temp.path(), id, false)?;
     let model_path = paths.model();
     std::fs::write(
         &model_path,
@@ -53,7 +69,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     ];
     let args = crate::cli::Cli::try_parse_from(args)?;
     let config = crate::config::Settings::default().resolve(args.solve)?;
-    let model = rift_core::mps::parse_path(&model_path)?;
+    let model_id = ModelId::of(&std::fs::read(&model_path)?);
     let install = Installation::locate_in(temp.path().join("codex")).await?;
     let mock_auth = install.home.join("mock-auth.json");
     let journal = paths.root.join("events.jsonl");
@@ -65,27 +81,20 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let controller = Controller::new(
         id,
         ControllerConfig {
-            model_id: model.id,
-            objective_sense: model.sense,
+            model_id,
+            objective_sense: ObjectiveSense::Minimize,
             relative_gap_limit: config.gap_limit,
             time_limit_ms: 10_000,
-            tolerances: Tolerances::default(),
         },
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
-    let (sender, _inbox) = mpsc::channel(8);
-    let (admission, _) = watch::channel(Admission::Open);
-    let sink = EventSink {
-        sender,
-        admission,
-        clock: Clock::start(Duration::from_secs(10)),
-    };
+    let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(10)), 8);
     let socket = ReportSocket::bind()?;
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
-    let environment = Environment::adaptive(&paths, &config, model.id, socket.path(), &cancel)?;
+    let environment = Environment::adaptive(&paths, &config, model_id, socket.path(), &cancel)?;
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
-    let ipc = tokio::spawn(socket.serve(model.id, artifacts, sink, view, cancel.clone()));
+    let ipc = tokio::spawn(socket.serve(model_id, artifacts, sink, view, cancel.clone()));
     #[cfg(target_os = "linux")]
     let relay = tokio::spawn(relay.serve(cancel.clone()));
     let mut command = environment.command(&install)?;

@@ -1,12 +1,13 @@
 use crate::{config::SolveConfig, runtime::Clock};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
-    SCHEMA_VERSION, SessionId, model::Model, mps, state::ControllerConfig, verifier::Tolerances,
+    ModelId, SCHEMA_VERSION, SessionId, bounds::ObjectiveSense, miplib::SolutionChecker,
+    state::ControllerConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{DirBuilder, File, Permissions},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufWriter, Read, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -22,10 +23,11 @@ pub struct SessionPaths {
     pub observer: PathBuf,
     pub workspace: PathBuf,
     pub artifacts: PathBuf,
+    compressed_model: bool,
 }
 
 impl SessionPaths {
-    pub fn create(data_dir: &Path, id: SessionId) -> Result<Self> {
+    pub fn create(data_dir: &Path, id: SessionId, compressed_model: bool) -> Result<Self> {
         let runs = data_dir.join("runs");
         DirBuilder::new()
             .mode(0o700)
@@ -41,6 +43,7 @@ impl SessionPaths {
             workspace: root.join("adaptive").join("workspace"),
             artifacts: root.join("artifacts"),
             root,
+            compressed_model,
         };
         for path in [
             &paths.input,
@@ -56,7 +59,11 @@ impl SessionPaths {
     }
 
     pub fn model(&self) -> PathBuf {
-        self.input.join("model.mps")
+        self.input.join(if self.compressed_model {
+            "model.mps.gz"
+        } else {
+            "model.mps"
+        })
     }
 
     pub fn status(&self) -> PathBuf {
@@ -128,7 +135,7 @@ pub struct ObserverManifest {
 impl Manifest {
     pub fn new(
         session: SessionId,
-        model: &Model,
+        model: &PreparedModel,
         config: &SolveConfig,
         baseline: BaselineManifest,
     ) -> Self {
@@ -143,7 +150,6 @@ impl Manifest {
                 objective_sense: model.sense,
                 relative_gap_limit: config.gap_limit,
                 time_limit_ms: config.budget.time_limit.as_millis() as u64,
-                tolerances: Tolerances::default(),
             },
             baseline,
             resources: ResourceManifest {
@@ -168,18 +174,26 @@ pub fn target() -> String {
     format!("{}-{platform}", std::env::consts::ARCH)
 }
 
+pub struct PreparedModel {
+    pub id: ModelId,
+    pub name: Box<str>,
+    pub sense: ObjectiveSense,
+    pub checker: SolutionChecker,
+}
+
 pub fn prepare_model(
     source: &Path,
     paths: &SessionPaths,
     clock: Clock,
     cancelled: &CancellationToken,
-) -> Result<Model> {
+) -> Result<PreparedModel> {
     let interrupted = || clock.expired() || cancelled.is_cancelled();
     let mut source = File::open(source).with_context(|| format!("open {}", source.display()))?;
     let metadata = source.metadata()?;
     ensure!(metadata.is_file(), "MPS input must be a regular file");
     let mut file = NamedTempFile::new_in(&paths.input)?;
     let mut buffer = vec![0; 256 * 1024];
+    let mut hash = blake3::Hasher::new();
     loop {
         ensure!(!interrupted(), "model preparation interrupted");
         let count = source.read(&mut buffer)?;
@@ -187,15 +201,26 @@ pub fn prepare_model(
             break;
         }
         file.write_all(&buffer[..count])?;
+        hash.update(&buffer[..count]);
     }
     file.as_file().sync_data()?;
     file.as_file()
         .set_permissions(Permissions::from_mode(0o400))?;
     let frozen = paths.model();
     file.persist_noclobber(&frozen)?;
-    let model = mps::parse_until(BufReader::new(File::open(frozen)?), interrupted)?;
-    write_json(&paths.input.join("model.meta.json"), &model.metadata())?;
-    Ok(model)
+    let id = ModelId(hash.finalize());
+    let checker = SolutionChecker::new(&frozen)?;
+    let metadata = checker.inspect(interrupted)?;
+    write_json(
+        &paths.input.join("model.meta.json"),
+        &metadata.with_identity(id),
+    )?;
+    Ok(PreparedModel {
+        id,
+        name: metadata.name,
+        sense: metadata.objective_sense,
+        checker,
+    })
 }
 
 pub fn write_config(paths: &SessionPaths, config: &SolveConfig) -> Result<()> {

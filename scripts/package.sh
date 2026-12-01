@@ -21,8 +21,18 @@ if [[ $(awk -F= '/^HIGHS_(MAJOR|MINOR|PATCH)=/ { print $2 }' "$highs/Version.txt
     exit 1
 fi
 
-"$cargo" build --release --locked --target "$host" -p rift -p rift-workers \
-    --bin rift --bin rift-worker-highs
+checker=$("$cargo" build --release --locked --target "$host" -p rift -p rift-workers \
+    --bin rift --bin rift-worker-highs --message-format=json-render-diagnostics |
+    python3 -c '
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("reason") == "build-script-executed":
+        checker = dict(message["env"]).get("RIFT_BUILT_SOLCHECKER")
+        if checker:
+            print(checker)
+')
+test -x "$checker"
 build_root=$("$cargo" metadata --no-deps --format-version=1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 bin_dir="$build_root/$host/release"
 highs_build=${RIFT_HIGHS_BUILD_DIR:-"$build_root/highs-1.15.1-$host"}
@@ -40,7 +50,7 @@ stage="$temporary/$name"
 installed_highs="$temporary/highs"
 cmake --install "$highs_build" --prefix "$installed_highs"
 mkdir -p "$stage/bin" "$stage/lib"
-install -m 755 "$bin_dir/rift" "$bin_dir/rift-worker-highs" "$installed_highs/bin/highs" "$stage/bin/"
+install -m 755 "$bin_dir/rift" "$bin_dir/rift-worker-highs" "$checker" "$installed_highs/bin/highs" "$stage/bin/"
 install -m 755 "$installed_highs/lib/$soname" "$stage/lib/$soname"
 ln -s "$soname" "$stage/lib/libhighs.$extension"
 source_dir="$stage/share/rift/highs-source"
@@ -51,6 +61,9 @@ wheel_cache=${RIFT_WHEEL_CACHE:-"$build_root/rift-wheel-cache"}
 wheelhouse=$(python3 scripts/prepare-wheelhouse.py "$host" "$stage/share/rift/wheelhouse" "$wheel_cache" --uv-bin-dir "$stage/bin")
 cp -R prompts schemas "$stage/"
 cp LICENSE THIRD_PARTY_NOTICES README.md "$stage/"
+printf '\n## MIPLIB 2017 Solution Checker (MIPcc26, MIT)\n\n' >> "$stage/THIRD_PARTY_NOTICES"
+cat crates/rift-core/miplib/LICENSE >> "$stage/THIRD_PARTY_NOTICES"
+printf '\n' >> "$stage/THIRD_PARTY_NOTICES"
 printf '\nThe bundled Python wheels retain their original PyPI license files and metadata.\nWheel filenames and SHA-256 digests are in %s.\n' \
     "${wheelhouse#"$stage/"}/pypi.sha256" >> "$stage/THIRD_PARTY_NOTICES"
 bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
@@ -58,6 +71,7 @@ bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
     python3 scripts/third-party-notices.py "$stage" "$highs"
 env -u RIFT_HIGHS_LIBRARY -u HIGHS_HOME "$stage/bin/rift-worker-highs" --probe
 env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$stage/bin/highs" --version
+"$stage/bin/rift-solchecker" --version
 "$stage/bin/uv" --version
 COPYFILE_DISABLE=1 tar -czf "$temporary/$name.tar.gz" -C "$temporary" "$name"
 mv "$temporary/$name.tar.gz" "dist/$name.tar.gz"

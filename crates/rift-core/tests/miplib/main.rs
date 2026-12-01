@@ -1,6 +1,8 @@
-use flate2::read::MultiGzDecoder;
-use rift_core::mps;
-use std::{collections::BTreeSet, fs, io::BufReader, path::PathBuf};
+mod reader;
+mod solution;
+
+use rift_core::miplib::read_model;
+use std::{collections::BTreeSet, fs, path::PathBuf};
 
 /// Run against the official benchmark-v2 list and the extracted benchmark archive.
 #[test]
@@ -21,15 +23,7 @@ fn miplib_2017_benchmark_v2() {
     );
     let mut failures = Vec::new();
     for name in entries {
-        let path = root.join(name);
-        let model = if name.ends_with(".gz") {
-            fs::File::open(&path)
-                .map_err(mps::MpsError::from)
-                .and_then(|file| mps::parse(BufReader::new(MultiGzDecoder::new(file))))
-        } else {
-            mps::parse_path(path)
-        };
-        match model {
+        match read_model(&root.join(name), || false) {
             Ok(model) => {
                 assert!(!model.columns.is_empty(), "{name}");
                 assert!(!model.rows.is_empty(), "{name}");

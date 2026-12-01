@@ -122,6 +122,10 @@ fn solves_frozen_input_and_replays_the_same_verified_result() {
         fs::read_to_string(root.join("input/baseline.log")).unwrap(),
         "test solver started\n"
     );
+    assert_eq!(
+        solved.solution_artifact.as_deref(),
+        Some("artifacts/solutions/best.sol")
+    );
     let solution = root.join(solved.solution_artifact.as_ref().unwrap());
     let verified = fixture
         .rift()
@@ -242,7 +246,7 @@ fn benchmark_counts_conclusion_provenance_from_committed_journals() {
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
         serde_json::json!({
-            "schema_version": 1,
+            "schema_version": rift_core::SCHEMA_VERSION,
             "sessions": 3,
             "conclusions": {
                 "agent_reported": 1,
@@ -308,7 +312,7 @@ fn jsonl_contains_only_events_and_finishes_with_persisted_result() {
     );
     assert!(events.iter().any(|event| {
         event["type"] == "primal_accepted"
-            && event["trust"] == "verified"
+            && event["trust"] == "miplib_verified"
             && event["value"].as_f64() == Some(4.0)
     }));
     assert!(events.iter().any(|event| {

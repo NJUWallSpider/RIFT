@@ -1,10 +1,9 @@
 use crate::{
     ClaimId, EventId, ModelId, SessionId,
-    bounds::{Finite, Gap},
+    bounds::{Finite, Gap, ObjectiveSense},
     claim::TrustLevel,
     event::{Lane, LaneExit, LaneExitKind, TokenUsage},
-    model::ObjectiveSense,
-    verifier::{Tolerances, VerifiedSolution},
+    miplib::VerifiedSolution,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +13,6 @@ pub struct ControllerConfig {
     pub objective_sense: ObjectiveSense,
     pub relative_gap_limit: Finite,
     pub time_limit_ms: u64,
-    pub tolerances: Tolerances,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

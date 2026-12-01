@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use libloading::Library;
 use rift_core::{
-    model::{Model, VariableKind},
+    miplib::{Model, VariableKind},
     protocol::WorkerStatus,
 };
 use std::{
@@ -359,6 +359,22 @@ impl<'a> Instance<'a> {
                 "read original solution",
             )?;
         }
+        let solution = solution
+            .map(|values| {
+                let mut objective = f64::NAN;
+                checked(
+                    unsafe {
+                        (api.double_info)(
+                            self.ptr,
+                            c"objective_function_value".as_ptr(),
+                            &mut objective,
+                        )
+                    },
+                    "read solution objective",
+                )?;
+                crate::Candidate::new(objective, values)
+            })
+            .transpose()?;
         Ok(Outcome {
             status,
             native_status: format!("HighsModelStatus({raw})"),
@@ -413,9 +429,13 @@ unsafe extern "C" fn progress(
             data.output
                 .progress(bound.and_then(|x| finite(x, data.infinity)), nodes);
             if kind == IMPROVING_SOLUTION {
+                let objective = unsafe { item(c"objective_function_value").cast::<f64>().as_ref() };
                 let solution = item(c"mip_solution").cast::<f64>();
-                if !solution.is_null() {
+                if let Some(&objective) = objective
+                    && !solution.is_null()
+                {
                     data.output.incumbent(
+                        objective,
                         unsafe { std::slice::from_raw_parts(solution, data.columns) }.to_vec(),
                     );
                 }

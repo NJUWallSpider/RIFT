@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use libloading::Library;
 use rift_core::{
-    model::{Model, VariableKind},
+    miplib::{Model, VariableKind},
     protocol::WorkerStatus,
 };
 use std::{
@@ -377,6 +377,17 @@ impl<'a> Problem<'a> {
             }
             solution = Some(values);
         }
+        let solution = solution
+            .map(|values| {
+                let mut objective = f64::NAN;
+                let attr = if mip { c"BestObj" } else { c"LpObjVal" };
+                checked(
+                    unsafe { (self.api.double_attr)(self.ptr, attr.as_ptr(), &mut objective) },
+                    "read solution objective",
+                )?;
+                crate::Candidate::new(objective, values)
+            })
+            .transpose()?;
         Ok(Outcome {
             status,
             native_status: format!("COPT_{}STATUS({raw})", if mip { "MIP" } else { "LP" }),
@@ -464,8 +475,11 @@ unsafe extern "C" fn progress(problem: Ptr, callback_data: Ptr, kind: i32, data:
                 && has_incumbent != 0
             {
                 let mut values: Vec<f64> = vec![0.0; data.columns];
-                if get(c"Incumbent", values.as_mut_ptr().cast()) == 0 {
-                    data.output.incumbent(values);
+                let mut objective = f64::NAN;
+                if get(c"BestObj", ptr::from_mut(&mut objective).cast()) == 0
+                    && get(c"Incumbent", values.as_mut_ptr().cast()) == 0
+                {
+                    data.output.incumbent(objective, values);
                 }
             }
         }

@@ -957,7 +957,7 @@ mod tests {
         let cancel = CancellationToken::new();
 
         // --backend gurobi --agent-backends open allows highs -> source copied into workspace & writable
-        let paths_open = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
+        let paths_open = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
         let open_cfg = solve_config(&[
             "rift",
             mps.to_str().unwrap(),
@@ -979,7 +979,8 @@ mod tests {
         );
 
         // --backend scip --agent-backends baseline-only disallows highs -> None even if source missing
-        let paths_research = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()))?;
+        let paths_research =
+            SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
         let research_cfg = solve_config(&[
             "rift",
             mps.to_str().unwrap(),

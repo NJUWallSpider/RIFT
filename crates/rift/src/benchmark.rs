@@ -39,7 +39,7 @@ pub fn summarize(directories: &[PathBuf]) -> Result<()> {
             match trust {
                 TrustLevel::AgentReported => counts.agent_reported += 1,
                 TrustLevel::SolverReported => counts.solver_reported += 1,
-                TrustLevel::Verified => counts.independently_verified += 1,
+                TrustLevel::MiplibVerified => counts.independently_verified += 1,
             }
         } else {
             counts.without_mathematical_conclusion += 1;

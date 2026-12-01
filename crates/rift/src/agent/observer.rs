@@ -559,7 +559,7 @@ mod tests {
     fn observer_sandbox_is_strictly_readonly_across_session_paths() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let id = SessionId(uuid::Uuid::new_v4());
-        let paths = SessionPaths::create(temp.path(), id)?;
+        let paths = SessionPaths::create(temp.path(), id, false)?;
         let codex_home = temp.path().join("codex-home");
         let work = paths.observer.join("work");
         #[cfg(target_os = "linux")]

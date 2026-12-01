@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:rift:result:1",
+  "$id": "urn:rift:result:2",
   "title": "RIFT solve result",
   "type": "object",
   "required": [
@@ -10,7 +10,7 @@
     "solution_artifact", "solution_hash", "baseline", "adaptive", "statistics"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "const": 2 },
     "session_id": { "type": "string", "format": "uuid" },
     "model_id": { "$ref": "#/$defs/hash" },
     "status": { "$ref": "#/$defs/status" },
@@ -59,7 +59,7 @@
     "unsigned": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
     "hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
     "source": { "enum": ["adaptive", "baseline", null] },
-    "trust": { "enum": ["verified", "solver_reported", "agent_reported", null] },
+    "trust": { "enum": ["miplib_verified", "solver_reported", "agent_reported", null] },
     "status": { "enum": ["optimal", "gap_limit", "infeasible", "unbounded", "time_limit", "resource_limit", "inconsistent", "cancelled", "exhausted", "error"] },
     "lane": {
       "type": "object",

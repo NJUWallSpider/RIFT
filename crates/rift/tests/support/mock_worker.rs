@@ -1,7 +1,6 @@
 use rift_core::{
     bounds::Finite,
     protocol::{PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
-    solution::Solution,
 };
 use std::{
     io::{self, Write},
@@ -111,14 +110,14 @@ fn send(output: &mut impl Write, message: WorkerMessage) -> anyhow::Result<()> {
 }
 
 fn incumbent(output: &mut impl Write, value: f64) -> anyhow::Result<()> {
-    let solution = serde_json::to_vec(&Solution::dense(vec![value]))?;
+    let solution = format!("=obj= {value:e}\nx {value:e}\n");
     send(
         output,
         WorkerMessage::Incumbent {
             solution_bytes: solution.len() as u64,
         },
     )?;
-    output.write_all(&solution)?;
+    output.write_all(solution.as_bytes())?;
     output.flush()?;
     Ok(())
 }

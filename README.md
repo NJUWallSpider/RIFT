@@ -1,6 +1,6 @@
 # RIFT
 
-RIFT 在终端求解 MPS 格式的线性规划（LP）和混合整数线性规划（MILP）。原生求解器和 Codex 并行搜索，控制器独立核验可行解、汇总上下界，并保存可重放的事件日志。
+RIFT 在终端求解 MPS 格式的线性规划（LP）和混合整数线性规划（MILP）。原生求解器和 Codex 并行搜索，控制器使用 MIPLIB Solution Checker 核验可行解、汇总上下界，并保存可重放的事件日志。
 
 **Baseline** 是独立运行的原生求解器。**Adaptive** 是 Codex 求解路线，可以读取 Baseline 的日志并向控制器提交候选解和界。**Observer** 只负责向你汇报进展。
 
@@ -32,7 +32,7 @@ export PATH="$HOME/.local/opt/$rift_release/bin:$PATH"
 rift --version
 ```
 
-应看到 `rift 0.1.0`。整个解压目录就是安装目录，请一起保留 `bin/`、`lib/` 和 `share/`。包内含 HiGHS 1.15.1、HiGHS Worker、uv 和离线 Python 包，日常使用无需 Rust 或额外安装 HiGHS。Adaptive 使用 `/usr/bin/python3` 创建环境，macOS 可通过 `xcode-select --install` 安装对应工具，Ubuntu 可安装 `python3`。
+应看到 `rift 0.1.0`。整个解压目录就是安装目录，请一起保留 `bin/`、`lib/` 和 `share/`。包内含 HiGHS 1.15.1、HiGHS Worker、`rift-solchecker`、uv 和离线 Python 包。Checker 依赖系统 GMP，macOS 可用 `brew install gmp`，Ubuntu 可用 `sudo apt install libgmp10`。Adaptive 使用 `/usr/bin/python3` 创建环境，macOS 可通过 `xcode-select --install` 安装对应工具，Ubuntu 可安装 `python3`。
 
 ### 2. 安装 Codex CLI
 
@@ -57,7 +57,7 @@ rift doctor
 rift backends
 ```
 
-检查 `Authentication` 是否显示 `authenticated`、`highs` 是否显示版本。默认包里的 SCIP、Gurobi 和 COPT 会显示 `unavailable`，配置方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
+检查 `Authentication` 是否显示 `authenticated`，以及 `Checker` 和 `highs` 是否显示版本。默认包里的 SCIP、Gurobi 和 COPT 会显示 `unavailable`，配置方法见[安装其他求解器](#安装其他求解器)。`rift doctor` 会把诊断结果逐项列出，请以各行状态为准。
 
 Linux 上 RIFT 会把各路线绑到各自的 CPU 核，有可写 cgroup 时再加 CPU 配额，见 [Linux CPU 限制](#linux-cpu-限制)。
 
@@ -91,7 +91,7 @@ rift solve first.mps --backend highs --time-limit 60 --threads 2 --no-tui \
 
 ### 使用自己的模型
 
-将 `problem.mps` 换成你从建模工具导出的文本 MPS。如果拿到的是 `.mps.gz`，先用 `gzip -dc problem.mps.gz > problem.mps` 解压。
+将 `problem.mps` 换成你从建模工具导出的 `.mps` 或 `.mps.gz` 文件。两种格式均可直接读取。
 
 ```sh
 rift solve problem.mps --time-limit 600 --threads 4 --theme dark --language zh
@@ -131,9 +131,10 @@ rift solve problem.mps --no-tui --format jsonl \
 | `primal_bound` | 已核验的最佳可行解目标值 |
 | `dual_bound`、`relative_gap` | 当前全局界和相对差距，未知或不可用的值用 `null` 表示，可查看 `gap.kind` |
 | `primal_source`、`dual_source`、`termination.trust` | 解、界和终止结论的来源及信任等级 |
-| `solution_artifact` | 最佳可行解相对于会话目录的路径，找到可行解时为 `artifacts/solutions/best.json` |
+| `primal_trust` | 经 MIPLIB 容差核验的可行解标为 `miplib_verified` |
+| `solution_artifact` | 最佳可行解相对于会话目录的路径，找到可行解时为 `artifacts/solutions/best.sol` |
 
-控制器会检查所有候选解是否满足原 MPS 的变量界、整数条件和约束。Agent 报告的对偶界和终止声明会被直接采信，与已核验可行解矛盾时会被撤销。v0.1 的独立核验只覆盖可行性。
+RIFT 使用 2026 Land-Doig MIP Competition 发布的 MIPLIB 2017 Checker 修正版。Checker 用 GMP 重算原 MPS 的目标值，并按竞赛标准核验变量界、行约束和整数性，线性容差为 `1e-6`，整数性容差为 `1e-5`。对偶界、不可行性和最优性声明沿用 Controller 的信任规则。[竞赛 Checker 和容差](https://www.mixedinteger.org/2026/competition/#solution-checker)
 
 ### 找到会话、核验解、重放
 
@@ -156,14 +157,14 @@ case "$(uname -s)" in
 esac
 rift_session="${RIFT_DATA_DIR:-$rift_default_data}/runs/$rift_run_id"
 
-rift verify "$rift_session/input/model.mps" "$rift_session/artifacts/solutions/best.json"
+rift verify "$rift_session/input/model.mps" "$rift_session/artifacts/solutions/best.sol"
 rift replay "$rift_session" --json > replay-result.json
 rift replay "$rift_session" --speed 4
 ```
 
-`verify` 应返回 `accepted: true` 和 `objective: 4.0`。`replay` 根据日志还原控制器结果。终端回放时按空格暂停，按 `←` / `→` 逐事件查看，按 `+` / `-` 调整速度，按 `q` 退出。
+`verify` 应返回 `accepted: true`、`trust: "miplib_verified"` 和 `objective: 4.0`。`rift verify` 和 `rift report solution` 都使用 MIPLIB SOL。以 `=obj= 4` 为首行，随后写 `X 2` 和 `Y 1`，每个变量占一行。省略的变量取零。`replay` 根据日志还原控制器结果。终端回放时按空格暂停，按 `←` / `→` 逐事件查看，按 `+` / `-` 调整速度，按 `q` 退出。
 
-`manifest.json` 记录 Worker 和求解器库的 BLAKE3 哈希，以及已初始化的 Agent 环境。`config.toml` 保存本次生效配置，`events.jsonl` 保存控制器事件，`input/model.mps` 是该次求解的原模型副本。批量评估时，可以将多个会话目录传给 `rift benchmark summarize`。汇总按 Agent 报告、求解器报告、独立核验和无数学结论分别计数。
+`manifest.json` 记录 Worker 和求解器库的 BLAKE3 哈希，以及已初始化的 Agent 环境。`config.toml` 保存本次生效配置，`events.jsonl` 保存控制器事件，`input/model.mps` 或 `input/model.mps.gz` 是该次求解的原模型副本。批量评估时，可以将多个会话目录传给 `rift benchmark summarize`。汇总按 Agent 报告、求解器报告、独立核验和无数学结论分别计数。
 
 ```sh
 rift benchmark summarize "$rift_session"
@@ -308,8 +309,8 @@ rift solve crates/rift-workers/tests/fixtures/native-shape.mps \
 
 需要 Rust 1.96.0、CMake、C/C++ 工具链、Git、Python 3 和前面安装的 Codex CLI 0.172.0。用 Rustup 安装 Rust，仓库的 `rust-toolchain.toml` 会选择固定版本。[Rustup 安装](https://rustup.rs/)
 
-- macOS 安装 Command Line Tools（`xcode-select --install`）和 CMake。已有 Homebrew 时可用 `brew install cmake`。[CMake 下载](https://cmake.org/download/)
-- Ubuntu 24.04 执行 `sudo apt update`，再执行 `sudo apt install build-essential cmake git python3 zlib1g-dev`。
+- macOS 安装 Command Line Tools（`xcode-select --install`）和 CMake。已有 Homebrew 时可用 `brew install cmake gmp`。[CMake 下载](https://cmake.org/download/)
+- Ubuntu 24.04 执行 `sudo apt update`，再执行 `sudo apt install build-essential cmake git python3 libgmp-dev zlib1g-dev`。
 
 在 RIFT 仓库根目录运行下列命令。直接使用 GitHub 的 **Code → Download ZIP** 解压出的源码目录也可以。
 
@@ -325,7 +326,7 @@ git -C "$rift_sources/HiGHS" checkout --detach FETCH_HEAD
 bash scripts/package.sh "$rift_sources/HiGHS"
 ```
 
-脚本编译 RIFT 和固定版本的 HiGHS，校验离线 wheel，生成协议 Schema，并将压缩包写入 `dist/`。需要重复打包时可以设置 `RIFT_WHEEL_CACHE` 指向已填充的缓存。生成包后按[安装](#安装)解压并设置 `PATH`。[HiGHS 1.15.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)
+脚本编译 RIFT、MIPLIB Solution Checker 和固定版本的 HiGHS，校验离线 wheel，生成协议 Schema，并将压缩包写入 `dist/`。需要重复打包时可以设置 `RIFT_WHEEL_CACHE` 指向已填充的缓存。生成包后按[安装](#安装)解压并设置 `PATH`。[HiGHS 1.15.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.15.1)
 
 ## 故障排查
 
@@ -336,7 +337,7 @@ bash scripts/package.sh "$rift_sources/HiGHS"
 | `AUTH_REQUIRED` | 用求解时相同的 `RIFT_DATA_DIR` 设置执行 `rift login`。SSH 上可用 `rift login --device-auth`。 |
 | `rift-worker-… is unavailable` 或加载库失败 | 先运行 `rift backends`。检查 Worker 是否在 `bin/` 或 `RIFT_WORKER_DIR`，再核对 SDK 库的绝对路径和库的架构。COPT 与 Gurobi 也需要对应许可。 |
 | `create adaptive Python environment`、`bwrap: loopback: Failed RTM_NEWADDR` | 检查主机是否允许 Codex/Bubblewrap 创建所需的用户和网络命名空间。受限主机可使用符合要求的 Linux 虚拟机。 |
-| `.mps.gz` 报 `stream did not contain valid UTF-8` | 先解压成文本 `.mps`，再用 `rift solve` 打开。 |
+| `rift-solchecker` 启动或加载失败 | 确认 `rift-solchecker` 与 `rift` 位于同一个 `bin/`，并安装系统 GMP。可用 `rift doctor` 查看 Checker 状态。 |
 
 报告问题时，可附 `rift --version`、`rift doctor` 的相关行、系统架构、实际命令和一份可公开的最小 MPS。分享日志前请检查模型内容及凭据。
 
@@ -365,7 +366,7 @@ RIFT_MIPLIB_SET=/absolute/path/to/benchmark-v2.test \
   cargo test --release --locked -p rift-core --test miplib -- --ignored
 ```
 
-`rift-core` 包含解析器、核验器和控制器，`rift-workers` 是各求解器的原生适配层，`rift` 包含命令行、Codex 会话和终端界面。[v0.1 设计文档](https://chatgpt.com/s/t_6b0d6d7c89ec8191873505749c57e566)
+`rift-core` 包含 MIPLIB Checker、Rust 封装和控制器，`rift-workers` 是各求解器的原生适配层，`rift` 包含命令行、Codex 会话和终端界面。[v0.1 设计文档](https://chatgpt.com/s/t_6b0d6d7c89ec8191873505749c57e566)
 
 ## 许可
 

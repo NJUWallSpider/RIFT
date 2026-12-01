@@ -31,6 +31,24 @@ impl From<Finite> for f64 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectiveSense {
+    #[default]
+    Minimize,
+    Maximize,
+}
+
+impl ObjectiveSense {
+    /// Converts between original objective units and the internal minimization units.
+    pub fn normalize(self, value: f64) -> f64 {
+        match self {
+            Self::Minimize => value,
+            Self::Maximize => -value,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Bound {

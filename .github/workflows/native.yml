@@ -23,6 +23,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - name: Install GMP and zlib headers on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev zlib1g-dev
+      - name: Install GMP headers on macOS
+        if: runner.os == 'macOS'
+        run: brew install gmp
       - name: Install uv for source tests
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -50,8 +58,10 @@ jobs:
           tar -xzf dist/"rift-v0.1.0-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/rift-package"
           release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
           RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR="$release/bin" \
+            RIFT_SOLCHECKER_PATH="$release/bin/rift-solchecker" \
             cargo test --locked -p rift --test native -- --ignored --nocapture
           RIFT_HIGHS_LIBRARY="$release/lib/${{ matrix.highs-library }}" \
+            RIFT_SOLCHECKER_PATH="$release/bin/rift-solchecker" \
             cargo test --locked -p rift-workers --lib differential -- --ignored
       - name: Check bundled HiGHS sources and offline wheel dependencies
         run: |

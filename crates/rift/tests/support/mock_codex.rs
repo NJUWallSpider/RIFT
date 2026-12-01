@@ -220,15 +220,12 @@ fn serve(
                         }}),
                     )?;
                     if scenario == "cooperate" {
-                        let solution_path = cwd.join("agent-solution.json");
-                        std::fs::write(
-                            &solution_path,
-                            br#"{"schema_version":1,"format":"dense","values":[4]}"#,
-                        )?;
+                        let solution_path = cwd.join("agent-solution.sol");
+                        std::fs::write(&solution_path, b"=obj= 4\nx 4\n")?;
                         run_report(
                             &path,
                             &environment,
-                            &["report", "solution", "agent-solution.json"],
+                            &["report", "solution", "agent-solution.sol"],
                             true,
                         )?;
                     } else {

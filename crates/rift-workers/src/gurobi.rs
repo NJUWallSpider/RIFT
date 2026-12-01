@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use libloading::Library;
 use rift_core::{
-    model::{Model, VariableKind},
+    miplib::{Model, VariableKind},
     protocol::WorkerStatus,
 };
 use std::{
@@ -69,6 +69,7 @@ const MESSAGE: i32 = 6;
 const MIP_OBJBND: i32 = 3001;
 const MIP_NODCNT: i32 = 3002;
 const MIPSOL_SOL: i32 = 4001;
+const MIPSOL_OBJ: i32 = 4002;
 const MESSAGE_STRING: i32 = 6001;
 
 pub struct Gurobi {
@@ -317,6 +318,18 @@ impl<'a> Problem<'a> {
         } else {
             None
         };
+        let solution = solution
+            .map(|values| {
+                let mut objective = f64::NAN;
+                self.env.checked(
+                    unsafe {
+                        (self.env.api.double_attr)(self.ptr, c"ObjVal".as_ptr(), &mut objective)
+                    },
+                    "read solution objective",
+                )?;
+                crate::Candidate::new(objective, values)
+            })
+            .transpose()?;
         Ok(Outcome {
             status,
             native_status: format!("GRB_STATUS({raw})"),
@@ -407,8 +420,11 @@ unsafe extern "C" fn progress(model: Ptr, data: Ptr, where_: i32, context: Ptr) 
             }
             MIPSOL => {
                 let mut values: Vec<f64> = vec![0.0; context.columns];
-                if get(MIPSOL_SOL, values.as_mut_ptr().cast()) == 0 {
-                    context.output.incumbent(values);
+                let mut objective = f64::NAN;
+                if get(MIPSOL_OBJ, ptr::from_mut(&mut objective).cast()) == 0
+                    && get(MIPSOL_SOL, values.as_mut_ptr().cast()) == 0
+                {
+                    context.output.incumbent(objective, values);
                 }
             }
             MESSAGE => {

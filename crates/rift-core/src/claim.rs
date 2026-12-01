@@ -1,10 +1,10 @@
-use crate::{ArtifactId, ClaimId, bounds::Finite, event::Lane, verifier::VerifiedSolution};
+use crate::{ArtifactId, ClaimId, bounds::Finite, event::Lane, miplib::VerifiedSolution};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustLevel {
-    Verified,
+    MiplibVerified,
     SolverReported,
     AgentReported,
 }
