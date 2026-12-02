@@ -1,13 +1,11 @@
 mod app;
 mod feed;
 mod render;
-mod replay;
 pub(crate) mod setup;
 mod text;
 mod theme;
 
 pub use app::History;
-pub use replay::run as replay;
 
 use crate::{config::SolveConfig, runtime::Clock, session::SessionPaths};
 use anyhow::{Context, Result};

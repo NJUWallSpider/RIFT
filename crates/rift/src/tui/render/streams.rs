@@ -144,7 +144,7 @@ fn entry_line(cx: &Ctx<'_>, entry: &Entry, full: bool) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Folds runs of same-key entries (replay keeps them apart so it can seek).
+/// Folds adjacent entries with the same key after filtering the timeline.
 fn fold(entries: &[&Entry]) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -271,7 +271,7 @@ fn reports(cx: &Ctx<'_>) -> Vec<(u64, String)> {
     if !live.is_empty() {
         return live.iter().map(|r| (r.ms, r.text.clone())).collect();
     }
-    // Replays read reports from the journal.
+    // The event journal can have a report before the detailed feed is available.
     cx.app
         .feeds
         .entries()

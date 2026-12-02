@@ -88,13 +88,12 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 }
 
 pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let replay = cx.app.playback.is_some();
-    let mut rows: Vec<(&str, &str)> = vec![
+    let rows = [
         (
-            "1 – 5",
+            "1 – 4",
             cx.t(
-                "Overview, Adaptive, Baseline, Observer, Timeline",
-                "总览、自适应、基线、观察员、时间线",
+                "Overview, Observer, Baseline, Timeline",
+                "总览、观察员、基线、时间线",
             ),
         ),
         ("Tab", cx.t("Next view", "下一个视图")),
@@ -105,40 +104,24 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         ),
         ("F", cx.t("Toggle follow", "切换跟随")),
         ("T", cx.t("Switch light or dark", "切换浅色或深色")),
-    ];
-    if replay {
-        rows.extend([
-            ("Space", cx.t("Pause or play", "暂停或播放")),
-            ("← →", cx.t("Previous or next event", "上一个或下一个事件")),
-            ("PgUp PgDn", cx.t("Jump 100 events", "跳过 100 个事件")),
+        ("PgUp PgDn", cx.t("Scroll a page", "翻页")),
+        ("Home End", cx.t("Start or end", "开头或末尾")),
+        if cx.state.phase == rift_core::state::SessionPhase::Finished {
             (
-                "Home End",
-                cx.t("First or last event", "第一个或最后一个事件"),
-            ),
-            ("+ −", cx.t("Playback speed", "播放速度")),
-            ("Q", cx.t("Close replay", "关闭回放")),
-        ]);
-    } else {
-        rows.extend([
-            ("PgUp PgDn", cx.t("Scroll a page", "翻页")),
-            ("Home End", cx.t("Start or end", "开头或末尾")),
-            if cx.state.phase == rift_core::state::SessionPhase::Finished {
-                (
-                    "Q  Ctrl+C",
-                    cx.t("Close (results are saved)", "退出（结果已保存）"),
-                )
-            } else {
-                (
-                    "Q  Ctrl+C",
-                    cx.t(
-                        "Cancel the solve (results are kept)",
-                        "取消求解（保留已有结果）",
-                    ),
-                )
-            },
-        ]);
-    }
-    rows.push(("?", cx.t("Close help", "关闭帮助")));
+                "Q  Ctrl+C",
+                cx.t("Close (results are saved)", "退出（结果已保存）"),
+            )
+        } else {
+            (
+                "Q  Ctrl+C",
+                cx.t(
+                    "Cancel the solve (results are kept)",
+                    "取消求解（保留已有结果）",
+                ),
+            )
+        },
+        ("?", cx.t("Close help", "关闭帮助")),
+    ];
     let mut lines = vec![Line::default()];
     lines.extend(rows.into_iter().map(|(key, text)| {
         Line::from(vec![

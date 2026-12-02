@@ -61,19 +61,19 @@ pub trait NativeBackend: Sized {
 
 #[derive(Parser)]
 struct Args {
-    #[arg(long)]
+    #[arg(long, hide = true)]
     probe: bool,
-    #[arg(long, requires = "probe")]
+    #[arg(long, requires = "probe", hide = true)]
     library_only: bool,
     #[arg(long, required_unless_present = "probe")]
     model: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, hide = true)]
     expected_library_hash: Option<blake3::Hash>,
     #[arg(long, default_value_t = 3600.0)]
     time_limit: f64,
     #[arg(long, default_value_t = 1)]
     threads: i32,
-    #[arg(long, default_value = "stdout", value_parser = ["stdout"])]
+    #[arg(long, default_value = "stdout", value_parser = ["stdout"], hide = true)]
     event_channel: String,
 }
 

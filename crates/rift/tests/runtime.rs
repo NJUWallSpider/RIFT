@@ -99,7 +99,7 @@ fn checked(output: Output, exit_code: i32) -> SolveResult {
 }
 
 #[test]
-fn solves_frozen_input_and_replays_the_same_verified_result() {
+fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let fixture = Fixture::new();
     let actual = fixture.temp.path().join("explicit-result.json");
     let solved = checked(
@@ -143,132 +143,23 @@ fn solves_frozen_input_and_replays_the_same_verified_result() {
         "{}",
         String::from_utf8_lossy(&verified.stderr)
     );
-    let replayed = checked(
-        fixture
-            .rift()
-            .args(["replay", "--json"])
-            .arg(root)
-            .output()
-            .unwrap(),
-        0,
-    );
-    assert_eq!(solved, replayed);
+    let saved: SolveResult =
+        serde_json::from_slice(&fs::read(root.join("result.json")).unwrap()).unwrap();
+    assert_eq!(solved, saved);
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let events: Vec<serde_json::Value> = events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["type"], "session_started");
+    assert!(events.iter().any(|event| {
+        event["type"] == "solution_verified" && event["result"]["status"] == "accepted"
+    }));
+    assert_eq!(events.last().unwrap()["type"], "finalization_completed");
 
-    let manifest_path = fixture.root().join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["adaptive"]["network_policy"], "off");
-    manifest["adaptive"]["network_policy"] = "packages-only".into();
-    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let replayed = checked(
-        fixture
-            .rift()
-            .args(["replay", "--json"])
-            .arg(fixture.root())
-            .output()
-            .unwrap(),
-        0,
-    );
-    assert_eq!(solved, replayed);
-}
-
-#[test]
-fn replay_detects_an_altered_claim_disposition() {
-    let fixture = Fixture::new();
-    checked(fixture.solve("", 5.0, true, "json").output().unwrap(), 0);
-    let root = fixture.root();
-    let path = root.join("events.jsonl");
-    let original = fs::read_to_string(&path).unwrap();
-    let altered = original.replacen(
-        "\"disposition\":\"accepted\"",
-        "\"disposition\":\"revoked\"",
-        1,
-    );
-    assert_ne!(original, altered);
-    fs::write(path, altered).unwrap();
-    let output = fixture.rift().arg("replay").arg(root).output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("journal effects diverge"));
-}
-
-#[test]
-fn benchmark_counts_conclusion_provenance_from_committed_journals() {
-    let solver_reported = Fixture::new();
-    let agent_reported = Fixture::new();
-    let inconsistent = Fixture::new();
-    for (fixture, worker, codex, status, exit) in [
-        (
-            &solver_reported,
-            "bound_hold",
-            "cooperate",
-            TerminationReason::Optimal,
-            0,
-        ),
-        (
-            &agent_reported,
-            "incumbent_hold",
-            "steer",
-            TerminationReason::Optimal,
-            0,
-        ),
-        (
-            &inconsistent,
-            "cross",
-            "",
-            TerminationReason::Inconsistent,
-            2,
-        ),
-    ] {
-        let result = checked(
-            fixture
-                .solve(worker, 8.0, true, "json")
-                .env("RIFT_TEST_CODEX_SCENARIO", codex)
-                .output()
-                .unwrap(),
-            exit,
-        );
-        assert_eq!(result.status, status);
-    }
-    let roots = [
-        solver_reported.root(),
-        agent_reported.root(),
-        inconsistent.root(),
-    ];
-    fs::write(roots[0].join("result.json"), "{}").unwrap();
-    let output = solver_reported
-        .rift()
-        .args(["benchmark", "summarize"])
-        .args(&roots)
-        .env_remove("RIFT_CODEX_PATH")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
-        serde_json::json!({
-            "schema_version": rift_core::SCHEMA_VERSION,
-            "sessions": 3,
-            "conclusions": {
-                "agent_reported": 1,
-                "solver_reported": 1,
-                "independently_verified": 0,
-                "without_mathematical_conclusion": 1,
-            }
-        })
-    );
-    let duplicate = solver_reported
-        .rift()
-        .args(["benchmark", "summarize"])
-        .args([&roots[0], &roots[0]])
-        .output()
-        .unwrap();
-    assert!(!duplicate.status.success());
-    assert!(duplicate.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("duplicate benchmark session"));
 }
 
 #[test]
@@ -354,17 +245,9 @@ fn an_unread_jsonl_pipe_does_not_prevent_persisting_the_result() {
     let root = fixture.root();
     let saved: SolveResult =
         serde_json::from_slice(&fs::read(root.join("result.json")).unwrap()).unwrap();
-    let replayed = checked(
-        fixture
-            .rift()
-            .arg("replay")
-            .arg(root)
-            .arg("--json")
-            .output()
-            .unwrap(),
-        0,
-    );
-    assert_eq!(saved, replayed);
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let last: serde_json::Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    assert_eq!(last["type"], "finalization_completed");
     assert!(saved.statistics.accepted_dual_bounds > 100);
 }
 
@@ -517,6 +400,51 @@ fn adaptive_exits_after_its_only_turn_while_baseline_keeps_solving() {
             "{scenario}"
         );
     }
+}
+
+#[test]
+fn login_short_circuits_when_already_authenticated() {
+    for options in [&[][..], &["--device-auth"][..], &["--with-api-key"][..]] {
+        let fixture = Fixture::new();
+        let trace = fixture.temp.path().join("codex.trace");
+        let output = fixture
+            .rift()
+            .arg("login")
+            .args(options)
+            .env_remove("OPENAI_API_KEY")
+            .env("RIFT_TEST_CODEX_TRACE", &trace)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"Already logged in to Codex.\n");
+        assert_eq!(fs::read_to_string(trace).unwrap(), "login status\n");
+    }
+}
+
+#[test]
+fn login_starts_the_requested_flow_when_signed_out() {
+    let fixture = Fixture::new();
+    let trace = fixture.temp.path().join("codex.trace");
+    let output = fixture
+        .rift()
+        .args(["login", "--device-auth"])
+        .env("RIFT_TEST_CODEX_SCENARIO", "unauthenticated")
+        .env("RIFT_TEST_CODEX_TRACE", &trace)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(trace).unwrap(),
+        "login status\nlogin --device-auth\n"
+    );
 }
 
 #[test]

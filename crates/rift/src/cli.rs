@@ -20,6 +20,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Solve an LP or MILP model.
     Solve(Box<SolveArgs>),
     /// Download and verify RIFT's pinned runtime dependencies.
     Setup {
@@ -35,7 +36,7 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Sign in using Codex's official authentication flow.
+    /// Check RIFT's Codex login and sign in if needed.
     Login {
         #[arg(long, conflicts_with = "device_auth")]
         with_api_key: bool,
@@ -55,30 +56,14 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Replay the recorded controller events without starting either solve lane.
-    Replay {
-        session_directory: PathBuf,
-        /// Print the reconstructed result as JSON even in an interactive terminal.
-        #[arg(long)]
-        json: bool,
-        /// Set the playback rate (0.25 to 64 times the recorded speed).
-        #[arg(long, conflicts_with = "json", value_parser = playback_speed)]
-        speed: Option<f64>,
-        /// Start playback at this journal event ID.
-        #[arg(long, conflicts_with = "json")]
-        from_event: Option<u64>,
-    },
-    /// Summarize recorded benchmark results.
-    Benchmark {
-        #[command(subcommand)]
-        command: BenchmarkCommand,
-    },
     /// Submit a mathematical claim from the adaptive workspace.
+    #[command(hide = true)]
     Report {
         #[command(subcommand)]
         claim: Report,
     },
     /// Read the current controller snapshot from the adaptive workspace.
+    #[command(hide = true)]
     Status {
         #[arg(long)]
         json: bool,
@@ -87,6 +72,7 @@ pub enum Command {
     Backends,
     /// Check the local execution environment.
     Doctor,
+    /// Inspect the effective RIFT configuration.
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
@@ -95,23 +81,6 @@ pub enum Command {
     SandboxProbe {
         #[command(subcommand)]
         probe: SandboxProbe,
-    },
-}
-
-fn playback_speed(input: &str) -> Result<f64, String> {
-    input
-        .parse::<f64>()
-        .ok()
-        .filter(|value| (0.25..=64.0).contains(value))
-        .ok_or_else(|| "playback speed must be between 0.25 and 64".into())
-}
-
-#[derive(Subcommand)]
-pub enum BenchmarkCommand {
-    /// Count completed sessions by the provenance of their mathematical conclusion.
-    Summarize {
-        #[arg(required = true, value_name = "SESSION_DIRECTORY")]
-        session_directories: Vec<PathBuf>,
     },
 }
 
@@ -219,4 +188,52 @@ pub enum Format {
     Text,
     Json,
     Jsonl,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn public_help_omits_internal_commands() {
+        let mut command = Cli::command();
+        for name in ["replay", "benchmark"] {
+            assert!(command.find_subcommand(name).is_none());
+        }
+        let help = command.render_long_help().to_string();
+        let listed = |name| {
+            help.lines()
+                .any(|line| line.split_whitespace().next() == Some(name))
+        };
+        for name in ["report", "status", "sandbox-probe"] {
+            assert!(!listed(name), "{name} appeared in public help");
+        }
+        for name in [
+            "solve", "setup", "login", "logout", "verify", "backends", "doctor", "config",
+        ] {
+            assert!(listed(name), "{name} was missing from public help");
+        }
+    }
+
+    #[test]
+    fn internal_commands_still_parse() -> anyhow::Result<()> {
+        assert!(matches!(
+            Cli::try_parse_from(["rift", "report", "solution", "candidate.sol"])?.command,
+            Some(Command::Report {
+                claim: Report::Solution { .. }
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["rift", "status", "--json"])?.command,
+            Some(Command::Status { json: true })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["rift", "sandbox-probe", "read", "fixture"])?.command,
+            Some(Command::SandboxProbe {
+                probe: SandboxProbe::Read { .. }
+            })
+        ));
+        Ok(())
+    }
 }

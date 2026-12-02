@@ -153,27 +153,12 @@ pub struct Timeline {
     pub entries: VecDeque<Entry>,
     claims: std::collections::HashMap<u64, (Who, &'static str)>,
     lang_zh: bool,
-    limit: usize,
-    /// Live runs fold bound updates together; replay keeps every entry so it can seek.
-    coalesce: bool,
 }
 
 impl Timeline {
     pub fn new(zh: bool) -> Self {
         Self {
             lang_zh: zh,
-            limit: TIMELINE_LIMIT,
-            coalesce: true,
-            ..Self::default()
-        }
-    }
-
-    /// Unbounded and uncoalesced, for replay.
-    pub fn complete(zh: bool) -> Self {
-        Self {
-            lang_zh: zh,
-            limit: usize::MAX,
-            coalesce: false,
             ..Self::default()
         }
     }
@@ -184,21 +169,19 @@ impl Timeline {
         };
         for mut entry in self.parse(&event) {
             // A run of bound updates reads as one line; only quiet entries may sit between.
-            if self.coalesce
-                && entry.key.is_some()
+            if entry.key.is_some()
                 && let Some(index) = self
                     .entries
                     .iter()
                     .rposition(|e| e.key == entry.key || e.severity != Severity::Quiet)
                 && self.entries[index].key == entry.key
             {
-                // Updating in place keeps entry counts monotonic, which replay relies on.
                 entry.repeats = self.entries[index].repeats + 1;
                 entry.ms = self.entries[index].ms.max(entry.ms);
                 self.entries[index] = entry;
                 continue;
             }
-            if self.entries.len() == self.limit {
+            if self.entries.len() == TIMELINE_LIMIT {
                 self.entries.pop_front();
             }
             self.entries.push_back(entry);
@@ -694,7 +677,7 @@ mod coalescing {
     }
 
     #[test]
-    fn live_runs_fold_bound_updates_and_replay_keeps_them() {
+    fn timeline_folds_bound_updates() {
         let lines = [
             dual(1, 1.0),
             r#"{"id":2,"elapsed_ms":2000,"type":"baseline_status_reported","native_status":"x"}"#
@@ -703,10 +686,8 @@ mod coalescing {
             dual(4, 3.0),
         ];
         let mut live = Timeline::new(false);
-        let mut replay = Timeline::complete(false);
         for line in &lines {
             live.push_line(line.as_bytes());
-            replay.push_line(line.as_bytes());
         }
         let folded: Vec<_> = live
             .entries
@@ -715,13 +696,5 @@ mod coalescing {
             .collect();
         assert_eq!(folded.len(), 1);
         assert_eq!((folded[0].repeats, folded[0].value), (3, Some(3.0)));
-        assert_eq!(
-            replay
-                .entries
-                .iter()
-                .filter(|e| e.mark == Mark::Accepted)
-                .count(),
-            3
-        );
     }
 }

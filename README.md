@@ -1,6 +1,6 @@
 # RIFT
 
-RIFT 在终端求解 MPS 格式的线性规划（LP）和混合整数线性规划（MILP）。原生求解器和 Codex 并行搜索，控制器使用 MIPLIB Solution Checker 核验可行解、汇总上下界，并保存可重放的事件日志。
+RIFT 在终端求解 MPS 格式的线性规划（LP）和混合整数线性规划（MILP）。原生求解器和 Codex 并行搜索，控制器使用 MIPLIB Solution Checker 核验可行解、汇总上下界，并保存事件日志。
 
 **Baseline** 是独立运行的原生求解器。**Adaptive** 是 Codex 求解路线，可以读取 Baseline 的日志并向控制器提交候选解和界。**Observer** 只负责向你汇报进展。
 
@@ -56,7 +56,7 @@ rift setup --with scip --yes
 
 有浏览器的机器执行 `rift login`，按提示完成 ChatGPT 登录。SSH 或无浏览器的服务器执行 `rift login --device-auth`，用另一台设备打开终端显示的链接并输入一次性验证码。设备登录需要先在个人账户安全设置或工作区权限中启用。[Codex 登录说明](https://developers.openai.com/codex/auth#login-on-headless-devices)
 
-使用 API Key 时，先通过环境变量提供 `OPENAI_API_KEY`，再执行 `rift login --with-api-key`。RIFT 将登录信息保存在自己的数据目录中。首次交互式求解可以提示登录，批处理前请先完成登录。
+使用 API Key 时，先通过环境变量提供 `OPENAI_API_KEY`，再执行 `rift login --with-api-key`。RIFT 将登录信息保存在自己的数据目录中。已有登录时，`rift login` 会直接报告成功。首次交互式求解可以提示登录，批处理前请先完成登录。
 
 ```sh
 rift doctor
@@ -151,7 +151,7 @@ rift solve problem.mps --no-tui --format jsonl \
 
 RIFT 使用 2026 Land-Doig MIP Competition 发布的 MIPLIB 2017 Checker 修正版。Checker 用 GMP 重算原 MPS 的目标值，并按竞赛标准核验变量界、行约束和整数性，线性容差为 `1e-6`，整数性容差为 `1e-5`。对偶界、不可行性和最优性声明沿用 Controller 的信任规则。[竞赛 Checker 和容差](https://www.mixedinteger.org/2026/competition/#solution-checker)
 
-### 找到会话、核验解、重放
+### 找到会话并核验解
 
 每次运行写入 `<数据目录>/runs/<session_id>/`。文本模式结尾会打印 `result.json` 的完整路径，JSON 结果里有 `session_id`。默认目录如下。
 
@@ -162,7 +162,7 @@ RIFT 使用 2026 Land-Doig MIP Competition 发布的 MIPLIB 2017 Checker 修正�
 
 Linux 设置了 `XDG_DATA_HOME` 或 `XDG_CONFIG_HOME` 时会使用对应目录。需要自定义时，设置 `RIFT_DATA_DIR`（含登录信息和会话）或者 `RIFT_CONFIG_FILE`（TOML 文件）。使用新的数据目录时，请用同一个 `RIFT_DATA_DIR` 设置执行登录和求解。
 
-接着上面的 `first.mps` 示例，可以直接核验最佳解并重放同一次运行。以下查找命令需要 Python 3。
+接着上面的 `first.mps` 示例，可以核验最佳解并查看控制器事件。以下查找命令需要 Python 3。
 
 ```sh
 rift_run_id=$(python3 -c 'import json; print(json.load(open("first-result.json"))["session_id"])')
@@ -173,17 +173,12 @@ esac
 rift_session="${RIFT_DATA_DIR:-$rift_default_data}/runs/$rift_run_id"
 
 rift verify "$rift_session/input/model.mps" "$rift_session/artifacts/solutions/best.sol"
-rift replay "$rift_session" --json > replay-result.json
-rift replay "$rift_session" --speed 4
+less "$rift_session/events.jsonl"
 ```
 
-`verify` 应返回 `accepted: true`、`trust: "miplib_verified"` 和 `objective: 4.0`。`rift verify` 和 `rift report solution` 都使用 MIPLIB SOL。以 `=obj= 4` 为首行，随后写 `X 2` 和 `Y 1`，每个变量占一行。省略的变量取零。`replay` 根据日志还原控制器结果。终端回放时按空格暂停，按 `←` / `→` 逐事件查看，按 `+` / `-` 调整速度，按 `q` 退出。
+`verify` 应返回 `accepted: true`、`trust: "miplib_verified"` 和 `objective: 4.0`。MIPLIB SOL 以 `=obj= 4` 为首行，随后写 `X 2` 和 `Y 1`，每个变量占一行。省略的变量取零。
 
-`manifest.json` 记录 Worker 和求解器库的 BLAKE3 哈希，以及已初始化的 Agent 环境。`config.toml` 保存本次生效配置，`events.jsonl` 保存控制器事件，`input/model.mps` 或 `input/model.mps.gz` 是该次求解的原模型副本。批量评估时，可以将多个会话目录传给 `rift benchmark summarize`。汇总按 Agent 报告、求解器报告、独立核验和无数学结论分别计数。
-
-```sh
-rift benchmark summarize "$rift_session"
-```
+`manifest.json` 记录 Worker 和求解器库的 BLAKE3 哈希，以及已初始化的 Agent 环境。`config.toml` 保存本次生效配置，`events.jsonl` 保存控制器事件，`result.json` 保存最终结果，`input/model.mps` 或 `input/model.mps.gz` 是该次求解的原模型副本。
 
 ## 配置
 

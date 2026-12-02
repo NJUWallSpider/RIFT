@@ -107,9 +107,11 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             cx.t("gap target", "差距目标"),
             format::percent(info.gap_limit)
         )];
-        if let Some(threads) = info.threads {
-            parts.push(format!("{threads} {}", cx.t("cores per lane", "核/路线")));
-        }
+        parts.push(format!(
+            "{} {}",
+            info.threads,
+            cx.t("cores per lane", "核/路线")
+        ));
         if cx.state.pending_verifications > 0 {
             parts.push(format!(
                 "{} {}",
@@ -120,24 +122,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         detail.push(Span::styled(parts.join("  ·  "), cx.muted()));
     }
     frame.render_widget(Paragraph::new(Line::from(detail)), second);
-    if let Some(playback) = &cx.app.playback {
-        let state = if playback.playing {
-            cx.t("▶ playing", "▶ 播放")
-        } else {
-            cx.t("❚❚ paused", "❚❚ 暂停")
-        };
-        let text = format!(
-            "{} {state} ×{} · #{}/{} ",
-            cx.t("REPLAY", "回放"),
-            playback.speed,
-            playback.event,
-            playback.last_event
-        );
-        frame.render_widget(
-            Paragraph::new(Line::styled(text, Style::new().fg(p.rift)).right_aligned()),
-            second,
-        );
-    }
 }
 
 fn bar(eighths: usize, width: usize, fill: Color, empty: Color) -> Vec<Span<'static>> {

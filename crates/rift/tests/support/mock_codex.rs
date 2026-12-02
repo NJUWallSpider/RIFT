@@ -15,10 +15,20 @@ fn main() -> Result<()> {
         println!("codex-cli 0.172.0");
         return Ok(());
     }
-    if args.iter().any(|arg| arg == "login" || arg == "logout") {
-        if scenario == "unauthenticated" {
+    let mut trace = std::env::var_os("RIFT_TEST_CODEX_TRACE")
+        .map(|path| OpenOptions::new().append(true).create(true).open(path))
+        .transpose()?;
+    if let Some(index) = args.iter().position(|arg| arg == "login") {
+        let options = &args[index + 1..];
+        if let Some(trace) = &mut trace {
+            writeln!(trace, "{}", args[index..].join(" "))?;
+        }
+        if options == ["status"] && scenario == "unauthenticated" {
             std::process::exit(1);
         }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "logout") {
         return Ok(());
     }
     let overrides = args
@@ -31,9 +41,6 @@ fn main() -> Result<()> {
         .and_then(toml::Value::as_table)
         .cloned()
         .unwrap_or_default();
-    let trace = std::env::var_os("RIFT_TEST_CODEX_TRACE")
-        .map(|path| OpenOptions::new().append(true).create(true).open(path))
-        .transpose()?;
     serve(scenario, environment, trace)
 }
 

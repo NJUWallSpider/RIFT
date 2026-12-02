@@ -32,7 +32,7 @@ pub struct Clock {
 impl Clock {
     pub(super) fn start(limit: Duration) -> Self {
         let start = Instant::now();
-        // The controller uses whole milliseconds for replay; share its cutoff.
+        // The controller uses whole milliseconds for event timestamps; share its cutoff.
         let deadline = start + Duration::from_millis(limit.as_millis() as u64);
         Self { start, deadline }
     }

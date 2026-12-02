@@ -87,9 +87,7 @@ pub fn draw(
     ])
     .areas(area);
     header::draw(frame, top, &cx);
-    let splash = state.phase == SessionPhase::Preparing
-        && app.playback.is_none()
-        && app.view == View::Overview;
+    let splash = state.phase == SessionPhase::Preparing && app.view == View::Overview;
     if splash {
         overlay::splash(frame, body, &cx);
     } else {
@@ -223,39 +221,6 @@ pub fn spaced(text: &str) -> String {
     }
 }
 
-/// Playback position along the whole journal, with accepted solutions marked.
-fn scrubber(cx: &Ctx<'_>, width: usize) -> Line<'static> {
-    let Some(playback) = &cx.app.playback else {
-        return Line::default();
-    };
-    let width = width.max(4);
-    let total = cx.app.feeds.timeline.entries.len().max(1);
-    let head = playback.position * width / playback.total.max(1);
-    let mut marks = vec![false; width];
-    for (index, entry) in cx.app.feeds.timeline.entries.iter().enumerate() {
-        if entry.mark == super::feed::Mark::Accepted {
-            marks[(index * width / total).min(width - 1)] = true;
-        }
-    }
-    let spans = (0..width)
-        .map(|i| {
-            if i == head.min(width - 1) {
-                Span::styled("●", Style::new().fg(cx.p.rift))
-            } else if marks[i] {
-                Span::styled(
-                    "◆",
-                    Style::new().fg(if i < head { cx.p.ok } else { cx.p.faint }),
-                )
-            } else if i < head {
-                Span::styled("━", Style::new().fg(cx.p.rift))
-            } else {
-                Span::styled("─", Style::new().fg(cx.p.hairline))
-            }
-        })
-        .collect::<Vec<_>>();
-    Line::from(spans)
-}
-
 fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let names = cx.app.lang.views();
     let mut spans = vec![Span::raw(" ")];
@@ -280,47 +245,19 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             },
         ));
     }
-    let mut tabs = Line::from(spans);
-    if cx.app.playback.is_some() && area.width >= 100 {
-        // Replays trade the view names for the scrubber; the number keys still work.
-        let numbers: Vec<Span> = (1..=View::ALL.len())
-            .map(|n| {
-                let active = View::ALL[n - 1] == cx.app.view;
-                Span::styled(
-                    format!("{n}"),
-                    if active {
-                        Style::new().fg(cx.p.background).bg(cx.p.rift)
-                    } else {
-                        cx.faint()
-                    },
-                )
-            })
-            .collect();
-        let mut row = vec![Span::raw(" ")];
-        for number in numbers {
-            row.push(number);
-            row.push(Span::raw(" "));
-        }
-        row.push(Span::raw(" "));
-        let width = (area.width as usize).saturating_sub(row.len() + 58);
-        row.extend(scrubber(cx, width).spans);
-        tabs = Line::from(row);
-    }
+    let tabs = Line::from(spans);
     let used = tabs.width() as u16;
     frame.render_widget(Paragraph::new(tabs), area);
-    let keys = match &cx.app.playback {
-        Some(_) => cx.t(
-            "Space play  ←→ step  +− speed  T theme  ? help  Q quit ",
-            "空格 播放  ←→ 单步  +− 速度  T 主题  ? 帮助  Q 退出 ",
-        ),
-        None if cx.state.phase == SessionPhase::Finished => cx.t(
+    let keys = if cx.state.phase == SessionPhase::Finished {
+        cx.t(
             "Results saved  ·  ↑↓ scroll  T theme  ? help  Q quit ",
             "结果已保存  ·  ↑↓ 滚动  T 主题  ? 帮助  Q 退出 ",
-        ),
-        None => cx.t(
+        )
+    } else {
+        cx.t(
             "↑↓ scroll  T theme  ? help  Q cancel ",
             "↑↓ 滚动  T 主题  ? 帮助  Q 取消 ",
-        ),
+        )
     };
     let keys = Line::styled(keys, cx.faint());
     if area.width >= used + keys.width() as u16 {
@@ -334,7 +271,7 @@ fn tiny(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         rift_core::bounds::Gap::Infinite => "∞".into(),
         rift_core::bounds::Gap::Unknown => "—".into(),
     };
-    let action = if cx.app.playback.is_some() {
+    let action = if cx.state.phase == SessionPhase::Finished {
         cx.t("Q quit", "Q 退出")
     } else {
         cx.t("Q cancel", "Q 取消")

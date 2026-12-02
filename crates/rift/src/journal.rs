@@ -1,19 +1,18 @@
-use crate::{cli::Format, session::Manifest};
-use anyhow::{Context, Result, ensure};
+use crate::cli::Format;
+use anyhow::{Context, Result};
 use rift_core::{
-    ClaimId, EventId, SCHEMA_VERSION, SessionId,
+    ClaimId, EventId, SessionId,
     bounds::Finite,
     claim::{Claim, ClaimDisposition, TrustLevel},
     controller::{Controller, Effect},
     event::{Event, EventEnvelope, Lane},
     result::SolveResult,
-    state::{SessionPhase, SolveSnapshot},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
+    io::{self, BufWriter, Write},
+    path::PathBuf,
     time::Duration,
 };
 use tokio::{
@@ -21,11 +20,11 @@ use tokio::{
     task::JoinHandle,
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct Entry {
     #[serde(flatten)]
     envelope: EventEnvelope,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     effects: Vec<Effect>,
 }
 
@@ -270,43 +269,4 @@ fn audit_effects(effects: &[Effect]) -> Vec<Effect> {
         .filter(|effect| !matches!(effect, Effect::PublishSnapshot))
         .cloned()
         .collect()
-}
-
-pub struct Replayed {
-    pub manifest: Manifest,
-    pub result: SolveResult,
-}
-
-pub fn replay(root: &Path, mut visit: impl FnMut(&SolveSnapshot, &str)) -> Result<Replayed> {
-    let manifest: Manifest =
-        serde_json::from_reader(BufReader::new(File::open(root.join("manifest.json"))?))?;
-    ensure!(
-        manifest.schema_version == SCHEMA_VERSION,
-        "unsupported manifest schema"
-    );
-    let mut controller = Controller::new(manifest.session_id, manifest.controller.clone())?;
-    let file = BufReader::new(File::open(root.join("events.jsonl"))?);
-    for (index, line) in file.lines().enumerate() {
-        let line = line?;
-        let entry: Entry = serde_json::from_str(&line)
-            .with_context(|| format!("invalid journal line {}", index + 1))?;
-        let effects = controller
-            .apply(entry.envelope)
-            .with_context(|| format!("invalid journal event at line {}", index + 1))?;
-        ensure!(
-            audit_effects(&effects) == entry.effects,
-            "journal effects diverge at line {}",
-            index + 1
-        );
-        visit(controller.snapshot(), &line);
-    }
-    ensure!(
-        controller.snapshot().phase == SessionPhase::Finished,
-        "journal is incomplete"
-    );
-    let mut result = controller
-        .result()
-        .context("journal has no committed result")?;
-    result.baseline.backend = Some(manifest.baseline.name.clone());
-    Ok(Replayed { manifest, result })
 }

@@ -7,9 +7,9 @@ use crate::{config::SolveConfig, session::SessionPaths};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rift_core::state::SolveSnapshot;
-use std::{collections::VecDeque, path::Path, sync::Mutex};
+use std::{collections::VecDeque, sync::Mutex};
 
-pub const HISTORY_POINTS: usize = 4096;
+const HISTORY_POINTS: usize = 4096;
 
 /// Series indices into `Point::values`.
 pub const PRIMAL: usize = 0;
@@ -118,7 +118,7 @@ pub struct Info {
     pub observer: bool,
     pub time_limit_ms: u64,
     pub gap_limit: f64,
-    pub threads: Option<u32>,
+    pub threads: u32,
 }
 
 pub struct Feeds {
@@ -126,68 +126,37 @@ pub struct Feeds {
     pub transcript: Transcript,
     pub reports: Reports,
     pub baseline: RawLog,
-    /// During replay, how many timeline entries the playhead has reached.
-    pub visible: Option<usize>,
-    tails: Option<[Tail; 4]>,
+    tails: [Tail; 4],
 }
 
 impl Feeds {
-    fn new(lang: Lang, root: Option<&Path>, paths: Option<&SessionPaths>) -> Self {
-        let tails = paths.map(|paths| {
-            [
+    fn new(lang: Lang, paths: &SessionPaths) -> Self {
+        Self {
+            timeline: Timeline::new(lang == Lang::Zh),
+            transcript: Transcript::default(),
+            reports: Reports::default(),
+            baseline: RawLog::default(),
+            tails: [
                 Tail::new(paths.root.join("events.jsonl")),
                 Tail::new(paths.adaptive.join("transcript.jsonl")),
                 Tail::new(paths.observer.join("reports.jsonl")),
                 Tail::new(paths.input.join("baseline.log")),
-            ]
-        });
-        let mut feeds = Self {
-            timeline: if root.is_some() {
-                Timeline::complete(lang == Lang::Zh)
-            } else {
-                Timeline::new(lang == Lang::Zh)
-            },
-            visible: None,
-            transcript: Transcript::default(),
-            reports: Reports::default(),
-            baseline: RawLog::default(),
-            tails,
-        };
-        if let Some(root) = root {
-            // Replay shows the agent and solver logs in full; the timeline follows the playhead.
-            let mut transcript = Tail::new(root.join("adaptive").join("transcript.jsonl"));
-            let mut baseline = Tail::new(root.join("input").join("baseline.log"));
-            let _ = transcript.poll(|line| feeds.transcript.push_line(line));
-            let _ = baseline.poll(|line| feeds.baseline.push_line(line));
-            feeds.transcript.thinking = false;
+            ],
         }
-        feeds
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
-        let count = self.visible.unwrap_or(self.timeline.entries.len());
-        self.timeline.entries.iter().take(count)
+        self.timeline.entries.iter()
     }
 
     pub fn poll(&mut self) -> Result<bool> {
-        let Some([events, transcript, reports, baseline]) = &mut self.tails else {
-            return Ok(false);
-        };
+        let [events, transcript, reports, baseline] = &mut self.tails;
         let mut changed = events.poll(|line| self.timeline.push_line(line))?;
         changed |= transcript.poll(|line| self.transcript.push_line(line))?;
         changed |= reports.poll(|line| self.reports.push_line(line))?;
         changed |= baseline.poll(|line| self.baseline.push_line(line))?;
         Ok(changed)
     }
-}
-
-pub struct Playback {
-    pub playing: bool,
-    pub speed: f64,
-    pub position: usize,
-    pub total: usize,
-    pub event: u64,
-    pub last_event: u64,
 }
 
 pub struct App {
@@ -198,7 +167,6 @@ pub struct App {
     pub scroll: usize,
     pub follow: bool,
     pub help: bool,
-    pub playback: Option<Playback>,
     pub feeds: Feeds,
 }
 
@@ -211,39 +179,23 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let agent = config.settings.adaptive.model.clone();
-        Self::build(
-            Info {
+        Self {
+            info: Info {
                 model,
                 baseline: config.settings.solver.backend.name().into(),
-                agent,
+                agent: config.settings.adaptive.model.clone(),
                 observer: config.settings.observer.enabled,
                 time_limit_ms: config.budget.time_limit.as_millis() as u64,
                 gap_limit: config.gap_limit.get(),
-                threads: Some(config.budget.threads),
+                threads: config.budget.threads,
             },
-            lang,
-            mode,
-            Feeds::new(lang, None, Some(paths)),
-        )
-    }
-
-    pub fn replay(info: Info, lang: Lang, mode: Mode, root: &Path) -> Self {
-        let feeds = Feeds::new(lang, Some(root), None);
-        Self::build(info, lang, mode, feeds)
-    }
-
-    fn build(info: Info, lang: Lang, mode: Mode, feeds: Feeds) -> Self {
-        Self {
-            info,
             lang,
             mode,
             view: View::Overview,
             scroll: 0,
             follow: true,
             help: false,
-            playback: None,
-            feeds,
+            feeds: Feeds::new(lang, paths),
         }
     }
 
@@ -271,13 +223,13 @@ impl App {
             KeyCode::Esc => self.select(View::Overview),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_by(-1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll_by(1),
-            KeyCode::PageUp if self.playback.is_none() => self.scroll_by(-15),
-            KeyCode::PageDown if self.playback.is_none() => self.scroll_by(15),
-            KeyCode::Home if self.playback.is_none() => {
+            KeyCode::PageUp => self.scroll_by(-15),
+            KeyCode::PageDown => self.scroll_by(15),
+            KeyCode::Home => {
                 self.follow = false;
                 self.scroll = 0;
             }
-            KeyCode::End if self.playback.is_none() => self.follow = true,
+            KeyCode::End => self.follow = true,
             KeyCode::Char('f' | 'F') => self.follow = !self.follow,
             KeyCode::Char('t' | 'T') => self.mode = self.mode.toggled(),
             KeyCode::Char('?') => self.help = !self.help,

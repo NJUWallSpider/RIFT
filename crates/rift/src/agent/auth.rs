@@ -143,8 +143,8 @@ impl Installation {
         let mut choice = String::new();
         io::stdin().read_line(&mut choice)?;
         match choice.trim() {
-            "1" => self.login(false, false).await?,
-            "2" => self.login(true, false).await?,
+            "1" => self.sign_in(false, false).await?,
+            "2" => self.sign_in(true, false).await?,
             _ => bail!("AUTH_REQUIRED: no Codex login selected"),
         }
         ensure!(
@@ -155,6 +155,14 @@ impl Installation {
     }
 
     pub async fn login(&self, api_key: bool, device: bool) -> Result<()> {
+        if self.authenticated().await? {
+            println!("Already logged in to Codex.");
+            return Ok(());
+        }
+        self.sign_in(api_key, device).await
+    }
+
+    async fn sign_in(&self, api_key: bool, device: bool) -> Result<()> {
         let mut command = self.command();
         command
             .arg("login")
