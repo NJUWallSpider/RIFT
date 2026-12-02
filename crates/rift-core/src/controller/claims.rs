@@ -50,19 +50,28 @@ impl Controller {
                     solution,
                 });
             }
-            Claim::Optimal { solution, .. } => self.resolve_optimal(id, solution, effects),
+            Claim::Optimal { solution, .. } if lane == Lane::Baseline => {
+                self.resolve_optimal(id, solution, effects);
+            }
+            Claim::Optimal { .. } => self.reject(
+                id,
+                "submit a solution and a dual bound; the controller determines optimality".into(),
+                None,
+                effects,
+            ),
+            Claim::DualBound { evidence: None, .. }
+            | Claim::Infeasible { evidence: None }
+            | Claim::Unbounded { evidence: None }
+                if lane == Lane::Adaptive =>
+            {
+                self.reject(id, "adaptive claims require evidence".into(), None, effects);
+            }
             Claim::Retract { claim_id } if lane == Lane::Adaptive => {
                 self.retract(id, claim_id, effects);
             }
             Claim::Retract { .. } => self.reject(
                 id,
                 "the baseline channel cannot retract claims".into(),
-                None,
-                effects,
-            ),
-            Claim::Unbounded if lane == Lane::Adaptive => self.reject(
-                id,
-                "only the baseline channel can claim unboundedness".into(),
                 None,
                 effects,
             ),
@@ -120,7 +129,7 @@ impl Controller {
         };
         let reference = self.ledger.get(&solution).filter(|candidate| {
             matches!(candidate.claim, Claim::PrimalSolution { .. })
-                && (record.source == Lane::Adaptive || candidate.source == Lane::Baseline)
+                && candidate.source == Lane::Baseline
         });
         match reference {
             Some(candidate) if candidate.disposition == ClaimDisposition::Pending => {
@@ -176,22 +185,6 @@ impl Controller {
             return;
         }
         self.revoke(target, "retracted by the adaptive lane", effects);
-        self.resolve_dependents(target, effects);
-        let dependents: Vec<_> = self
-            .ledger
-            .values()
-            .filter_map(|record| match record.claim {
-                Claim::Optimal { solution, .. }
-                    if solution == target && record.disposition == ClaimDisposition::Accepted =>
-                {
-                    Some(record.id)
-                }
-                _ => None,
-            })
-            .collect();
-        for dependent in dependents {
-            self.revoke(dependent, "referenced solution was retracted", effects);
-        }
         self.rebuild_math();
         self.accept(id, effects);
     }

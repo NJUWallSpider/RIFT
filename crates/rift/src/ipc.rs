@@ -175,19 +175,13 @@ async fn read_claim(
             evidence_bytes,
         } => Claim::DualBound {
             value,
-            evidence: receive_evidence(artifacts, evidence_bytes, socket).await?,
+            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Infeasible { evidence_bytes } => Claim::Infeasible {
-            evidence: receive_evidence(artifacts, evidence_bytes, socket).await?,
+            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
-        ReportOperation::Optimal {
-            solution_id,
-            bound,
-            evidence_bytes,
-        } => Claim::Optimal {
-            solution: solution_id,
-            bound,
-            evidence: receive_evidence(artifacts, evidence_bytes, socket).await?,
+        ReportOperation::Unbounded { evidence_bytes } => Claim::Unbounded {
+            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
         ReportOperation::Status => unreachable!(),
@@ -198,14 +192,11 @@ async fn receive_evidence(
     artifacts: &ArtifactStore,
     bytes: u64,
     socket: &mut UnixStream,
-) -> Result<Option<ArtifactId>> {
-    if bytes == 0 {
-        return Ok(None);
-    }
+) -> Result<ArtifactId> {
+    ensure!(bytes > 0, "evidence file is empty");
     artifacts
         .receive(ArtifactKind::Evidence, bytes, socket)
         .await
-        .map(Some)
 }
 
 pub async fn connect() -> Result<UnixStream> {

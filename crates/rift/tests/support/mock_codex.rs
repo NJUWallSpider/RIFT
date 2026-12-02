@@ -207,7 +207,9 @@ fn serve(
                             "threadId":"test-thread","turn":{"id":turn,"status":"completed"}
                         }}),
                     )?;
-                } else if turns == 1 && matches!(scenario.as_str(), "cooperate" | "steer") {
+                } else if turns == 1
+                    && matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded")
+                {
                     let prompt = params["input"][0]["text"]
                         .as_str()
                         .context("initial prompt")?;
@@ -260,12 +262,28 @@ fn serve(
                             &["report", "solution", "agent-solution.sol"],
                             true,
                         )?;
-                    } else {
-                        wait_for_primal(&path, &environment)?;
+                    } else if scenario == "unbounded" {
+                        std::fs::write("evidence.txt", b"x = 4 + t, t >= 0; objective = -4 - t\n")?;
                         run_report(
                             &path,
                             &environment,
-                            &["report", "bound", "--value", "99"],
+                            &["report", "unbounded", "--evidence", "evidence.txt"],
+                            true,
+                        )?;
+                    } else {
+                        wait_for_primal(&path, &environment)?;
+                        std::fs::write("bound.txt", b"test bound evidence\n")?;
+                        run_report(
+                            &path,
+                            &environment,
+                            &[
+                                "report",
+                                "bound",
+                                "--value",
+                                "99",
+                                "--evidence",
+                                "bound.txt",
+                            ],
                             false,
                         )?;
                     }
@@ -307,7 +325,7 @@ fn serve(
                 run_report(
                     report.as_deref().context("report path")?,
                     &environment,
-                    &["report", "bound", "--value", "4"],
+                    &["report", "bound", "--value", "4", "--evidence", "bound.txt"],
                     true,
                 )?;
             }

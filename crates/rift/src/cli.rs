@@ -157,19 +157,15 @@ pub enum Report {
         #[arg(long, allow_hyphen_values = true)]
         value: f64,
         #[arg(long)]
-        evidence: Option<PathBuf>,
+        evidence: PathBuf,
     },
     Infeasible {
         #[arg(long)]
-        evidence: Option<PathBuf>,
+        evidence: PathBuf,
     },
-    Optimal {
+    Unbounded {
         #[arg(long)]
-        solution_id: u64,
-        #[arg(long, allow_hyphen_values = true)]
-        bound: f64,
-        #[arg(long)]
-        evidence: Option<PathBuf>,
+        evidence: PathBuf,
     },
     Retract {
         #[arg(long, value_parser = |s: &str| s.parse::<u64>().map(ClaimId))]

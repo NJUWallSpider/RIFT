@@ -415,7 +415,9 @@ async fn read_events(
                 }
                 let claim = match status {
                     WorkerStatus::Infeasible => Some(Claim::Infeasible { evidence: None }),
-                    WorkerStatus::Unbounded if incumbent.is_some() => Some(Claim::Unbounded),
+                    WorkerStatus::Unbounded if incumbent.is_some() => {
+                        Some(Claim::Unbounded { evidence: None })
+                    }
                     WorkerStatus::Optimal => {
                         incumbent
                             .zip(bound)

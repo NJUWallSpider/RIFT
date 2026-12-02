@@ -7,19 +7,17 @@
     "protocol_version": { "const": 2 },
     "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "model_id": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
-    "type": { "enum": ["primal_solution", "dual_bound", "infeasible", "optimal", "retract", "status"] },
+    "type": { "enum": ["primal_solution", "dual_bound", "infeasible", "unbounded", "retract", "status"] },
     "solution_bytes": { "$ref": "#/$defs/unsigned" },
-    "evidence_bytes": { "$ref": "#/$defs/unsigned", "default": 0 },
-    "solution_id": { "$ref": "#/$defs/unsigned" },
+    "evidence_bytes": { "$ref": "#/$defs/unsigned", "minimum": 1 },
     "claim_id": { "$ref": "#/$defs/unsigned" },
-    "value": { "type": "number" },
-    "bound": { "type": "number" }
+    "value": { "type": "number" }
   },
   "required": ["protocol_version", "request_id", "model_id", "type"],
   "allOf": [
     { "if": { "properties": { "type": { "const": "primal_solution" } } }, "then": { "required": ["solution_bytes"] } },
     { "if": { "properties": { "type": { "const": "dual_bound" } } }, "then": { "required": ["value"] } },
-    { "if": { "properties": { "type": { "const": "optimal" } } }, "then": { "required": ["solution_id", "bound"] } },
+    { "if": { "properties": { "type": { "enum": ["dual_bound", "infeasible", "unbounded"] } } }, "then": { "required": ["evidence_bytes"] } },
     { "if": { "properties": { "type": { "const": "retract" } } }, "then": { "required": ["claim_id"] } }
   ],
   "$defs": {

@@ -31,13 +31,15 @@ pub enum Claim {
     Infeasible {
         evidence: Option<ArtifactId>,
     },
+    /// A native optimal status on the private baseline channel.
     Optimal {
         solution: ClaimId,
         bound: Finite,
         evidence: Option<ArtifactId>,
     },
-    /// Only available on the private baseline channel, with feasibility established.
-    Unbounded,
+    Unbounded {
+        evidence: Option<ArtifactId>,
+    },
     Retract {
         claim_id: ClaimId,
     },

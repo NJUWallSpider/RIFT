@@ -352,6 +352,71 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
 }
 
 #[test]
+fn agent_report_cli_requires_nonempty_evidence_and_omits_optimal() {
+    let fixture = Fixture::new();
+    let empty = fixture.temp.path().join("empty.txt");
+    fs::write(&empty, b"").unwrap();
+    for args in [
+        &["bound", "--value", "4"][..],
+        &["infeasible"],
+        &["unbounded"],
+    ] {
+        let missing = fixture.rift().arg("report").args(args).output().unwrap();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("--evidence"));
+        let empty = fixture
+            .rift()
+            .arg("report")
+            .args(args)
+            .arg("--evidence")
+            .arg(&empty)
+            .output()
+            .unwrap();
+        assert_eq!(empty.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&empty.stderr).contains("artifact file is empty"));
+    }
+    let removed = fixture.rift().args(["report", "optimal"]).output().unwrap();
+    assert_eq!(removed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&removed.stderr).contains("unrecognized subcommand 'optimal'"));
+}
+
+#[test]
+fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
+    use rift_core::{ArtifactId, claim::TrustLevel};
+
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.model,
+        MPS.replace("x objective 1 row 1", "x objective -1 row 1"),
+    )
+    .unwrap();
+    let result = checked(
+        fixture
+            .solve("limit", 8.0, true, "json")
+            .env("RIFT_TEST_CODEX_SCENARIO", "unbounded")
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(result.status, TerminationReason::Unbounded);
+    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    let evidence = b"x = 4 + t, t >= 0; objective = -4 - t\n";
+    let id = ArtifactId::of(evidence).to_string();
+    let root = fixture.root();
+    assert_eq!(
+        fs::read(root.join("artifacts/evidence").join(&id)).unwrap(),
+        evidence
+    );
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    assert!(events.lines().any(|line| {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        event["type"] == "claim_received"
+            && event["claim"]["type"] == "unbounded"
+            && event["claim"]["evidence"] == id
+    }));
+}
+
+#[test]
 fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
     let fixture = Fixture::new();
     let trace = fixture.temp.path().join("codex.trace");

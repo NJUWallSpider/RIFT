@@ -255,13 +255,13 @@ impl Adaptive {
             "report": {
                 "command_prefix": [self.environment.report, "report"],
                 "solution_format": "miplib_sol",
-                "supported_claims": ["solution", "bound", "infeasible", "optimal", "retract"],
+                "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "evidence_option": "--evidence",
                 "usage": {
                     "solution": "solution <file>",
-                    "bound": "bound --value <value> [--evidence <file>]",
-                    "infeasible": "infeasible [--evidence <file>]",
-                    "optimal": "optimal --solution-id <claim-id> --bound <value> [--evidence <file>]",
+                    "bound": "bound --value <value> --evidence <file>",
+                    "infeasible": "infeasible --evidence <file>",
+                    "unbounded": "unbounded --evidence <file>",
                     "retract": "retract --claim-id <claim-id>",
                 },
             },

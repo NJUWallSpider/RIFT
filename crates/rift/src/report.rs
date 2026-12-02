@@ -1,7 +1,6 @@
 use crate::{cli::Report, framing, ipc};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
-    ClaimId,
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
     state::AdaptiveStatus,
 };
@@ -15,46 +14,34 @@ use tokio::{
 pub async fn submit(command: Report) -> Result<bool> {
     let (operation, artifact) = match command {
         Report::Solution { path } => {
-            let artifact = open(Some(&path)).await?;
+            let (file, solution_bytes) = open(&path).await?;
             (
-                ReportOperation::PrimalSolution {
-                    solution_bytes: size(&artifact),
-                },
-                artifact,
+                ReportOperation::PrimalSolution { solution_bytes },
+                Some((file, solution_bytes)),
             )
         }
         Report::Bound { value, evidence } => {
-            let artifact = open(evidence.as_deref()).await?;
+            let (file, evidence_bytes) = open(&evidence).await?;
             (
                 ReportOperation::DualBound {
                     value: value.try_into()?,
-                    evidence_bytes: size(&artifact),
+                    evidence_bytes,
                 },
-                artifact,
+                Some((file, evidence_bytes)),
             )
         }
         Report::Infeasible { evidence } => {
-            let artifact = open(evidence.as_deref()).await?;
+            let (file, evidence_bytes) = open(&evidence).await?;
             (
-                ReportOperation::Infeasible {
-                    evidence_bytes: size(&artifact),
-                },
-                artifact,
+                ReportOperation::Infeasible { evidence_bytes },
+                Some((file, evidence_bytes)),
             )
         }
-        Report::Optimal {
-            solution_id,
-            bound,
-            evidence,
-        } => {
-            let artifact = open(evidence.as_deref()).await?;
+        Report::Unbounded { evidence } => {
+            let (file, evidence_bytes) = open(&evidence).await?;
             (
-                ReportOperation::Optimal {
-                    solution_id: ClaimId(solution_id),
-                    bound: bound.try_into()?,
-                    evidence_bytes: size(&artifact),
-                },
-                artifact,
+                ReportOperation::Unbounded { evidence_bytes },
+                Some((file, evidence_bytes)),
             )
         }
         Report::Retract { claim_id } => (ReportOperation::Retract { claim_id }, None),
@@ -131,16 +118,12 @@ pub(crate) async fn write_request(
     Ok(())
 }
 
-async fn open(path: Option<&Path>) -> Result<Option<(File, u64)>> {
-    let Some(path) = path else { return Ok(None) };
+async fn open(path: &Path) -> Result<(File, u64)> {
     let file = File::open(path)
         .await
         .with_context(|| format!("open {}", path.display()))?;
     let metadata = file.metadata().await?;
     ensure!(metadata.is_file(), "report artifact must be a regular file");
-    Ok(Some((file, metadata.len())))
-}
-
-fn size(file: &Option<(File, u64)>) -> u64 {
-    file.as_ref().map_or(0, |(_, bytes)| *bytes)
+    ensure!(metadata.len() > 0, "report artifact file is empty");
+    Ok((file, metadata.len()))
 }

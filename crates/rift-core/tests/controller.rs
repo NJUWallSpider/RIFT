@@ -28,6 +28,17 @@ fn solved_bound(value: f64) -> Claim {
     }
 }
 
+fn evidence() -> ArtifactId {
+    ArtifactId::of(b"test evidence")
+}
+
+fn agent_bound(value: f64) -> Claim {
+    Claim::DualBound {
+        value: number(value),
+        evidence: Some(evidence()),
+    }
+}
+
 impl Run {
     fn new(sense: ObjectiveSense, gap: f64) -> Self {
         let config = ControllerConfig {
@@ -159,20 +170,21 @@ fn either_lane_can_complete_first_with_correct_provenance() {
     ] {
         let mut run = Run::min();
         let primal = run.primal(lane, 8.0);
-        let optimal = run.claim(
-            lane,
-            Claim::Optimal {
+        let final_bound = match lane {
+            Lane::Baseline => Claim::Optimal {
                 solution: primal,
                 bound: number(8.0),
                 evidence: None,
             },
-        );
+            Lane::Adaptive => agent_bound(8.0),
+        };
+        let dual = run.claim(lane, final_bound);
         run.finish(TerminationReason::Optimal);
         let result = run.controller.result().unwrap();
         assert_eq!(result.primal_source, Some(lane));
         assert_eq!(result.primal_trust, Some(TrustLevel::MiplibVerified));
         assert_eq!(result.dual_trust, Some(trust));
-        assert_eq!(result.termination.supporting_claims, [primal, optimal]);
+        assert_eq!(result.termination.supporting_claims, [primal, dual]);
     }
 }
 
@@ -187,7 +199,7 @@ fn combines_claims_in_both_directions() {
     assert_eq!(result.dual_source, Some(Lane::Baseline));
     let mut run = Run::min();
     run.primal(Lane::Baseline, 9.0);
-    run.claim(Lane::Adaptive, solved_bound(9.0));
+    run.claim(Lane::Adaptive, agent_bound(9.0));
     run.finish(TerminationReason::Optimal);
     assert_eq!(
         run.controller.result().unwrap().termination.trust,
@@ -201,7 +213,7 @@ fn objective_direction_and_central_gap_are_consistent() {
     run.primal(Lane::Baseline, 99.0);
     run.claim(Lane::Baseline, solved_bound(104.0));
     run.primal(Lane::Adaptive, 100.0);
-    run.claim(Lane::Adaptive, solved_bound(102.0));
+    run.claim(Lane::Adaptive, agent_bound(102.0));
     run.finish(TerminationReason::GapLimit);
     let result = run.controller.result().unwrap();
     assert_eq!(result.objective_sense, ObjectiveSense::Maximize);
@@ -211,12 +223,88 @@ fn objective_direction_and_central_gap_are_consistent() {
 }
 
 #[test]
+fn adaptive_mathematical_claims_require_evidence_and_leave_optimality_to_the_controller() {
+    let mut run = Run::min();
+    let solution = run.primal(Lane::Adaptive, 8.0);
+    for claim in [
+        solved_bound(8.0),
+        Claim::Infeasible { evidence: None },
+        Claim::Unbounded { evidence: None },
+        Claim::Optimal {
+            solution,
+            bound: number(8.0),
+            evidence: Some(evidence()),
+        },
+    ] {
+        let id = run.claim(Lane::Adaptive, claim);
+        assert_eq!(
+            run.controller.claim(id).unwrap().disposition,
+            ClaimDisposition::Rejected
+        );
+        assert!(run.controller.snapshot().provisional.is_none());
+    }
+    run.claim(Lane::Adaptive, agent_bound(8.0));
+    run.finish(TerminationReason::Optimal);
+}
+
+#[test]
+fn an_agent_report_can_support_unbounded_termination() {
+    let mut run = Run::min();
+    let claim = run.claim(
+        Lane::Adaptive,
+        Claim::Unbounded {
+            evidence: Some(evidence()),
+        },
+    );
+    run.finish(TerminationReason::Unbounded);
+    let termination = run.controller.result().unwrap().termination;
+    assert_eq!(termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(termination.supporting_claims, [claim]);
+}
+
+#[test]
+fn baseline_claims_refute_agent_unboundedness_in_either_arrival_order() {
+    for baseline in [solved_bound(8.0), Claim::Infeasible { evidence: None }] {
+        for baseline_first in [true, false] {
+            let mut run = Run::min();
+            let unbounded = Claim::Unbounded {
+                evidence: Some(evidence()),
+            };
+            let (agent_id, baseline_id) = if baseline_first {
+                let id = run.claim(Lane::Baseline, baseline.clone());
+                (run.claim(Lane::Adaptive, unbounded), id)
+            } else {
+                let id = run.claim(Lane::Adaptive, unbounded);
+                (id, run.claim(Lane::Baseline, baseline.clone()))
+            };
+            assert_eq!(
+                run.controller.claim(agent_id).unwrap().disposition,
+                ClaimDisposition::Revoked
+            );
+            assert_eq!(
+                run.controller.claim(baseline_id).unwrap().disposition,
+                ClaimDisposition::Accepted
+            );
+            assert!(
+                run.controller
+                    .snapshot()
+                    .provisional
+                    .as_ref()
+                    .is_none_or(|termination| {
+                        termination.reason != TerminationReason::Unbounded
+                    })
+            );
+        }
+    }
+}
+
+#[test]
 fn conflicting_agent_bounds_are_revoked_and_verified_solutions_remain() {
     let mut run = Run::min();
     let primal = run.primal(Lane::Adaptive, 100.0);
     run.claim(Lane::Baseline, solved_bound(80.0));
-    let weak = run.claim(Lane::Adaptive, solved_bound(90.0));
-    let bad = run.claim(Lane::Adaptive, solved_bound(101.0));
+    let weak = run.claim(Lane::Adaptive, agent_bound(90.0));
+    let bad = run.claim(Lane::Adaptive, agent_bound(101.0));
     for id in [weak, bad] {
         assert_eq!(
             run.controller.claim(id).unwrap().disposition,
@@ -247,7 +335,12 @@ fn conflicting_agent_bounds_are_revoked_and_verified_solutions_remain() {
 fn pending_solution_can_refute_infeasible_before_commit() {
     let mut run = Run::min();
     let (_, verification) = run.pending_primal(Lane::Baseline, 100.0);
-    let infeasible = run.claim(Lane::Adaptive, Claim::Infeasible { evidence: None });
+    let infeasible = run.claim(
+        Lane::Adaptive,
+        Claim::Infeasible {
+            evidence: Some(evidence()),
+        },
+    );
     assert_eq!(
         run.controller
             .snapshot()
@@ -271,9 +364,9 @@ fn pending_solution_can_refute_infeasible_before_commit() {
 #[test]
 fn pending_optimal_only_becomes_accepted_after_its_solution() {
     let mut run = Run::min();
-    let (solution, verification) = run.pending_primal(Lane::Adaptive, 7.0);
+    let (solution, verification) = run.pending_primal(Lane::Baseline, 7.0);
     let optimal = run.claim(
-        Lane::Adaptive,
+        Lane::Baseline,
         Claim::Optimal {
             solution,
             bound: number(7.0),
@@ -290,18 +383,11 @@ fn pending_optimal_only_becomes_accepted_after_its_solution() {
 }
 
 #[test]
-fn better_queued_solution_refutes_an_adaptive_optimal() {
+fn better_queued_solution_refutes_the_bound_underlying_adaptive_optimality() {
     let mut run = Run::min();
     let (better, verification) = run.pending_primal(Lane::Baseline, 10.0);
-    let solution = run.primal(Lane::Adaptive, 11.0);
-    let optimal = run.claim(
-        Lane::Adaptive,
-        Claim::Optimal {
-            solution,
-            bound: number(11.0),
-            evidence: None,
-        },
-    );
+    run.primal(Lane::Adaptive, 11.0);
+    let dual = run.claim(Lane::Adaptive, agent_bound(11.0));
     assert!(!run.controller.can_commit());
     run.event(verification);
     assert!(run.controller.snapshot().provisional.is_none());
@@ -316,7 +402,7 @@ fn better_queued_solution_refutes_an_adaptive_optimal() {
         better
     );
     assert_eq!(
-        run.controller.claim(optimal).unwrap().disposition,
+        run.controller.claim(dual).unwrap().disposition,
         ClaimDisposition::Revoked
     );
 }
@@ -347,27 +433,20 @@ fn small_crossings_are_clamped_and_audited() {
 }
 
 #[test]
-fn retraction_restores_older_bounds_and_invalidates_dependent_optimality() {
+fn retraction_restores_older_bounds_and_recomputes_the_result() {
     let mut run = Run::min();
-    let older = run.claim(Lane::Adaptive, solved_bound(90.0));
-    let latest = run.claim(Lane::Adaptive, solved_bound(92.0));
+    let older = run.claim(Lane::Adaptive, agent_bound(90.0));
+    let latest = run.claim(Lane::Adaptive, agent_bound(92.0));
     run.claim(Lane::Adaptive, Claim::Retract { claim_id: latest });
     assert_eq!(
         run.controller.snapshot().effective.dual.unwrap().claim_id,
         older
     );
-    let primal = run.primal(Lane::Adaptive, 100.0);
-    let optimal = run.claim(
-        Lane::Adaptive,
-        Claim::Optimal {
-            solution: primal,
-            bound: number(100.0),
-            evidence: None,
-        },
-    );
+    let primal = run.primal(Lane::Adaptive, 90.0);
+    assert!(run.controller.can_commit());
     run.claim(Lane::Adaptive, Claim::Retract { claim_id: primal });
     assert_eq!(
-        run.controller.claim(optimal).unwrap().disposition,
+        run.controller.claim(primal).unwrap().disposition,
         ClaimDisposition::Revoked
     );
     assert!(run.controller.snapshot().effective.primal.is_none());
@@ -413,7 +492,12 @@ fn crash_of_one_lane_allows_the_other_to_solve_or_both_to_exhaust() {
         let mut run = Run::min();
         run.exit(loser, LaneExitKind::Failed);
         assert!(!run.controller.can_commit());
-        run.claim(winner, Claim::Infeasible { evidence: None });
+        run.claim(
+            winner,
+            Claim::Infeasible {
+                evidence: (winner == Lane::Adaptive).then(evidence),
+            },
+        );
         run.finish(TerminationReason::Infeasible);
     }
     let mut run = Run::min();
@@ -429,7 +513,12 @@ fn deadline_discards_unfinished_verifications_and_late_claims() {
     run.claim(Lane::Baseline, solved_bound(100.0));
     run.elapsed = run.config.time_limit_ms;
     run.event(verification);
-    let late = run.claim(Lane::Adaptive, Claim::Infeasible { evidence: None });
+    let late = run.claim(
+        Lane::Adaptive,
+        Claim::Infeasible {
+            evidence: Some(evidence()),
+        },
+    );
     for id in [primal, late] {
         assert_eq!(
             run.controller.claim(id).unwrap().disposition,
@@ -446,7 +535,7 @@ fn cancellation_closes_math_and_preserves_prior_artifacts() {
     let earlier = run.primal(Lane::Adaptive, 17.0);
     run.event(Event::CancellationRequested);
     run.event(Event::CommitDecision);
-    let late = run.claim(Lane::Adaptive, solved_bound(17.0));
+    let late = run.claim(Lane::Adaptive, agent_bound(17.0));
     run.event(Event::FinalizationCompleted);
     assert_eq!(
         run.controller.result().unwrap().status,
@@ -474,8 +563,8 @@ proptest! {
             let lane = if baseline { Lane::Baseline } else { Lane::Adaptive };
             match kind {
                 0 => { run.primal(lane, f64::from(value)); }
-                1 | 2 => { run.claim(lane, solved_bound(f64::from(value))); }
-                3 => { run.claim(lane, Claim::Infeasible { evidence: None }); }
+                1 | 2 => { run.claim(lane, Claim::DualBound { value: number(f64::from(value)), evidence: (lane == Lane::Adaptive).then(evidence) }); }
+                3 => { run.claim(lane, Claim::Infeasible { evidence: (lane == Lane::Adaptive).then(evidence) }); }
                 4 => {
                     let target = run.controller.claims().filter(|c| c.source == Lane::Adaptive)
                         .map(|c| c.id).last();

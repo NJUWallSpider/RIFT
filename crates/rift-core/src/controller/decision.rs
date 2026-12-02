@@ -19,7 +19,10 @@ impl Controller {
             self.snapshot.statistics.conflicts += 1;
         }
         self.baseline_conflict = baseline_conflict;
-        if let Some(conflict) = self.conflict(self.adaptive, primal) {
+        if let Some(conflict) = self
+            .conflict(self.adaptive, primal)
+            .or_else(|| self.adaptive_unbounded_conflict())
+        {
             self.snapshot.statistics.conflicts += 1;
             let revoked: Vec<_> = self
                 .ledger
@@ -29,8 +32,8 @@ impl Controller {
                         && matches!(
                             record.claim,
                             Claim::DualBound { .. }
-                                | Claim::Optimal { .. }
                                 | Claim::Infeasible { .. }
+                                | Claim::Unbounded { .. }
                         )
                         && matches!(
                             record.disposition,
@@ -130,7 +133,7 @@ impl Controller {
                     .supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let Some(claim) = self.baseline.unbounded {
+        if let Some(claim) = self.baseline.unbounded.or(self.adaptive.unbounded) {
             return Some(
                 Termination::new(Reason::Unbounded, at).supported_by(claim.trust, [claim.claim_id]),
             );
@@ -215,6 +218,22 @@ impl Controller {
         None
     }
 
+    fn adaptive_unbounded_conflict(&self) -> Option<Conflict> {
+        let unbounded = self.adaptive.unbounded?;
+        let other = [self.baseline, self.adaptive]
+            .into_iter()
+            .find_map(|lane| {
+                lane.infeasible
+                    .map(|claim| claim.claim_id)
+                    .or_else(|| lane.dual.map(|bound| bound.claim_id))
+            })?;
+        Some(Conflict {
+            kind: FeedbackKind::UnboundednessConflict,
+            detail: "the agent's unboundedness claim contradicts infeasibility or a finite dual bound",
+            claims: vec![unbounded.claim_id, other],
+        })
+    }
+
     pub(super) fn above(a: Finite, b: Finite) -> bool {
         let (a, b) = (a.get(), b.get());
         // Compare floating-point solver bounds in original objective units.
@@ -296,7 +315,7 @@ impl LaneMath {
                 self.infeasible
                     .get_or_insert_with(|| conclusion(ConclusionKind::Infeasible));
             }
-            Claim::Unbounded => {
+            Claim::Unbounded { .. } => {
                 self.unbounded
                     .get_or_insert_with(|| conclusion(ConclusionKind::Unbounded));
             }

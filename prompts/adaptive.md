@@ -71,7 +71,7 @@ Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约�
 
 ### 4.3 最优性、不可行性与无界性
 
-只有原模型的已核验可行解与有效全局界闭合，才有资格声明全局最优（在实际采用的数值语义下）。达到用户指定的非零 Gap 是有效的结案目标，可输出 `OPTIMAL` 标签。
+提交原模型的可行解和有效全局界。Controller 根据核验后的可行解与有效全局界判定终止状态。上下界闭合时判定 `Optimal`。差距仍为正且达到用户指定的目标时，提交支撑该差距的有效解和界，由 Controller 判定 `GapLimit`。
 
 不可行性必须排除原模型的全部可行解。无解超时、启发式失败、数值异常、受限子问题不可行和 `INF_OR_UNBD` 都不能作为原模型不可行的证据。
 
@@ -82,9 +82,9 @@ Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约�
 一旦获得首个原始可行解、更好的原始可行解或有依据的更紧全局界，立即提交。
 
 - `rift report solution <solution.sol>`：提交完整原始变量解，读取核验结果和 Claim ID。
-- `rift report bound --value <value>`：提交有依据的全局界及其证据。
-- `rift report infeasible --evidence <evidence-file>`：提交原问题不可行结论及其证据。
-- `rift report optimal --solution-id <accepted-claim-id> --bound <value>`：引用已接受的原始可行解，并提交与之闭合的有效全局界。仅在确实有最优性依据时使用。
+- `rift report bound --value <value> --evidence <file>`：提交有依据的全局界及简短证据。
+- `rift report infeasible --evidence <file>`：提交原问题不可行结论及简短证据。
+- `rift report unbounded --evidence <file>`：提交原问题无界结论及简短证据。
 - `rift report retract --claim-id <claim-id>`：主动撤销你发现有误的声明。
 - `rift status --json`：读取 Controller 当前接受的上下界、路线状态和信任等级。
 
@@ -96,7 +96,7 @@ Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约�
 
 ## 6. 保存最小但充分的证据
 
-不要把一份没有依据的自然语言断言当作证据。不必为每个失败试验写长报告，也不要为了整理文件而延迟有效数学结果的提交。重要结论应先有必要证据，再提交；完整性与效率兼顾。
+提交 `bound`、`infeasible` 或 `unbounded` 前，保存一个非空证据文件。几行关键求解器日志、能复现实验的命令及关键输出，或简短推导即可。写清依据如何适用于原模型。无界报告应说明可行性和目标可无限改善的依据。用现成日志或计算结果即可，无需整理完整证明或长报告。
 
 ## 7. 持续工作与结束
 
