@@ -93,6 +93,13 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             }
             text.push_str(&super::super::feed::first_line(detail_text, 100));
         }
+        if text.is_empty() {
+            text = format!(
+                "{} {}",
+                cx.t("finished after", "运行时长"),
+                format::span(termination.elapsed_ms)
+            );
+        }
         detail.push(Span::styled(text, Style::new().fg(color)));
     } else {
         let mut parts = vec![format!(

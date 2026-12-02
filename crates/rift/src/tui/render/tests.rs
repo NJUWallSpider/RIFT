@@ -85,12 +85,25 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
         for lang in [Lang::En, Lang::Zh] {
             let mut app = App::new(&paths, &config, mode);
             app.lang = lang;
-            let (rift, baseline) = match lang {
-                Lang::En => ("Adaptive", "Baseline"),
-                Lang::Zh => ("自适应", "基线"),
+            let (rift, baseline, observer) = match lang {
+                Lang::En => ("A D A P T I V E", "B A S E L I N E", "O B S E R V E R"),
+                Lang::Zh => ("自适应", "基线", "观察员"),
             };
-            for (width, height) in [(160, 45), (100, 32), (76, 24)] {
+            for (width, height) in [(160, 45), (100, 32)] {
                 let (text, _) = screen(&app, &state, width, height);
+                for label in ["R I F T", "fixture.mps", rift, baseline, observer] {
+                    assert!(
+                        text.contains(label),
+                        "{mode:?} {lang:?} {width}x{height}: {label}\n{text}"
+                    );
+                }
+            }
+            for (width, height) in [(76, 24)] {
+                let (text, _) = screen(&app, &state, width, height);
+                let (rift, baseline) = match lang {
+                    Lang::En => ("Adaptive", "Baseline"),
+                    Lang::Zh => ("自适应", "基线"),
+                };
                 for label in ["R I F T", "fixture.mps", rift, baseline] {
                     assert!(
                         text.contains(label),

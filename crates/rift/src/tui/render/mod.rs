@@ -95,7 +95,6 @@ pub fn draw(
     } else {
         match app.view {
             View::Overview => overview(frame, body, &cx),
-            View::Adaptive => streams::adaptive(frame, body, &cx),
             View::Baseline => streams::baseline(frame, body, &cx),
             View::Observer => streams::observer(frame, body, &cx),
             View::Timeline => streams::timeline(frame, body, &cx, true),
@@ -112,18 +111,12 @@ fn overview(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let medium = area.width >= 80;
     let gauge_height = if area.height >= 26 { 5 } else { 4 };
     let lane_height = if medium { 6 } else { 2 };
-    let observer_height = if cx.app.info.observer && area.height >= 30 {
-        4
-    } else {
-        0
-    };
-    let [gauge, _, lanes_area, _, rest, observer] = Layout::vertical([
+    let [gauge, _, lanes_area, _, rest] = Layout::vertical([
         Constraint::Length(gauge_height),
         Constraint::Length(1),
         Constraint::Length(lane_height),
         Constraint::Length(1),
         Constraint::Fill(1),
-        Constraint::Length(observer_height),
     ])
     .areas(area);
     rift::draw(frame, gauge, cx);
@@ -134,25 +127,45 @@ fn overview(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         lanes::compact(frame, lanes_area, cx);
     }
     rule(frame, area_row(area, lanes_area.bottom()), cx);
+    // The lower band is split between the observer's narrative and the record
+    // (chart + timeline). The observer gets the larger share: it explains what
+    // the numbers above cannot.
+    let observer = cx.app.info.observer;
     if wide {
-        let [chart, _, timeline] = Layout::horizontal([
-            Constraint::Percentage(60),
+        let [left, _, right] = Layout::horizontal([
+            Constraint::Percentage(55),
             Constraint::Length(2),
             Constraint::Fill(1),
         ])
         .areas(rest);
-        chart::draw(frame, chart, cx);
+        if observer {
+            streams::observer_panel(frame, left, cx);
+        } else {
+            chart::draw(frame, left, cx);
+        }
+        let chart_height = if observer && right.height >= 20 {
+            right.height * 2 / 5
+        } else {
+            0
+        };
+        let [chart_area, timeline] =
+            Layout::vertical([Constraint::Length(chart_height), Constraint::Fill(1)]).areas(right);
+        if chart_height > 0 {
+            chart::draw(frame, chart_area, cx);
+        }
+        streams::timeline(frame, timeline, cx, false);
+    } else if observer {
+        let [panel, timeline] =
+            Layout::vertical([Constraint::Percentage(60), Constraint::Fill(1)]).areas(rest);
+        streams::observer_panel(frame, panel, cx);
         streams::timeline(frame, timeline, cx, false);
     } else if medium && rest.height >= 14 {
-        let [chart, timeline] =
-            Layout::vertical([Constraint::Percentage(58), Constraint::Fill(1)]).areas(rest);
-        chart::draw(frame, chart, cx);
+        let [chart_area, timeline] =
+            Layout::vertical([Constraint::Percentage(50), Constraint::Fill(1)]).areas(rest);
+        chart::draw(frame, chart_area, cx);
         streams::timeline(frame, timeline, cx, false);
     } else {
         streams::timeline(frame, rest, cx, false);
-    }
-    if observer_height > 0 {
-        streams::observer_strip(frame, observer, cx);
     }
 }
 
@@ -299,6 +312,10 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         Some(_) => cx.t(
             "Space play  ←→ step  +− speed  T theme  ? help  Q quit ",
             "空格 播放  ←→ 单步  +− 速度  T 主题  ? 帮助  Q 退出 ",
+        ),
+        None if cx.state.phase == SessionPhase::Finished => cx.t(
+            "Results saved  ·  ↑↓ scroll  T theme  ? help  Q quit ",
+            "结果已保存  ·  ↑↓ 滚动  T 主题  ? 帮助  Q 退出 ",
         ),
         None => cx.t(
             "↑↓ scroll  T theme  ? help  Q cancel ",

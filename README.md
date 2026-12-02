@@ -104,19 +104,20 @@ rift solve problem.mps --time-limit 600 --threads 4 --theme dark --language zh
 终端界面的总览页把 Baseline 和 Adaptive 两条路线左右并排：
 
 - 顶部的差距标尺显示当前原始界、对偶界和相对 gap，以对数刻度向目标收拢，并标出各个界来自哪条路线、信任等级和距今多久。
-- 两张路线卡片显示状态、各自的上下界（★ 表示该值是当前全局最优），Baseline 卡片显示最新求解器日志，Adaptive 卡片显示 Agent 正在执行的命令和声明的接受、拒绝、撤销计数。
-- 收敛图按提供者着色最优解曲线，下方是对数 gap 曲线和目标线。
-- 时间线只列出改变局面的事件。Observer 的最新汇报显示在底部。
+- 两张路线卡片显示状态、各自的上下界（★ 表示该值是当前全局最优），Baseline 卡片显示最新求解器日志，Adaptive 卡片显示 Agent 最近的一段表述和声明的接受、拒绝、撤销计数。
+- 下方左侧是 Observer 汇报，最新一条完整显示。Observer 负责总结两条路线的进展，包括 Agent 执行的命令及其结果。右侧是收敛图和只列出关键事件的时间线。
+
+求解结束后界面保留最终状态，结果已经写入会话目录，按 `q` 退出。
 
 `--theme` 支持 `auto`、`dark`、`light`。`auto` 会询问终端背景色，无法判断时使用深色。`--language` 同时设置界面语言和 Observer 汇报语言，`zh` 显示中文，其他值显示英文。
 
 | 按键 | 作用 |
 | --- | --- |
-| `1`–`5`、`Tab` | 切换总览、Adaptive 活动、Baseline 日志、Observer 汇报和完整时间线 |
+| `1`–`4`、`Tab` | 切换总览、Observer 汇报、Baseline 日志和完整时间线 |
 | `Esc` | 返回总览 |
 | `↑` / `↓`、`PgUp` / `PgDn`、`Home` / `End`、`f` | 滚动当前内容、切换跟随最新内容 |
 | `t`、`?` | 切换浅色或深色、显示帮助 |
-| `q` 或 `Ctrl+C` | 取消求解，保留已记录结果 |
+| `q` 或 `Ctrl+C` | 求解中取消求解并保留已记录结果，结束后退出界面 |
 
 `rift problem.mps` 是 `rift solve problem.mps` 的简写。用 `rift solve --help` 查看全部参数。
 

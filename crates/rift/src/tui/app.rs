@@ -92,18 +92,16 @@ pub fn last_change(points: &[Point], series: usize) -> Option<u64> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Overview,
-    Adaptive,
-    Baseline,
     Observer,
+    Baseline,
     Timeline,
 }
 
 impl View {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::Overview,
-        Self::Adaptive,
-        Self::Baseline,
         Self::Observer,
+        Self::Baseline,
         Self::Timeline,
     ];
 
@@ -161,10 +159,7 @@ impl Feeds {
             let mut baseline = Tail::new(root.join("input").join("baseline.log"));
             let _ = transcript.poll(|line| feeds.transcript.push_line(line));
             let _ = baseline.poll(|line| feeds.baseline.push_line(line));
-            feeds.transcript.turn_running = false;
-            for item in &mut feeds.transcript.items {
-                item.running = false;
-            }
+            feeds.transcript.thinking = false;
         }
         feeds
     }
@@ -271,7 +266,7 @@ impl App {
             KeyCode::BackTab => {
                 self.select(View::ALL[(self.view.index() + View::ALL.len() - 1) % View::ALL.len()])
             }
-            KeyCode::Char(c @ '1'..='5') => self.select(View::ALL[c as usize - '1' as usize]),
+            KeyCode::Char(c @ '1'..='4') => self.select(View::ALL[c as usize - '1' as usize]),
             KeyCode::Esc if self.help => self.help = false,
             KeyCode::Esc => self.select(View::Overview),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_by(-1),

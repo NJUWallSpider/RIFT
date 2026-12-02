@@ -170,23 +170,21 @@ pub async fn solve(
             cancel.clone(),
         ));
     }
-    if let Some(history) = history {
+    // The display is not part of the solve: it outlives it until the user closes it.
+    let close_display = CancellationToken::new();
+    let _close_display = close_display.clone().drop_guard();
+    let display = history.map(|history| {
         let live = crate::tui::Live {
             paths: paths.clone(),
             config: Arc::clone(&config),
             snapshots: view.clone(),
             history,
             clock,
-            stop: cancel.clone(),
+            stop: close_display.clone(),
             request_cancel: requested_cancel.clone(),
         };
-        tasks.spawn(async move {
-            if let Ok(Err(error)) = tokio::task::spawn_blocking(move || crate::tui::run(live)).await
-            {
-                eprintln!("terminal display: {error:#}");
-            }
-        });
-    }
+        tokio::task::spawn_blocking(move || crate::tui::run(live))
+    });
     {
         let config = Arc::clone(&config);
         let paths = paths.clone();
@@ -314,6 +312,12 @@ pub async fn solve(
     .await??;
     if let Some(jsonl) = jsonl {
         jsonl.finish(&result).await;
+    }
+    if let Some(display) = display {
+        // Results are on disk; the finished screen stays until the user quits.
+        if let Ok(Err(error)) = display.await {
+            eprintln!("terminal display: {error:#}");
+        }
     }
     Ok(RunOutcome { root, result })
 }

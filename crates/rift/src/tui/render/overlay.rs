@@ -122,13 +122,20 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         rows.extend([
             ("PgUp PgDn", cx.t("Scroll a page", "翻页")),
             ("Home End", cx.t("Start or end", "开头或末尾")),
-            (
-                "Q  Ctrl+C",
-                cx.t(
-                    "Cancel the solve (results are kept)",
-                    "取消求解（保留已有结果）",
-                ),
-            ),
+            if cx.state.phase == rift_core::state::SessionPhase::Finished {
+                (
+                    "Q  Ctrl+C",
+                    cx.t("Close (results are saved)", "退出（结果已保存）"),
+                )
+            } else {
+                (
+                    "Q  Ctrl+C",
+                    cx.t(
+                        "Cancel the solve (results are kept)",
+                        "取消求解（保留已有结果）",
+                    ),
+                )
+            },
         ]);
     }
     rows.push(("?", cx.t("Close help", "关闭帮助")));

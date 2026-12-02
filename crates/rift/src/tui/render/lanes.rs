@@ -3,7 +3,7 @@
 use super::{
     super::{
         app::{ADAPTIVE_DUAL, ADAPTIVE_PRIMAL, BASELINE_DUAL, BASELINE_PRIMAL, last_change},
-        feed::{ActivityKind, Mark, Who},
+        feed::{Mark, Who},
     },
     Ctx, format,
 };
@@ -217,30 +217,18 @@ fn baseline_lines(cx: &Ctx<'_>, state: &LaneState, lines: &mut Vec<Line<'static>
 fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
     let p = cx.p;
     let transcript = &cx.app.feeds.transcript;
-    let now = transcript.current().map(|activity| match &activity.kind {
-        ActivityKind::Command { command, .. } => vec![
-            Span::styled("$ ", Style::new().fg(p.rift)),
-            Span::styled(one_line(command), cx.fg()),
-        ],
-        ActivityKind::Thinking => vec![Span::styled(
-            cx.t("thinking…", "思考中…"),
+    let mut now_line = vec![Span::styled(cx.t("says  ", "表述  "), cx.faint())];
+    if transcript.message.trim().is_empty() {
+        now_line.push(Span::styled(
+            if transcript.thinking {
+                cx.t("thinking…", "思考中…")
+            } else {
+                "—"
+            },
             cx.muted().add_modifier(Modifier::ITALIC),
-        )],
-        ActivityKind::Files(files) => vec![Span::styled(
-            format!("{} {}", cx.t("editing", "编辑"), files.join(", ")),
-            cx.fg(),
-        )],
-        _ => vec![Span::styled(first(&activity.text), cx.fg())],
-    });
-    let mut now_line = vec![Span::styled(cx.t("now  ", "当前  "), cx.faint())];
-    match now {
-        Some(spans) => now_line.extend(spans),
-        None => now_line.push(Span::styled(
-            transcript
-                .last_message()
-                .map_or_else(|| "—".into(), |m| first(&m.text)),
-            cx.muted(),
-        )),
+        ));
+    } else {
+        now_line.push(Span::styled(first(&transcript.message), cx.fg()));
     }
     lines.push(Line::from(now_line));
     lines.push(Line::from(vec![improvement(
@@ -265,15 +253,7 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
         Span::styled(format!("{}", count(Mark::Rejected)), cx.fg()),
         Span::styled("  ⟲ ", Style::new().fg(p.warning)),
         Span::styled(format!("{}", count(Mark::Revoked)), cx.fg()),
-        Span::styled(
-            format!(
-                "   ·  {} {}  ·  {} tok",
-                transcript.commands(),
-                cx.t("commands", "条命令"),
-                format::tokens(tokens)
-            ),
-            cx.muted(),
-        ),
+        Span::styled(format!("   ·  {} tok", format::tokens(tokens)), cx.muted()),
     ]));
 }
 
@@ -320,15 +300,4 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 fn pad(text: &str, width: usize) -> String {
     let used = unicode_width::UnicodeWidthStr::width(text);
     format!("{text}{}", " ".repeat(width.saturating_sub(used)))
-}
-
-/// A multi-line command on one row, e.g. `python -c ' ⏎ import highspy …`.
-fn one_line(command: &str) -> String {
-    let joined = command
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ⏎ ");
-    super::super::feed::clean(&joined, 200)
 }

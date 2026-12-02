@@ -1,7 +1,7 @@
 //! Scrollable streams: the event timeline, agent activity, solver log and reports.
 
 use super::{
-    super::feed::{Activity, ActivityKind, Entry, Mark, Severity, Who},
+    super::feed::{Entry, Mark, Severity, Who},
     Ctx, format,
 };
 use ratatui::{
@@ -217,151 +217,6 @@ pub fn timeline(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, full: bool) {
     }
 }
 
-fn activity_lines(cx: &Ctx<'_>, activity: &Activity, origin: Option<u64>) -> Vec<Line<'static>> {
-    let p = cx.p;
-    let at = activity
-        .started_ms
-        .zip(origin)
-        .map(|(start, origin)| format::clock(start.saturating_sub(origin)))
-        .unwrap_or_default();
-    let time = Span::styled(format!("{at:>8} "), cx.faint());
-    let duration = match (activity.started_ms, activity.finished_ms) {
-        (Some(start), Some(end)) if end > start => format::span(end - start),
-        _ => String::new(),
-    };
-    match &activity.kind {
-        ActivityKind::Message => {
-            let mut lines = Vec::new();
-            for (index, text) in activity
-                .text
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .enumerate()
-            {
-                lines.push(Line::from(vec![
-                    if index == 0 {
-                        time.clone()
-                    } else {
-                        Span::raw(" ".repeat(9))
-                    },
-                    Span::styled("│ ", Style::new().fg(p.rift)),
-                    Span::styled(text.to_owned(), cx.fg()),
-                ]));
-            }
-            lines
-        }
-        ActivityKind::Command {
-            command,
-            exit,
-            output,
-        } => {
-            let (status, color) = match (activity.running, exit) {
-                (true, _) => (cx.t("running", "运行中").to_owned(), p.rift),
-                (false, Some(0)) => (format!("✓ {duration}"), p.ok),
-                (false, Some(code)) => (format!("✗ exit {code} · {duration}"), p.error),
-                (false, None) => (duration.clone(), p.muted),
-            };
-            let mut lines = Vec::new();
-            for (index, text) in command.lines().take(6).enumerate() {
-                let mut spans = vec![
-                    if index == 0 {
-                        time.clone()
-                    } else {
-                        Span::raw(" ".repeat(9))
-                    },
-                    Span::styled(
-                        if index == 0 { "$ " } else { "  " },
-                        Style::new().fg(p.rift),
-                    ),
-                    Span::styled(text.to_owned(), cx.fg().add_modifier(Modifier::BOLD)),
-                ];
-                if index == 0 {
-                    spans.push(Span::styled(format!("   {status}"), Style::new().fg(color)));
-                }
-                lines.push(Line::from(spans));
-            }
-            let tail: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();
-            let keep = if activity.running { 6 } else { 3 };
-            for text in &tail[tail.len().saturating_sub(keep)..] {
-                lines.push(Line::from(vec![
-                    Span::raw(" ".repeat(11)),
-                    Span::styled(format!("┊ {text}"), cx.faint()),
-                ]));
-            }
-            lines
-        }
-        ActivityKind::Files(files) => vec![Line::from(vec![
-            time,
-            Span::styled("✎ ", Style::new().fg(p.rift)),
-            Span::styled(files.join("  "), cx.muted()),
-        ])],
-        ActivityKind::Thinking => vec![Line::from(vec![
-            time,
-            Span::styled(
-                if activity.running {
-                    cx.t("… thinking", "… 思考中").to_owned()
-                } else {
-                    format!("… {} {duration}", cx.t("thought for", "思考了"))
-                },
-                cx.faint().add_modifier(Modifier::ITALIC),
-            ),
-        ])],
-        ActivityKind::Error => vec![Line::from(vec![
-            time,
-            Span::styled(format!("! {}", activity.text), Style::new().fg(p.warning)),
-        ])],
-        ActivityKind::Turn => vec![Line::from(vec![
-            time,
-            Span::styled(
-                format!("── {} {} ──", cx.t("turn", "轮次"), activity.text),
-                cx.faint(),
-            ),
-        ])],
-    }
-}
-
-pub fn adaptive(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let transcript = &cx.app.feeds.transcript;
-    let note = Line::styled(
-        format!(
-            "{} {}  ·  {} tok",
-            transcript.commands(),
-            cx.t("commands", "条命令"),
-            format::tokens(cx.state.statistics.adaptive_tokens)
-        ),
-        cx.faint(),
-    );
-    super::section(
-        frame,
-        area,
-        cx,
-        cx.t("Adaptive · agent activity", "自适应 · Agent 活动"),
-        note,
-    );
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(1),
-    );
-    let lines: Vec<Line> = transcript
-        .items
-        .iter()
-        .flat_map(|item| activity_lines(cx, item, transcript.origin))
-        .collect();
-    if lines.is_empty() {
-        frame.render_widget(
-            Paragraph::new(Line::styled(
-                cx.t("  The agent has not started yet.", "  Agent 尚未开始。"),
-                cx.faint(),
-            )),
-            body,
-        );
-        return;
-    }
-    scrolled(frame, body, cx, lines, true);
-}
-
 pub fn baseline(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let log = &cx.app.feeds.baseline.0;
     let note = Line::styled(cx.app.info.baseline.clone(), Style::new().fg(cx.p.old));
@@ -472,37 +327,134 @@ pub fn observer(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     scrolled(frame, body, cx, lines, true);
 }
 
-/// The newest report as a short strip on the overview.
-pub fn observer_strip(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+/// The overview's observer panel: the newest report in full, then older ones while they fit.
+pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    if area.height < 3 {
+        return;
+    }
     let reports = reports(cx);
     let note = reports.last().map_or_else(Line::default, |(ms, _)| {
         Line::styled(
-            cx.app
-                .lang
-                .ago(&format::span(cx.elapsed.saturating_sub(*ms))),
+            format!(
+                "{} · {}",
+                reports.len(),
+                cx.app
+                    .lang
+                    .ago(&format::span(cx.elapsed.saturating_sub(*ms)))
+            ),
             cx.faint(),
         )
     });
-    super::rule(frame, Rect::new(area.x, area.y, area.width, 1), cx);
-    let inner = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(1),
-    );
-    super::section(frame, inner, cx, cx.t("Observer", "观察员"), note);
+    super::section(frame, area, cx, cx.t("Observer", "观察员"), note);
     let body = Rect::new(
-        inner.x + 2,
-        inner.y + 1,
-        inner.width.saturating_sub(4),
-        inner.height.saturating_sub(1),
+        area.x + 1,
+        area.y + 2,
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
     );
-    let text = reports.last().map_or_else(
-        || cx.t("No report yet.", "尚无汇报。").to_owned(),
-        |(_, text)| text.split_whitespace().collect::<Vec<_>>().join(" "),
-    );
-    frame.render_widget(
-        Paragraph::new(Line::styled(text, cx.muted())).wrap(Wrap { trim: true }),
-        body,
-    );
+    if reports.is_empty() {
+        let text = cx.t(
+            "The observer reports once the run has been going for a few seconds. It summarises what both lanes are doing, including the agent's commands and their results.",
+            "求解持续几秒后，观察员开始汇报，总结两条路线的进展，包括 Agent 执行的命令及其结果。",
+        );
+        frame.render_widget(
+            Paragraph::new(Line::styled(text, cx.faint())).wrap(Wrap { trim: true }),
+            body,
+        );
+        return;
+    }
+    let width = body.width.saturating_sub(9).max(10) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    for (index, (ms, text)) in reports.iter().rev().enumerate() {
+        let newest = index == 0;
+        let style = if newest { cx.fg() } else { cx.muted() };
+        let mut block = vec![Line::from(vec![
+            Span::styled(format!("{:>6}  ", format::clock(*ms)), cx.faint()),
+            Span::styled(
+                "❝",
+                Style::new().fg(if newest { cx.p.rift } else { cx.p.faint }),
+            ),
+        ])];
+        for paragraph in text.lines().filter(|l| !l.trim().is_empty()) {
+            for row in word_wrap(paragraph.trim(), width) {
+                block.push(Line::from(vec![
+                    Span::raw(" ".repeat(9)),
+                    Span::styled(row, style),
+                ]));
+            }
+        }
+        if !newest && lines.len() + block.len() > body.height as usize {
+            break;
+        }
+        lines.extend(block);
+        lines.push(Line::default());
+    }
+    lines.truncate(body.height as usize);
+    frame.render_widget(Paragraph::new(lines), body);
+}
+
+/// Wraps at spaces for Latin text and at any character for CJK, by display width.
+fn word_wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    // Tokens: runs of non-space narrow characters, single spaces, or single wide characters.
+    let mut tokens: Vec<String> = Vec::new();
+    for ch in text.chars() {
+        let wide = UnicodeWidthStr::width(ch.encode_utf8(&mut [0; 4]) as &str) > 1;
+        match tokens.last_mut() {
+            Some(last)
+                if !wide
+                    && ch != ' '
+                    && !last.ends_with(' ')
+                    && last.chars().all(|c| {
+                        UnicodeWidthStr::width(c.encode_utf8(&mut [0; 4]) as &str) <= 1
+                    }) =>
+            {
+                last.push(ch)
+            }
+            _ => tokens.push(ch.to_string()),
+        }
+    }
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    for token in tokens {
+        let fits =
+            UnicodeWidthStr::width(row.as_str()) + UnicodeWidthStr::width(token.as_str()) <= width;
+        if !fits && !row.trim().is_empty() {
+            rows.push(row.trim_end().to_owned());
+            row.clear();
+        }
+        if row.is_empty() && token == " " {
+            continue;
+        }
+        let mut token = token;
+        // A single word longer than the row is split.
+        while UnicodeWidthStr::width(token.as_str()) > width {
+            let cut: String = token.chars().take(width).collect();
+            token = token.chars().skip(width).collect();
+            rows.push(cut);
+        }
+        row.push_str(&token);
+    }
+    if !row.trim().is_empty() {
+        rows.push(row.trim_end().to_owned());
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_wrap;
+
+    #[test]
+    fn wrapping_keeps_latin_words_whole_and_breaks_cjk_anywhere() {
+        assert_eq!(
+            word_wrap("Adaptive is checking the bounds", 12),
+            ["Adaptive is", "checking the", "bounds"]
+        );
+        assert_eq!(
+            word_wrap("可行解已核验通过", 6),
+            ["可行解", "已核验", "通过"]
+        );
+        assert_eq!(word_wrap("由 Adaptive 提交", 8), ["由", "Adaptive", "提交"]);
+    }
 }

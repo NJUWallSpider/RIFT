@@ -12,9 +12,7 @@ use std::{
 const MAX_READ: u64 = 128 * 1024;
 const MAX_LINE: usize = 16_384;
 pub const TIMELINE_LIMIT: usize = 2_000;
-const ACTIVITY_LIMIT: usize = 600;
 const RAW_LIMIT: usize = 1_500;
-const OUTPUT_TAIL: usize = 4_096;
 
 /// Incremental reader that hands complete lines to a parser.
 pub struct Tail {
@@ -361,11 +359,14 @@ impl Timeline {
                     "cancelled" => Severity::Quiet,
                     _ => Severity::Warn,
                 };
-                let mut text = format!(
-                    "{} {}",
-                    self.t("Lane exited:", "路线结束："),
-                    kind.replace('_', " ")
-                );
+                let label = match kind {
+                    "completed" => self.t("completed", "已完成"),
+                    "cancelled" => self.t("stopped", "已停止"),
+                    "failed" => self.t("failed", "失败"),
+                    "resource_limited" => self.t("resource limited", "资源受限"),
+                    _ => kind,
+                };
+                let mut text = format!("{}{label}", self.t("Lane exited: ", "路线结束："));
                 for key in ["native_status", "detail"] {
                     if let Some(detail) = exit[key].as_str() {
                         text.push_str(" · ");
@@ -521,36 +522,14 @@ pub fn first_line(text: &str, limit: usize) -> String {
 
 // ---------------------------------------------------------------- Adaptive
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum ActivityKind {
-    Message,
-    Command {
-        command: String,
-        exit: Option<i64>,
-        output: String,
-    },
-    Files(Vec<String>),
-    Thinking,
-    Error,
-    Turn,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Activity {
-    pub id: String,
-    pub kind: ActivityKind,
-    pub text: String,
-    pub started_ms: Option<u64>,
-    pub finished_ms: Option<u64>,
-    pub running: bool,
-}
-
+/// The agent's own words, from its transcript. Tool calls and their output are
+/// left to the Observer, which summarises them.
 #[derive(Default)]
 pub struct Transcript {
-    pub items: VecDeque<Activity>,
-    /// Wall-clock origin of the transcript in Unix milliseconds.
-    pub origin: Option<u64>,
-    pub turn_running: bool,
+    /// The most recent agent message, complete or still streaming.
+    pub message: String,
+    current: String,
+    pub thinking: bool,
 }
 
 impl Transcript {
@@ -559,180 +538,34 @@ impl Transcript {
             return;
         };
         let params = &frame["params"];
-        let emitted = frame["emittedAtMs"].as_u64();
-        if self.origin.is_none() {
-            self.origin = emitted;
-        }
+        let item = &params["item"];
         match frame["method"].as_str().unwrap_or_default() {
-            "turn/started" => self.turn_running = true,
-            "turn/completed" => {
-                self.turn_running = false;
-                for item in &mut self.items {
-                    item.running = false;
-                }
-                let status = params["turn"]["status"].as_str().unwrap_or("completed");
-                self.add(Activity {
-                    id: String::new(),
-                    kind: ActivityKind::Turn,
-                    text: status.into(),
-                    started_ms: emitted,
-                    finished_ms: emitted,
-                    running: false,
-                });
-            }
-            "item/started" | "item/completed" => {
-                let item = &params["item"];
-                let done = frame["method"] == "item/completed";
-                self.item(item, done, emitted);
-            }
-            "item/agentMessage/delta" | "item/commandExecution/outputDelta" => {
-                let id = params["itemId"].as_str().unwrap_or_default();
-                let delta = params["delta"].as_str().unwrap_or_default();
-                if let Some(item) = self.items.iter_mut().rev().find(|item| item.id == id) {
-                    match &mut item.kind {
-                        ActivityKind::Command { output, .. } => push_tail(output, delta),
-                        _ => {
-                            item.text.push_str(delta);
-                            item.text = clean(&item.text, MAX_LINE);
-                        }
-                    }
+            "item/started" if item["type"] == "agentMessage" => self.current.clear(),
+            "item/started" if item["type"] == "reasoning" => self.thinking = true,
+            "item/completed" if item["type"] == "reasoning" => self.thinking = false,
+            "item/agentMessage/delta" => {
+                if let Some(delta) = params["delta"].as_str() {
+                    self.current.push_str(delta);
+                    self.current = clean(&self.current, MAX_LINE);
+                    self.publish();
                 }
             }
-            "error" => {
-                let error = &params["error"];
-                let mut text = error["message"].as_str().unwrap_or("error").to_owned();
-                if let Some(more) = error["additionalDetails"].as_str() {
-                    text.push_str(" · ");
-                    text.push_str(more);
+            "item/completed" if item["type"] == "agentMessage" => {
+                if let Some(text) = item["text"].as_str() {
+                    self.current = clean(text, MAX_LINE);
                 }
-                self.add(Activity {
-                    id: String::new(),
-                    kind: ActivityKind::Error,
-                    text: clean(&text, 400),
-                    started_ms: emitted,
-                    finished_ms: emitted,
-                    running: false,
-                });
+                self.publish();
             }
+            "turn/completed" => self.thinking = false,
             _ => {}
         }
     }
 
-    fn item(&mut self, item: &Value, done: bool, emitted: Option<u64>) {
-        let id = item["id"].as_str().unwrap_or_default().to_owned();
-        let kind = match item["type"].as_str().unwrap_or_default() {
-            "agentMessage" => ActivityKind::Message,
-            "commandExecution" => ActivityKind::Command {
-                command: command_text(item["command"].as_str().unwrap_or_default()),
-                exit: item["exitCode"].as_i64(),
-                output: String::new(),
-            },
-            "fileChange" => ActivityKind::Files(
-                item["changes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|change| change["path"].as_str())
-                    .map(|path| {
-                        path.rsplit_once("/workspace/")
-                            .map_or(path, |(_, rest)| rest)
-                            .to_owned()
-                    })
-                    .collect(),
-            ),
-            "reasoning" => ActivityKind::Thinking,
-            _ => return,
-        };
-        let started = item["startedAtMs"].as_u64().or(emitted);
-        let finished = item["completedAtMs"].as_u64().filter(|_| done);
-        if let Some(existing) = self.items.iter_mut().rev().find(|i| i.id == id) {
-            existing.running = !done;
-            existing.finished_ms = finished.or(existing.finished_ms);
-            if let (ActivityKind::Command { exit, output, .. }, true) = (&mut existing.kind, done) {
-                *exit = item["exitCode"].as_i64();
-                if let Some(full) = item["aggregatedOutput"].as_str() {
-                    output.clear();
-                    push_tail(output, full);
-                }
-            }
-            if done && let Some(text) = item["text"].as_str() {
-                existing.text = clean(text, MAX_LINE);
-            }
-            return;
+    fn publish(&mut self) {
+        if !self.current.trim().is_empty() {
+            self.message.clone_from(&self.current);
         }
-        let mut activity = Activity {
-            id,
-            kind,
-            text: clean(item["text"].as_str().unwrap_or_default(), MAX_LINE),
-            started_ms: started,
-            finished_ms: finished,
-            running: !done,
-        };
-        if let (ActivityKind::Command { output, .. }, Some(full)) =
-            (&mut activity.kind, item["aggregatedOutput"].as_str())
-        {
-            push_tail(output, full);
-        }
-        self.add(activity);
     }
-
-    fn add(&mut self, activity: Activity) {
-        if self.items.len() == ACTIVITY_LIMIT {
-            self.items.pop_front();
-        }
-        self.items.push_back(activity);
-    }
-
-    /// The item the agent is working on now, if any.
-    pub fn current(&self) -> Option<&Activity> {
-        self.items
-            .iter()
-            .rev()
-            .find(|item| item.running && !matches!(item.kind, ActivityKind::Turn))
-    }
-
-    pub fn commands(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| matches!(i.kind, ActivityKind::Command { .. }))
-            .count()
-    }
-
-    pub fn last_message(&self) -> Option<&Activity> {
-        self.items
-            .iter()
-            .rev()
-            .find(|item| matches!(item.kind, ActivityKind::Message) && !item.text.trim().is_empty())
-    }
-}
-
-fn push_tail(buffer: &mut String, delta: &str) {
-    buffer.push_str(&clean(delta, OUTPUT_TAIL * 4));
-    if buffer.len() > OUTPUT_TAIL {
-        let cut = buffer.ceil_char_boundary(buffer.len() - OUTPUT_TAIL);
-        buffer.drain(..cut);
-    }
-}
-
-/// Unwraps `/bin/zsh -c '…'` so the agent's own command is shown.
-fn command_text(raw: &str) -> String {
-    let inner = [
-        "/bin/zsh -lc ",
-        "/bin/zsh -c ",
-        "/bin/bash -lc ",
-        "/bin/bash -c ",
-        "bash -lc ",
-    ]
-    .iter()
-    .find_map(|prefix| raw.strip_prefix(prefix))
-    .map(|rest| {
-        rest.strip_prefix('\'')
-            .and_then(|r| r.strip_suffix('\''))
-            .or_else(|| rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')))
-            .unwrap_or(rest)
-    })
-    .unwrap_or(raw);
-    clean(inner.trim(), 2_000)
 }
 
 // ---------------------------------------------------------------- Observer
@@ -824,32 +657,29 @@ mod tests {
     }
 
     #[test]
-    fn transcript_tracks_running_commands_and_messages() {
+    fn transcript_keeps_only_the_latest_agent_message() {
         let mut transcript = Transcript::default();
         for line in [
-            r#"{"method":"turn/started","params":{"turn":{}},"emittedAtMs":1000}"#,
-            r#"{"method":"item/started","params":{"item":{"type":"agentMessage","id":"m1","text":"","startedAtMs":1100}},"emittedAtMs":1100}"#,
-            r#"{"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"Inspecting "},"emittedAtMs":1101}"#,
-            r#"{"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"the model."},"emittedAtMs":1102}"#,
-            r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"Inspecting the model.","startedAtMs":1100,"completedAtMs":1150}},"emittedAtMs":1150}"#,
-            r#"{"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"/bin/zsh -c 'python solve.py'","startedAtMs":1200}},"emittedAtMs":1200}"#,
-            r#"{"method":"item/commandExecution/outputDelta","params":{"itemId":"c1","delta":"iter 1\n"},"emittedAtMs":1300}"#,
+            r#"{"method":"item/started","params":{"item":{"type":"agentMessage","id":"m1"}}}"#,
+            r#"{"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"Inspecting "}}"#,
+            r#"{"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"the model."}}"#,
+            r#"{"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"python solve.py"}}}"#,
+            r#"{"method":"item/commandExecution/outputDelta","params":{"itemId":"c1","delta":"iter 1\n"}}"#,
+            r#"{"method":"item/started","params":{"item":{"type":"reasoning","id":"r1"}}}"#,
         ] {
             transcript.push_line(line.as_bytes());
         }
-        assert_eq!(transcript.items[0].text, "Inspecting the model.");
-        let current = transcript.current().expect("running command");
-        assert!(matches!(
-            &current.kind,
-            ActivityKind::Command { command, output, exit: None }
-                if command == "python solve.py" && output == "iter 1\n"
-        ));
+        assert_eq!(transcript.message, "Inspecting the model.");
+        assert!(transcript.thinking);
         transcript.push_line(
-            br#"{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"c1","command":"x","exitCode":0,"aggregatedOutput":"iter 1\ndone\n","startedAtMs":1200,"completedAtMs":2400}},"emittedAtMs":2400}"#,
+            br#"{"method":"item/started","params":{"item":{"type":"agentMessage","id":"m2"}}}"#,
         );
-        assert!(transcript.current().is_none());
-        assert_eq!(transcript.items[1].finished_ms, Some(2400));
-        assert_eq!(transcript.commands(), 1);
+        assert_eq!(
+            transcript.message, "Inspecting the model.",
+            "an empty new message keeps the old one"
+        );
+        transcript.push_line(br#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m2","text":"Switching to a Lagrangian bound."}}}"#);
+        assert_eq!(transcript.message, "Switching to a Lagrangian bound.");
     }
 }
 

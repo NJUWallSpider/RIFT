@@ -17,7 +17,7 @@ use crossterm::{
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
-use rift_core::state::SolveSnapshot;
+use rift_core::state::{SessionPhase, SolveSnapshot};
 use std::{
     io::{self, IsTerminal, Stdout},
     sync::Arc,
@@ -36,6 +36,7 @@ pub struct Live {
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub history: Arc<History>,
     pub clock: Clock,
+    /// Closes the display without a key press, e.g. when the solve fails.
     pub stop: CancellationToken,
     pub request_cancel: CancellationToken,
 }
@@ -50,8 +51,11 @@ pub fn run(live: Live) -> Result<()> {
     let mut last_clock = u64::MAX;
     let mut dirty = true;
     while !live.stop.is_cancelled() {
-        let elapsed = live.clock.elapsed();
         let snapshot = live.snapshots.borrow().clone();
+        let elapsed = match &snapshot.termination {
+            Some(_) if snapshot.phase == SessionPhase::Finished => snapshot.elapsed_ms,
+            _ => live.clock.elapsed(),
+        };
         dirty |= Some(snapshot.last_event) != last_event || elapsed / 1_000 != last_clock;
         if last_draw.elapsed() >= refresh {
             dirty |= app.poll()?;
@@ -75,7 +79,10 @@ pub fn run(live: Live) -> Result<()> {
                     if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
                 {
                     if app.key(key) {
-                        live.request_cancel.cancel();
+                        match on_quit(snapshot.phase) {
+                            Quit::Close => break,
+                            Quit::CancelSolve => live.request_cancel.cancel(),
+                        }
                     }
                     dirty = true;
                 }
@@ -85,6 +92,21 @@ pub fn run(live: Live) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Quit {
+    CancelSolve,
+    Close,
+}
+
+/// While solving, Q asks the controller to stop; the finished screen then waits for another Q.
+fn on_quit(phase: SessionPhase) -> Quit {
+    if phase == SessionPhase::Finished {
+        Quit::Close
+    } else {
+        Quit::CancelSolve
+    }
 }
 
 struct Screen {
@@ -116,4 +138,21 @@ impl Drop for Screen {
 fn restore() {
     let _ = terminal::disable_raw_mode();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quitting_cancels_a_running_solve_and_closes_a_finished_one() {
+        for phase in [
+            SessionPhase::Preparing,
+            SessionPhase::Running,
+            SessionPhase::Finalizing,
+        ] {
+            assert_eq!(on_quit(phase), Quit::CancelSolve);
+        }
+        assert_eq!(on_quit(SessionPhase::Finished), Quit::Close);
+    }
 }
