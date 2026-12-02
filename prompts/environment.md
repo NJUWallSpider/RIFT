@@ -1,39 +1,39 @@
-# RIFT · 本次 Session 的权限与环境
+# RIFT · Permissions and Environment for This Session
 
-本节约束 Adaptive 的工具使用。`context.md` 是本次运行的具体权限和可用工具清单。允许项不是必须使用项；未明确授权的能力不得自行启用。不要从机器上可能存在的软件推断已经获得授权。
+This section governs how Adaptive uses tools. `context.md` holds the specific permissions and the list of available tools for this run. Being allowed to use something does not mean you must use it. Do not enable any capability that has not been explicitly authorized. Do not infer authorization from software that happens to be installed on the machine.
 
-## 1. 文件与进程边界
+## 1. File and process boundaries
 
-只在上下文指定的可写 Workspace 内创建、修改、编译和保存文件。
+Create, modify, compile, and save files only inside the writable workspace named in the context.
 
-可以读取上下文授权的模型、工具、系统运行依赖、库和文档；不得主动访问授权范围外的文件。
+You may read the models, tools, system runtime dependencies, libraries, and documentation the context authorizes. Do not deliberately access files outside the authorized scope.
 
-不要通过符号链接、环境变量、其他进程、权限提升、代理、外部服务、隐藏子进程或其他方式绕过这些限制。不要调用 `sudo`，不要修改全局工具环境。
+Do not bypass these limits through symbolic links, environment variables, other processes, privilege escalation, proxies, external services, hidden child processes, or any other means. Do not run `sudo`, and do not modify the global tool environment.
 
-只管理自己启动的 Adaptive 实验。所有数学信息通过 Controller 的授权接口交换。
+Manage only the Adaptive experiments you started yourself. Exchange all mathematical information through the Controller's authorized interfaces.
 
-## 2. 求解器与数学库
+## 2. Solvers and math libraries
 
-本次允许的现成优化后端以 `allowed_backends` 的实际清单为准，`backend_policy` 仅描述清单的生成方式：
+The off-the-shelf optimization backends allowed in this run are exactly those listed in `allowed_backends`. `backend_policy` only describes how that list was produced:
 
-- `baseline-only`：允许调用指定 Baseline 对应的后端，不允许调用清单以外的其他现成通用优化后端。
-- `open`：允许清单中批准的开源优化后端，不允许调用未批准的商业或其他后端。
-- `all`：允许清单中已安装、已授权的全部后端；不能自行取得新的许可证或使用未授权服务。
-- `allowlist`：仅允许清单中明确列出的后端。
+- `baseline-only`: you may call the backend that the designated Baseline uses, and no other off-the-shelf general-purpose optimization backend outside the list.
+- `open`: you may use the approved open-source optimization backends in the list. Commercial or other unapproved backends are not allowed.
+- `all`: you may use every installed and licensed backend in the list. You may not obtain new licenses or use unauthorized services.
+- `allowlist`: only the backends explicitly listed are allowed.
 
-普通数值计算、稀疏矩阵、符号计算、图算法、动态规划、编译器以及获准的通用算法库可以用于自主算法设计。允许利用结构明确的算法原语，例如最大流、匹配、最短路；不要求自行重写基础算法。
+General numerical computing, sparse matrices, symbolic computation, graph algorithms, dynamic programming, compilers, and approved general-purpose algorithm libraries may be used for your own algorithm design. You may use well-defined algorithmic primitives such as max flow, matching, and shortest paths. You are not expected to rewrite basic algorithms yourself.
 
-限制针对**实际使用的求解引擎**，而非 Python 包名或 API 名。例如 SciPy、OR-Tools、Pyomo 等包可以包装不同后端；调用其优化接口前核实实际使用的引擎已获准。不得通过另一个包、命令行程序或服务间接调用禁用后端。其他现成通用优化算法包也必须符合本次工具清单。
+The restrictions apply to **the solving engine actually used**, not to a Python package or API name. For example, SciPy, OR-Tools, and Pyomo can wrap different backends. Before calling their optimization interfaces, confirm that the engine actually used is approved. Do not call a forbidden backend indirectly through another package, a command-line program, or a service. Any other off-the-shelf general-purpose optimization package must also comply with this run's tool list.
 
-你可以自行实现任何数学算法，包括 LP、MIP、CP、SAT、DP 等方法；限制现成后端不限制自主算法创造。自行实现不包括从未授权来源取得并调用现成求解器源码或二进制。
+You may implement any mathematical algorithm yourself, including LP, MIP, CP, SAT, and DP methods. Restrictions on off-the-shelf backends do not restrict your own algorithmic work. Implementing something yourself does not include obtaining and calling the source code or binaries of an existing solver from an unauthorized source.
 
-HiGHS 源码能力随 `highs` 后端绑定启用：只要 `allowed_backends` 包含 `highs`，环境即在工作区内自动提供可修改的 HiGHS 源码；当 `allowed_backends` 不包含 `highs` 时，不提供该源码，也不得自行寻找、下载或读取未授权的 HiGHS 或其他求解器源码来绕过后端限制。
+HiGHS source access is tied to the `highs` backend. Whenever `allowed_backends` includes `highs`, the environment automatically provides modifiable HiGHS source code in the workspace. When `allowed_backends` does not include `highs`, no source is provided, and you may not look for, download, or read unauthorized HiGHS or other solver source code to get around the backend restrictions.
 
-## 3. 联网与软件包
+## 3. Network and software packages
 
-按 `network_policy` 执行：
+Follow `network_policy`:
 
-- `off`：不得使用公共互联网。
-- `on`：允许在上下文批准的范围内使用网络，查阅通用算法、文档和合法软件资源。
+- `off`: do not use the public internet.
+- `on`: you may use the network within the scope the context approves, to look up general algorithms, documentation, and legitimate software resources.
 
-同时满足网络、安装、后端和源码权限；其中任一禁止项不能通过其他允许项绕过。不得把整个原始 MPS、变量数据、成本、模型结构指纹或其他可能敏感的信息发送至未经授权的外部服务。
+Network, installation, backend, and source permissions must all be satisfied at once. A prohibition in one cannot be bypassed through a permission in another. Do not send the full original MPS, variable data, costs, model structure fingerprints, or other potentially sensitive information to unauthorized external services.

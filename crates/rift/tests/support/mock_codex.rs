@@ -178,12 +178,14 @@ fn serve(
                     .context("observer prompt")?;
                 if turns == 1 {
                     ensure!(
-                        prompt.contains("RIFT · 求解观察者"),
+                        (prompt.contains("RIFT · Solving Observer")
+                            || prompt.contains("RIFT · 求解观察者")),
                         "first observer turn must include observer.md"
                     );
                 } else {
                     ensure!(
-                        !prompt.contains("RIFT · 求解观察者"),
+                        !(prompt.contains("RIFT · Solving Observer")
+                            || prompt.contains("RIFT · 求解观察者")),
                         "subsequent observer turns should only send observer-update.md"
                     );
                 }
@@ -413,7 +415,7 @@ fn goal_turn(output: &mut impl Write, turn: &str, status: &str) -> Result<()> {
 }
 
 fn extract_context_path(prompt: &str) -> Result<String> {
-    let marker = "运行上下文：`";
+    let marker = "run context RIFT provides: `";
     let rest = prompt
         .split_once(marker)
         .context("initial prompt missing context_path")?

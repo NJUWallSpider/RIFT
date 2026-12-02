@@ -1,16 +1,16 @@
-# Controller · 数学结果反馈
+# Controller · Feedback on Mathematical Results
 
-以下为 Controller 产生的结构化反馈，包含被拒绝或撤销的声明、可行解核验结果、当前有效上下界及诊断信息：
+The Controller produced the structured feedback below. It covers rejected or retracted claims, verification results for feasible solutions, the current effective bounds, and diagnostics:
 
 ```json
 {{feedback_json}}
 ```
 
-先处理本次反馈，再继续最有价值的求解工作。
+Handle this feedback first, then return to the most valuable solving work.
 
-- 如果候选解未通过原始模型核验，根据实际约束违反、变量界、整数性或映射问题修复，重新计算原目标，再提交正确候选解。
-- 如果下界或上界与已核验原始可行解冲突，重新检查目标方向、目标偏移、数值精度、重构等价性、搜索覆盖性、松弛或剪枝条件及实际求解状态。不要通过放宽容差、隐藏解、改变模型或简单裁剪错误界来消除冲突。
-- 如果不可行或无界声明被反驳，撤回任何尚未撤销且依赖同一错误假设的相关声明。已撤销的声明不能继续作为有效证据使用。
-- 只有确实得到新的有效依据后才重新提交相关全局界或结案声明。保留已核验的可行解和仍然正确的推导，不必无差别重启全部实验。
+- If a candidate solution failed verification against the original model, repair it based on the actual constraint violations, variable bounds, integrality, or mapping problems. Recompute the original objective, then submit the corrected candidate.
+- If a lower or upper bound conflicts with a verified primal feasible solution, recheck the objective sense, objective offset, numerical precision, equivalence of any reformulation, search coverage, relaxation or pruning conditions, and the actual solver status. Do not resolve the conflict by loosening tolerances, hiding solutions, changing the model, or simply clipping the wrong bound.
+- If an infeasibility or unboundedness claim was refuted, retract every related claim that is not yet retracted and rests on the same wrong assumption. A retracted claim can no longer serve as valid evidence.
+- Resubmit a global bound or closing claim only after you have new, valid justification for it. Keep verified feasible solutions and derivations that are still correct. There is no need to restart every experiment indiscriminately.
 
-Controller 的拒绝或撤销是正式状态更新。重新读取当前有效状态，优先考虑仍然可以闭合 Gap 的方案。不必为了回应反馈而写长篇解释，直接修正并提交实际结果。
+A rejection or retraction from the Controller is a formal state update. Reread the current effective state and favor approaches that can still close the gap. You do not need to write a long explanation in response to feedback. Fix the problem and submit actual results.

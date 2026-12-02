@@ -47,10 +47,7 @@ pub(crate) struct Review {
 
 pub(crate) fn confirm(mut review: Review) -> Result<Vec<bool>> {
     let ui = Settings::load().unwrap_or_default().ui;
-    let zh = matches!(
-        crate::agent::observer::language(&ui.language).as_str(),
-        "zh" | "zh-CN" | "Chinese"
-    );
+    let zh = crate::agent::observer::is_chinese(&crate::agent::observer::language(&ui.language));
     let (width, height) = terminal::size().unwrap_or((0, 0));
     if width < 68 || height < 22 || std::env::var_os("TERM").is_none_or(|term| term == "dumb") {
         return confirm_plain(review, zh);

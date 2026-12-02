@@ -13,11 +13,7 @@ pub enum Lang {
 
 impl Lang {
     pub fn from_setting(setting: &str) -> Self {
-        let resolved = crate::agent::observer::language(setting).to_lowercase();
-        if resolved.starts_with("zh")
-            || resolved.starts_with("chinese")
-            || resolved.contains("中文")
-        {
+        if crate::agent::observer::is_chinese(&crate::agent::observer::language(setting)) {
             Self::Zh
         } else {
             Self::En

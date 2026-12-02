@@ -89,7 +89,7 @@ pub async fn solve(
             model: None,
             effort: config.settings.observer.effort.clone(),
             delay_seconds: config.settings.observer.start_delay_seconds,
-            prompt_hash: observer::freeze_prompt(&paths)?,
+            prompt_hash: observer::freeze_prompt(&paths, &config.settings.ui.language)?,
         });
     }
     manifest.resources.enforcement = resources.enforcement().into();

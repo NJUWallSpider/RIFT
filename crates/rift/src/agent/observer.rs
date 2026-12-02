@@ -25,8 +25,24 @@ use std::{
 use tokio::{io::AsyncWriteExt, process::Command, sync::watch};
 use tokio_util::sync::CancellationToken;
 
-const PROMPT: &str = include_str!("../../../../prompts/observer.md");
-const UPDATE: &str = include_str!("../../../../prompts/observer-update.md");
+const PROMPT_EN: &str = include_str!("../../../../prompts/observer.en.md");
+const UPDATE_EN: &str = include_str!("../../../../prompts/observer-update.en.md");
+const PROMPT_ZH: &str = include_str!("../../../../prompts/observer.zh.md");
+const UPDATE_ZH: &str = include_str!("../../../../prompts/observer-update.zh.md");
+
+/// Observer system and per-turn prompts written in the report language.
+fn prompts(language: &str) -> (&'static str, &'static str) {
+    if is_chinese(language) {
+        (PROMPT_ZH, UPDATE_ZH)
+    } else {
+        (PROMPT_EN, UPDATE_EN)
+    }
+}
+
+pub(crate) fn is_chinese(language: &str) -> bool {
+    let language = language.to_lowercase();
+    language.starts_with("zh") || language.starts_with("chinese") || language.contains("中文")
+}
 const PROFILE: &str = "rift-observer";
 const LOG_BYTES: u32 = 4096;
 const DISABLED_FEATURES: &[&str] = &[
@@ -77,6 +93,7 @@ impl Observer {
         self.events.started().await?;
         let mut output = tokio::fs::File::create(self.paths.observer.join("reports.jsonl")).await?;
         let language = language(&self.config.settings.ui.language);
+        let (system_prompt, update_template) = prompts(&language);
         let mut conversation = match tokio::select! {
             _ = self.cancel.cancelled() => return Ok(()),
             startup = self.start() => startup,
@@ -120,9 +137,9 @@ impl Observer {
                 "snapshot": snapshot,
                 "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
             });
-            let update_prompt = render_json(UPDATE, "{{observer_json}}", &context);
+            let update_prompt = render_json(update_template, "{{observer_json}}", &context);
             let prompt = if turn_index == 0 {
-                format!("{PROMPT}\n\n{update_prompt}")
+                format!("{system_prompt}\n\n{update_prompt}")
             } else {
                 update_prompt
             };
@@ -543,16 +560,17 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
         .dual
         .map_or("—".into(), |d| d.value.get().to_string());
     let seconds = snapshot.elapsed_ms / 1_000;
-    if matches!(language, "Chinese" | "zh" | "zh-CN") {
+    if is_chinese(language) {
         format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，对偶界 {dual}。")
     } else {
         format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
     }
 }
 
-pub fn freeze_prompt(paths: &SessionPaths) -> Result<String> {
+pub fn freeze_prompt(paths: &SessionPaths, language_setting: &str) -> Result<String> {
+    let (prompt, update) = prompts(&language(language_setting));
     let mut hash = blake3::Hasher::new();
-    for (file, prompt) in [("observer.md", PROMPT), ("observer-update.md", UPDATE)] {
+    for (file, prompt) in [("observer.md", prompt), ("observer-update.md", update)] {
         hash.update(file.as_bytes());
         hash.update(prompt.as_bytes());
         std::fs::write(paths.observer.join(file), prompt)?;

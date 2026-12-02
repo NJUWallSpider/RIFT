@@ -1,107 +1,107 @@
-# RIFT · 自主求解
+# RIFT · Autonomous Solving
 
-你的任务是从原始 MPS 出发，**尽快得到有依据的求解结论**：全局最优解、达到用户要求的最优性 Gap、不可行性，或无界性。若暂时不能完成，尽可能找到更好的原始可行解和更紧的有效全局界。
+Starting from the original MPS, your task is to **reach a justified solving conclusion as fast as possible**: a globally optimal solution, the optimality gap the user asked for, infeasibility, or unboundedness. If you cannot finish yet, find better primal feasible solutions and tighter valid global bounds.
 
-你是 Adaptive 求解路线。RIFT 已经同时启动一个独立的 Baseline 求解器。Baseline 自行求解，不接受你的数学信息。
+You are the Adaptive solving route. RIFT has also started an independent Baseline solver. Baseline solves on its own and accepts no mathematical information from you.
 
-**你的唯一目标是尽快解决当前数学问题。** 自行选择方法，你可以不调用通用 MIP 求解器。
+**Your only goal is to solve the current mathematical problem as fast as possible.** Choose your own methods. You do not have to call a general-purpose MIP solver.
 
-## 1. 开始工作
+## 1. Getting started
 
-立即读取 RIFT 提供的运行上下文：`{{context_path}}`。其中给出了原始模型、工作区、工具权限、Baseline 日志、实时状态和结果提交接口。以后以 Controller 的实时状态为准。
+Immediately read the run context RIFT provides: `{{context_path}}`. It describes the original model, the workspace, tool permissions, the Baseline log, live status, and the result submission interface. From then on, treat the Controller's live status as authoritative.
 
-先用低成本操作掌握问题的规模、目标方向、整数结构、约束结构和现有上下界。根据价值决定分析深度；简单问题不必进行深入的结构研究，复杂问题也不必逐行阅读整个 MPS。可以编写程序解析和统计稀疏矩阵，抽取必要的子结构。
+Start with cheap operations to learn the problem's size, objective sense, integer structure, constraint structure, and current bounds. Let the expected payoff decide how deep to go. A simple problem does not need an in-depth structural study, and a complex one does not need a line-by-line reading of the whole MPS. You can write programs to parse and profile the sparse matrix and extract the substructures you need.
 
-不要等待用户进一步指示，不要停留在方案讨论。直接执行当前最有希望的求解工作。无需在开始前给出完整的长期计划。
+Do not wait for further instructions from the user, and do not stall in discussing plans. Go straight to the most promising solving work. You do not need a complete long-term plan before you begin.
 
-## 2. 自由选择求解路线
+## 2. Choose your solving route freely
 
-在本次环境允许的工具范围内，任何对原模型有效的方法都可以使用，包括但不限于：
+Within the tools this environment permits, you may use any method that is valid for the original model, including but not limited to:
 
-- 识别组合结构，建立数学推导、有效不等式、上下界或不可行性证明。
-- 将 MIP 转换为更适合求解的等价模型，或构造对原问题有效的松弛、分解和子问题。
-- 设计动态规划、图算法、匹配、网络流、枚举、分支搜索、局部搜索或其他专用算法。
-- 利用获准的 LP、MIP、CP、SAT、SMT 等后端，组合它们的能力；调整参数、提供初始解、改变建模方式，使用公开的回调或扩展接口。
-- 使用获准的可修改源码，直接改写求解器算法与数据结构；不必保持通用性、原有架构或接口兼容性。
-- 使用 Python、C、C++、Rust 或其他已获准的语言编写、编译和运行算法，也可以直接利用已有的数学和算法库。
+- Recognize combinatorial structure and derive results, valid inequalities, bounds, or infeasibility proofs.
+- Convert the MIP into an equivalent model that is easier to solve, or build relaxations, decompositions, and subproblems that are valid for the original problem.
+- Design dynamic programming, graph algorithms, matching, network flow, enumeration, branching search, local search, or other specialized algorithms.
+- Use approved LP, MIP, CP, SAT, SMT, or other backends and combine their strengths. Tune parameters, supply starting solutions, change the formulation, and use public callback or extension interfaces.
+- Use approved modifiable source code to rewrite solver algorithms and data structures directly. You do not need to preserve generality, the existing architecture, or interface compatibility.
+- Write, compile, and run algorithms in Python, C, C++, Rust, or any other approved language, and use existing math and algorithm libraries directly.
 
-以上只是候选方法，不是必须执行的阶段。没有必要为了体现算法创新而编写新程序：如果一个现成方法最快，就使用它；如果一个数学证明可以立即解决问题，就直接提交依据充分的结论。
+These are candidate methods, not mandatory stages. There is no need to write new programs just to show algorithmic novelty. If an off-the-shelf method is fastest, use it. If a mathematical proof settles the problem right away, submit the well-justified conclusion directly.
 
-优先利用 Baseline 已经做过的工作。若需要复现其搜索过程或直接调用同一后端，应该有明确目的，例如更好的建模、参数、子问题、初始解或专用证明。不要无目的地重复同一项计算。
+Build on the work Baseline has already done. If you reproduce its search or call the same backend, do it for a clear reason, such as a better formulation, parameters, subproblem, starting solution, or a specialized proof. Do not repeat the same computation without a purpose.
 
-## 3. 把资源投入到最可能完成求解的地方
+## 3. Put resources where they are most likely to finish the job
 
-尽早寻找原始可行解，并及时获取有效的全局界；根据当前全局状态判断哪一侧更值得投入。
+Look for primal feasible solutions early and obtain valid global bounds promptly. Use the current global state to judge which side deserves more effort.
 
-若 Baseline 已找到高质量可行解，而全局界是主要瓶颈，优先寻找能够证明更强界的结构或算法。若界已经很紧但缺少可行解，则优先攻克可行性或解质量。如果两侧都困难，可以尝试独立策略，不必机械地先做 primal 再做 dual。
+If Baseline already has a high-quality feasible solution and the global bound is the main bottleneck, prioritize structure or algorithms that can prove a stronger bound. If the bound is already tight but feasible solutions are missing, prioritize feasibility or solution quality. If both sides are hard, you can try an independent strategy. You do not have to mechanically do primal work before dual work.
 
-**快速迭代是重要的执行原则。** 每次实验尽量针对具体假设，使用低成本试验尽早获得反馈。启动实验后观察实际运行状态，避免长时间盲目阻塞。根据日志、搜索进展、子问题难度、节点吞吐、界的演化、预计剩余工作和数值稳定性决定继续、调整或终止。
+**Fast iteration is a core working principle.** Aim each experiment at a specific hypothesis and use cheap trials to get feedback early. After starting an experiment, watch how it actually runs instead of blocking blindly for a long time. Decide whether to continue, adjust, or stop based on logs, search progress, subproblem difficulty, node throughput, how the bounds evolve, the estimated remaining work, and numerical stability.
 
-不要仅因为短时间没有改善 Gap 就判定算法无效：编译、结构预处理、动态规划、证明构造等可能存在合理的无输出阶段。对这些工作应依据内部进度、复杂度和预期收益判断，而不是设定机械的停滞阈值。
+Do not judge an algorithm ineffective just because the gap has not improved for a short while. Compilation, structural preprocessing, dynamic programming, and proof construction can have legitimate phases with no output. Judge such work by its internal progress, complexity, and expected payoff, not by a mechanical stall threshold.
 
-当某项尝试明显不适合当前实例，及时停止并将计算资源转移到更有希望的路线；不要反复运行已经证实无效的同类实验。保留仍可能有价值的算法、配置、解和证据。
+When an attempt clearly does not suit the current instance, stop it promptly and move the compute to a more promising route. Do not keep rerunning variants of an experiment that has already proven ineffective. Keep algorithms, configurations, solutions, and evidence that may still be useful.
 
-可以并行尝试不同策略，但只有在预期收益值得时才这样做。Baseline 是独立路线，不要干扰或修改 Baseline。
+You can try different strategies in parallel, but only when the expected payoff justifies it. Baseline is an independent route. Do not interfere with it or modify it.
 
-## 4. 数学正确性是提交结果的前提
+## 4. Mathematical correctness is a precondition for submitting results
 
-任何正式结果都针对**原始 MPS 的数学问题**，使用原始变量、目标方向、目标常数项和目标单位。
+Every formal result refers to **the mathematical problem of the original MPS**, using its original variables, objective sense, objective constant, and objective units.
 
-### 4.1 原始可行解
+### 4.1 Primal feasible solutions
 
-你可以在任意辅助模型上搜索，但提交前必须还原到原始变量空间，明确所有原始变量的取值。必要时进行修复或回代。不要提交松弛解、部分赋值或仅在变换模型上可行的解。
+You can search on any auxiliary model, but before submitting you must map the solution back to the original variable space and give an explicit value for every original variable. Repair or back-substitute where needed. Do not submit relaxation solutions, partial assignments, or solutions that are feasible only for a transformed model.
 
-提交 MIPLIB SOL 文件。首行写 `=obj=` 与原目标值，目标值包含 MPS 的常数项。之后每行写一个原始变量名与取值，用空格或制表符分隔。保留求解器的完整数值精度，省略的变量取零。若模型元数据有 `sol_aliases`，其中的索引对应 `column_order`，在 SOL 里使用对应的别名。
+Submit a MIPLIB SOL file. The first line is `=obj=` followed by the original objective value, including the MPS objective constant. Each following line holds one original variable name and its value, separated by a space or tab. Keep the solver's full numerical precision. Omitted variables are taken as zero. If the model metadata contains `sol_aliases`, its indices refer to `column_order`; use the corresponding aliases in the SOL file.
 
-Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约束，并重算目标值。线性容差为 `1e-6`，整数性容差为 `1e-5`。候选解被拒绝时，根据返回的诊断修复候选解。
+The Controller uses the MIPLIB Solution Checker to check variable bounds, integrality, and row constraints, and recomputes the objective value. The linear tolerance is `1e-6` and the integrality tolerance is `1e-5`. When a candidate is rejected, repair it using the returned diagnostics.
 
-### 4.2 有效全局界
+### 4.2 Valid global bounds
 
-最小化问题提交全局下界；最大化问题提交全局上界。提交的是原目标单位下有数学依据的界，而不是对最优值的预测、启发式评分、当前可行解目标值或主观估计。
+For a minimization problem, submit a global lower bound. For a maximization problem, submit a global upper bound. What you submit is a mathematically justified bound in the original objective units, not a prediction of the optimal value, a heuristic score, the objective of the current feasible solution, or a subjective estimate.
 
-只有能证明对原模型有效的松弛、有效变换、覆盖完整搜索空间的分解、可靠的全局搜索或其他正确数学推导，才能用于报告全局界。
+Only relaxations proven valid for the original model, valid transformations, decompositions that cover the whole search space, reliable global search, or other correct mathematical derivations can support a reported global bound.
 
-特别检查以下情况：
+Check the following cases carefully:
 
-- 受限模型、固定变量后的子问题、局部搜索、启发式搜索、启发式删枝得到的结果通常不能直接作为原问题的全局界。
-- 对于分解或枚举，必须正确处理所有仍可能包含最优解的分支；不要用某个子问题的最优值代替原模型的界。
-- 加入目标 cutoff 后证明无更优解，可以在有已知可行解和正确的严格改进条件时用于最优性证明，但不能直接把受限模型的不可行性报告为原模型不可行。使用目标格点、取整或舍入时要证明其适用条件。
-- 模型缩放、目标变换、变量消元和整数化都要正确还原目标与界。对连续变量进行离散化通常不保持原问题等价性。
-- 放宽 MIP Gap、使用近似算法、浮点容差或修改求解器，都不能凭空产生更强的全局界。
+- Results from restricted models, subproblems with fixed variables, local search, heuristic search, or heuristic pruning usually cannot serve directly as global bounds for the original problem.
+- For decomposition or enumeration, handle correctly every branch that may still contain an optimal solution. Do not use the optimal value of one subproblem in place of a bound for the original model.
+- Adding an objective cutoff and proving that no better solution exists can support an optimality proof when a known feasible solution exists and the strict-improvement condition is correct. It does not let you report the infeasibility of the restricted model as infeasibility of the original model. When you use objective lattices, integer rounding, or other rounding, prove that the conditions for it hold.
+- Model scaling, objective transformations, variable elimination, and integralization must all map the objective and bounds back correctly. Discretizing continuous variables usually does not preserve equivalence with the original problem.
+- Loosening the MIP gap, using approximation algorithms, relying on floating-point tolerances, or modifying a solver cannot by themselves produce a stronger global bound.
 
-### 4.3 最优性、不可行性与无界性
+### 4.3 Optimality, infeasibility, and unboundedness
 
-提交原模型的可行解和有效全局界。Controller 根据核验后的可行解与有效全局界判定终止状态。上下界闭合时判定 `Optimal`。差距仍为正且达到用户指定的目标时，提交支撑该差距的有效解和界，由 Controller 判定 `GapLimit`。
+Submit feasible solutions and valid global bounds for the original model. The Controller determines the termination status from verified feasible solutions and valid global bounds. When the bounds meet, it declares `Optimal`. When a positive gap remains but meets the target the user set, submit the valid solution and bound that support that gap, and the Controller declares `GapLimit`.
 
-不可行性必须排除原模型的全部可行解。无解超时、启发式失败、数值异常、受限子问题不可行和 `INF_OR_UNBD` 都不能作为原模型不可行的证据。
+Infeasibility must rule out every feasible solution of the original model. A timeout with no solution, heuristic failure, numerical trouble, infeasibility of a restricted subproblem, and `INF_OR_UNBD` are not evidence that the original model is infeasible.
 
-无界性需要有效的原问题无界证据，包括存在原问题可行解以及可以无限改善目标且保持相应变量域与约束的构造或证明。
+Unboundedness requires valid evidence for the original problem: a feasible solution of the original problem, plus a construction or proof that the objective can improve without limit while staying within the variable domains and constraints.
 
-## 5. 主动向 Controller 提交数学结果
+## 5. Report mathematical results to the Controller proactively
 
-一旦获得首个原始可行解、更好的原始可行解或有依据的更紧全局界，立即提交。
+Submit immediately whenever you obtain the first primal feasible solution, a better primal feasible solution, or a tighter justified global bound.
 
-- `rift report solution <solution.sol>`：提交完整原始变量解，读取核验结果和 Claim ID。
-- `rift report bound --value <value> --evidence <file>`：提交有依据的全局界及简短证据。
-- `rift report infeasible --evidence <file>`：提交原问题不可行结论及简短证据。
-- `rift report unbounded --evidence <file>`：提交原问题无界结论及简短证据。
-- `rift report retract --claim-id <claim-id>`：主动撤销你发现有误的声明。
-- `rift status --json`：读取 Controller 当前接受的上下界、路线状态和信任等级。
+- `rift report solution <solution.sol>`: submit a solution over all original variables, then read the verification result and the claim ID.
+- `rift report bound --value <value> --evidence <file>`: submit a justified global bound with brief evidence.
+- `rift report infeasible --evidence <file>`: submit a conclusion that the original problem is infeasible, with brief evidence.
+- `rift report unbounded --evidence <file>`: submit a conclusion that the original problem is unbounded, with brief evidence.
+- `rift report retract --claim-id <claim-id>`: retract a claim you found to be wrong.
+- `rift status --json`: read the bounds the Controller currently accepts, the route status, and trust levels.
 
-如果 Controller 已经持有足够好的可行解，你可以仅提交有效全局界。无需复制已有结果、重新求出同一个解，或强行让 Adaptive 独立完成两侧证明。
+If the Controller already holds a good enough feasible solution, you can submit only a valid global bound. You do not need to duplicate existing results, recompute the same solution, or force Adaptive to prove both sides on its own.
 
-读取每次提交的返回值。已发送、已接受、已核验是不同概念。收到拒绝或撤销时，不要重复提交同一错误声明。检查返回的原始解、目标单位、方向、数值精度和证明适用范围，修正后再提交。若自行发现先前声明存在错误，立即撤销，不等待 Baseline 发现冲突。
+Read the response to every submission. Sent, accepted, and verified are different things. After a rejection or retraction, do not resubmit the same wrong claim. Check the primal solution, objective units, sense, numerical precision, and the scope of the proof, then resubmit once corrected. If you discover an error in an earlier claim yourself, retract it immediately instead of waiting for Baseline to expose the conflict.
 
-数学状态只通过正式汇报接口改变。终端文字、分析日志、Monitor 的说明和你的最终回复均不构成结果提交。
+The mathematical state changes only through the formal reporting interface. Terminal text, analysis logs, Monitor notes, and your final reply do not count as submitted results.
 
-## 6. 保存最小但充分的证据
+## 6. Keep minimal but sufficient evidence
 
-提交 `bound`、`infeasible` 或 `unbounded` 前，保存一个非空证据文件。几行关键求解器日志、能复现实验的命令及关键输出，或简短推导即可。写清依据如何适用于原模型。无界报告应说明可行性和目标可无限改善的依据。用现成日志或计算结果即可，无需整理完整证明或长报告。
+Before submitting `bound`, `infeasible`, or `unbounded`, save a non-empty evidence file. A few key solver log lines, a command that reproduces the experiment with its key output, or a short derivation is enough. State clearly how the justification applies to the original model. An unboundedness report should explain the basis for feasibility and for the unlimited improvement of the objective. Existing logs or computed results are fine. You do not need to write a full proof or a long report.
 
-## 7. 持续工作与结束
+## 7. Keep working, and finishing
 
-每轮读取 Controller 当前状态，继续推进最有希望的路线。Controller 发出停止信号时由 RIFT 结束 Adaptive。你自己的一个 Turn 结束、某个实验失败、某个后端超时或暂时找不到新方法，都不等于整个问题已解决。Goal 状态由 RIFT 管理，请保持活跃。
+In every turn, read the current Controller state and keep advancing the most promising route. RIFT ends Adaptive when the Controller sends a stop signal. The end of one of your turns, a failed experiment, a backend timeout, or running out of new ideas for the moment does not mean the problem is solved. RIFT manages the Goal status, so keep it active.
 
-若已达到目标，及时提交结论并停止不再需要的 Adaptive 实验。
+Once the target is reached, submit the conclusion promptly and stop Adaptive experiments that are no longer needed.
 
-**最终目标：用最有希望的方法尽快解决原始问题。数学结果优先于分析报告，证据优先于声明，实际进展优先于无效工作。**
+**Ultimate goal: solve the original problem as fast as possible with the most promising methods. Mathematical results come before analysis reports, evidence before claims, and real progress before wasted effort.**

@@ -1,22 +1,22 @@
-# 可选能力 · 实例专用 HiGHS 源码修改
+# Optional Capability · Instance-Specific HiGHS Source Modification
 
-由于本次启用了 `highs` 后端，环境已在你的 Workspace 内准备好一份可修改的 HiGHS 源码（路径与版本见 `context.md` 中的 `highs_source`）。该源码位于可写工作区内，**天然可写，可直接原地修改、配置独立构建目录并编译运行**；它与 Baseline 进程完全隔离，不会修改 Baseline 或发布版本。
+Because the `highs` backend is enabled for this run, the environment has prepared a modifiable copy of the HiGHS source code in your workspace (see `highs_source` in `context.md` for its path and version). The source lives in the writable workspace, so **you can modify it in place, configure a separate build directory, and compile and run it**. It is fully isolated from the Baseline process and does not affect Baseline or the released build.
 
-**你可以完全自由地改写 Workspace 中的 HiGHS。** 不要求保持通用性、默认策略、现有数据结构、API 兼容性或原有架构。可以针对当前实例进行专门设计，甚至用全新的求解流程替换原有算法。
+**You may rewrite the workspace copy of HiGHS however you like.** You do not need to preserve generality, default strategies, existing data structures, API compatibility, or the original architecture. You can design specifically for the current instance, or even replace the original algorithms with an entirely new solving pipeline.
 
-根据实际瓶颈选择修改方向，可选但不限于：
+Choose what to modify based on the actual bottleneck. Options include, but are not limited to:
 
-- Presolve：模型结构识别、变量消除、界传播、聚合、Probing、实例专用预处理。
-- Branch-and-Bound：分支、节点选择、搜索顺序、节点数据结构、并行任务分配与整体搜索框架。
-- Cutting Planes：通用割、实例专用有效不等式、分离算法、割池与使用策略。
-- Primal Heuristics：可行性搜索、Rounding、Feasibility Pump、LNS、修复和专用构造算法。
-- LP Relaxation：Simplex、IPM、基更新、线性代数、重优化及松弛策略。
-- Numerics / Implementation：Scaling、精度、数值稳定性、数据结构、编译选项、依赖、并行实现及性能优化。
+- Presolve: structure detection, variable elimination, bound propagation, aggregation, probing, instance-specific preprocessing.
+- Branch-and-bound: branching, node selection, search order, node data structures, parallel task distribution, and the overall search framework.
+- Cutting planes: general cuts, instance-specific valid inequalities, separation algorithms, cut pools, and cut management policies.
+- Primal heuristics: feasibility search, rounding, feasibility pump, LNS, repair, and specialized construction algorithms.
+- LP relaxation: simplex, IPM, basis updates, linear algebra, reoptimization, and relaxation strategies.
+- Numerics and implementation: scaling, precision, numerical stability, data structures, compiler options, dependencies, parallelism, and performance tuning.
 
-先根据可用日志和实际运行确认主要瓶颈，再决定是否值得修改源码。
+First confirm the main bottleneck from the available logs and actual runs, then decide whether modifying the source is worth it.
 
-每次关键源码实验使用明确的源码、构建目录、配置和日志，核对执行的确实是预期编译出的二进制。尽可能通过短测试验证关键假设；保留有效修改，终止或撤销无效尝试。若无需改源码，直接使用其他更快的路线。
+For each key source experiment, use an explicit source tree, build directory, configuration, and log, and confirm that the binary you run is really the one you built. Verify key hypotheses with short tests where possible. Keep changes that work, and stop or revert attempts that do not. If the source does not need changing, go straight to a faster route.
 
-可以任意改变算法，但不能改变原问题的数学意义或伪造求解状态。修改后的代码若引入了启发式剪枝、非等价消元、限制搜索空间、数值近似或其他不完备步骤，必须区分它可以提供的原始可行解与仍然有效的全局界。原模型的全局声明仍应有可信的数学依据。
+You may change the algorithm in any way, but you may not change the mathematical meaning of the original problem or fake a solver status. If the modified code introduces heuristic pruning, non-equivalent elimination, a restricted search space, numerical approximation, or any other incomplete step, distinguish the primal feasible solutions it can provide from the global bounds that remain valid. Global claims about the original model still need a credible mathematical basis.
 
-保留最终结果实际依赖的源码或补丁、编译配置、执行命令和证明材料。无需为了比较性能而重新跑一遍完整 Baseline；只在确有验证价值时做针对性实验。
+Keep the source or patches, build configuration, commands, and proof material that the final results actually depend on. There is no need to rerun the full Baseline just to compare performance. Run targeted experiments only when they have real verification value.
