@@ -204,7 +204,6 @@ impl Default for ObserverSettings {
 pub struct ResourceSettings {
     /// Baseline solver threads. Adaptive gets the same number of cores.
     pub threads: Option<u32>,
-    pub token_limit: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -242,7 +241,6 @@ pub struct ResourceBudget {
     pub time_limit: Duration,
     /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
-    pub token_limit: Option<u64>,
 }
 
 impl Settings {
@@ -270,7 +268,6 @@ impl Settings {
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
         self.resources.threads = args.threads.or(self.resources.threads);
-        self.resources.token_limit = args.token_limit.or(self.resources.token_limit);
         self.ui.theme = args.theme.unwrap_or(self.ui.theme);
         self.ui.language = args.language.unwrap_or(self.ui.language);
         let format = args.format.unwrap_or_default();
@@ -307,7 +304,6 @@ impl Settings {
         let budget = ResourceBudget {
             time_limit,
             threads,
-            token_limit: self.resources.token_limit,
         };
         Ok(SolveConfig {
             mps: args.mps.context("provide an MPS model path")?,

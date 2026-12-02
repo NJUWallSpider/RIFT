@@ -217,12 +217,7 @@ fn serve(
                     let context_md = std::fs::read_to_string(&context_path)
                         .with_context(|| format!("read {context_path}"))?;
                     let context = extract_fenced_json(&context_md)?;
-                    for forbidden in [
-                        "cpu_threads",
-                        "remaining_seconds",
-                        "remaining_ms",
-                        "token_limit",
-                    ] {
+                    for forbidden in ["cpu_threads", "remaining_seconds", "remaining_ms"] {
                         ensure!(
                             context.get(forbidden).is_none(),
                             "adaptive context unexpectedly exposed budget field {forbidden}"

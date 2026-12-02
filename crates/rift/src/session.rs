@@ -106,7 +106,6 @@ pub struct BaselineManifest {
 pub struct ResourceManifest {
     /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
-    pub token_limit: Option<u64>,
     /// `cgroup`, `affinity` or `none`.
     pub enforcement: String,
 }
@@ -154,7 +153,6 @@ impl Manifest {
             baseline,
             resources: ResourceManifest {
                 threads: config.budget.threads,
-                token_limit: config.budget.token_limit,
                 enforcement: "none".into(),
             },
             adaptive: None,

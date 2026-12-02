@@ -142,12 +142,13 @@ rift solve problem.mps --no-tui --format jsonl \
 
 | 结果字段 | 含义 |
 | --- | --- |
-| `status` | 整个会话的终止状态，例如 `optimal`、`infeasible`、`gap_limit`、`time_limit`、`resource_limit` |
+| `status` | 整个会话的终止状态，例如 `optimal`、`infeasible`、`gap_limit`、`time_limit` |
 | `primal_bound` | 已核验的最佳可行解目标值 |
 | `dual_bound`、`relative_gap` | 当前全局界和相对差距，未知或不可用的值用 `null` 表示，可查看 `gap.kind` |
 | `primal_source`、`dual_source`、`termination.trust` | 解、界和终止结论的来源及信任等级 |
 | `primal_trust` | 经 MIPLIB 容差核验的可行解标为 `miplib_verified` |
 | `solution_artifact` | 最佳可行解相对于会话目录的路径，找到可行解时为 `artifacts/solutions/best.sol` |
+| `statistics.adaptive_tokens`、`statistics.observer_tokens` | Adaptive 和 Observer 各自上报的输入与输出 token 总数 |
 
 RIFT 使用 2026 Land-Doig MIP Competition 发布的 MIPLIB 2017 Checker 修正版。Checker 用 GMP 重算原 MPS 的目标值，并按竞赛标准核验变量界、行约束和整数性，线性容差为 `1e-6`，整数性容差为 `1e-5`。对偶界、不可行性和最优性声明沿用 Controller 的信任规则。[竞赛 Checker 和容差](https://www.mixedinteger.org/2026/competition/#solution-checker)
 
@@ -216,7 +217,6 @@ enabled = true
 | 项目 | 默认行为 |
 | --- | --- |
 | CPU `threads` | Baseline 求解器线程数，默认为可用并行度的一半，至少为 1。Adaptive 获得同样数量的核。 |
-| Token `token_limit` | 默认无 RIFT 自设的 token 上限。 |
 | Codex 模型 | Adaptive 使用 Codex 默认模型。Observer 从可用列表优先选 `nano`，其次 `mini`，再选默认模型或列表中的其他模型。 |
 | CPU 限制 | macOS 不做限制，只把线程数传给求解器。Linux 见 [Linux CPU 限制](#linux-cpu-限制)。 |
 | 输出与语言 | 默认为 `--format text`，交互终端会显示 TUI。Observer 的 `language = "auto"` 随终端区域设置选择中文或英文。 |
@@ -236,7 +236,6 @@ rift config show
 | `--time-limit 600` | 总时限，单位为秒，包含模型准备和可行解核验 |
 | `--relative-gap 0.001` | 当相对 gap 达到目标时结束，`0.001` 表示 0.1% |
 | `--threads 4` | Baseline 线程数，Adaptive 获得同样数量的核 |
-| `--token-limit 30000` | Adaptive 和 Observer 共享的 token 预算 |
 | `--no-observer`、`--no-tui` | 关闭进展汇报 Agent、关闭交互界面 |
 | `--model`、`--effort` | 选择 Adaptive 使用的 Codex 模型和推理强度，Observer 对应 `--observer-model`、`--observer-effort` |
 

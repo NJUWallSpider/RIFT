@@ -205,16 +205,10 @@ pub async fn run(
     artifacts: Arc<ArtifactStore>,
     sink: EventSink,
     resources: Arc<Resources>,
+    cancel: CancellationToken,
 ) {
-    let control = resources.control(Role::Baseline);
-    let mut exit = match drive(
-        worker,
-        &paths,
-        budget,
-        artifacts,
-        &sink,
-        &control.cancel,
-        &resources,
+    let exit = match drive(
+        worker, &paths, budget, artifacts, &sink, &cancel, &resources,
     )
     .await
     {
@@ -229,9 +223,6 @@ pub async fn run(
             }
         }
     };
-    if control.limited() {
-        exit.kind = LaneExitKind::ResourceLimited;
-    }
     let _ = sink
         .event(Event::LaneExited {
             lane: Lane::Baseline,

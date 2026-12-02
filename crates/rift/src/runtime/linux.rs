@@ -51,7 +51,7 @@ impl Placement {
     pub fn place(&self, command: &mut Command, role: Role) {
         let cores = self.cores.map(|[baseline, agents]| match role {
             Role::Baseline => baseline,
-            Role::Controller | Role::Adaptive | Role::Observer => agents,
+            Role::Adaptive | Role::Observer => agents,
         });
         let parent = Pid::from_raw(std::process::id() as i32);
         // Only async-signal-safe system calls run between fork and exec. The

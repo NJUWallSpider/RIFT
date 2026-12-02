@@ -77,7 +77,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     std::fs::write(&journal, b"sandbox fixture\n")?;
     let cancel = CancellationToken::new();
     let _stop = cancel.clone().drop_guard();
-    let resources = Resources::prepare(id, config.budget.threads, &cancel);
+    let resources = Resources::prepare(id, config.budget.threads);
     let controller = Controller::new(
         id,
         ControllerConfig {

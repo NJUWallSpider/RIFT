@@ -1,69 +1,29 @@
 use super::process::ManagedProcess;
 use anyhow::Result;
 use rift_core::SessionId;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use tokio::process::Command;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    Controller,
     Baseline,
     Adaptive,
     Observer,
 }
 
-impl Role {
-    pub const ALL: [Self; 4] = [
-        Self::Controller,
-        Self::Baseline,
-        Self::Adaptive,
-        Self::Observer,
-    ];
-}
-
-#[derive(Clone)]
-pub struct LaneControl {
-    pub cancel: CancellationToken,
-    limited: Arc<AtomicBool>,
-}
-
-impl LaneControl {
-    fn new(root: &CancellationToken) -> Self {
-        Self {
-            cancel: root.child_token(),
-            limited: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub fn limited(&self) -> bool {
-        self.limited.load(Ordering::Relaxed)
-    }
-
-    pub fn limit(&self) {
-        self.limited.store(true, Ordering::Relaxed);
-        self.cancel.cancel();
-    }
-}
-
-/// Lane cancellation plus, on Linux, CPU placement. Baseline and Adaptive
+/// CPU placement on Linux. Baseline and Adaptive
 /// each get `threads` cores. macOS has no limits beyond the solver's thread
 /// count.
 pub struct Resources {
-    controls: [LaneControl; 4],
     #[cfg(target_os = "linux")]
     placement: super::linux::Placement,
 }
 
 impl Resources {
-    pub fn prepare(id: SessionId, threads: u32, cancel: &CancellationToken) -> Arc<Self> {
+    pub fn prepare(id: SessionId, threads: u32) -> Arc<Self> {
         #[cfg(not(target_os = "linux"))]
         let _ = (id, threads);
         Arc::new(Self {
-            controls: Role::ALL.map(|_| LaneControl::new(cancel)),
             #[cfg(target_os = "linux")]
             placement: super::linux::Placement::new(id, threads),
         })
@@ -75,10 +35,6 @@ impl Resources {
         return self.placement.enforcement();
         #[cfg(not(target_os = "linux"))]
         "none"
-    }
-
-    pub fn control(&self, role: Role) -> LaneControl {
-        self.controls[role as usize].clone()
     }
 
     pub fn spawn(&self, command: Command, role: Role) -> Result<ManagedProcess> {

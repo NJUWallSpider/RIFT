@@ -23,7 +23,7 @@ use crate::{
     session::{self, Manifest, SessionPaths},
 };
 use anyhow::{Context, Result};
-use resources::{Resources, Role};
+use resources::Resources;
 use rift_core::{
     SessionId,
     bounds::{Finite, ObjectiveSense},
@@ -57,7 +57,7 @@ pub async fn solve(
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
     let _cleanup = cancel.clone().drop_guard();
-    let resources = Resources::prepare(id, config.budget.threads, &cancel);
+    let resources = Resources::prepare(id, config.budget.threads);
     let paths = SessionPaths::create(
         &data_dir()?,
         id,
@@ -144,6 +144,7 @@ pub async fn solve(
         Arc::clone(&artifacts),
         sink.clone(),
         Arc::clone(&resources),
+        cancel.clone(),
     ));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
     if config.settings.observer.enabled {
@@ -155,20 +156,12 @@ pub async fn solve(
                 snapshots: view.clone(),
                 events: ObserverSink(sink.clone()),
                 clock,
-                cancel: resources.control(Role::Observer).cancel,
+                cancel: cancel.clone(),
                 resources: Arc::clone(&resources),
                 terminal: history.is_some(),
             }
             .run(),
         );
-    }
-    if let Some(limit) = config.budget.token_limit {
-        tasks.spawn(stop_agents_at_limit(
-            view.clone(),
-            limit,
-            Arc::clone(&resources),
-            cancel.clone(),
-        ));
     }
     // The display is not part of the solve: it outlives it until the user closes it.
     let close_display = CancellationToken::new();
@@ -189,7 +182,7 @@ pub async fn solve(
         let config = Arc::clone(&config);
         let paths = paths.clone();
         let resources = Arc::clone(&resources);
-        let cancel = resources.control(Role::Adaptive).cancel;
+        let cancel = cancel.clone();
         let sink = sink.clone();
         let model = model.id;
         tasks.spawn(async move {
@@ -210,16 +203,11 @@ pub async fn solve(
                 .await
             };
             if cancel.is_cancelled() {
-                let kind = if resources.control(Role::Adaptive).limited() {
-                    LaneExitKind::ResourceLimited
-                } else {
-                    LaneExitKind::Cancelled
-                };
                 let _ = sink
                     .event(Event::LaneExited {
                         lane: Lane::Adaptive,
                         exit: LaneExit {
-                            kind,
+                            kind: LaneExitKind::Cancelled,
                             native_status: None,
                             detail: None,
                         },
@@ -320,30 +308,6 @@ pub async fn solve(
         }
     }
     Ok(RunOutcome { root, result })
-}
-
-async fn stop_agents_at_limit(
-    mut snapshots: watch::Receiver<SolveSnapshot>,
-    limit: u64,
-    resources: Arc<Resources>,
-    cancel: CancellationToken,
-) {
-    loop {
-        let statistics = snapshots.borrow_and_update().statistics;
-        if statistics
-            .adaptive_tokens
-            .saturating_add(statistics.observer_tokens)
-            >= limit
-        {
-            resources.control(Role::Adaptive).limit();
-            resources.control(Role::Observer).limit();
-            return;
-        }
-        tokio::select! {
-            _ = cancel.cancelled() => return,
-            changed = snapshots.changed() => if changed.is_err() { return },
-        }
-    }
 }
 
 async fn write_status(

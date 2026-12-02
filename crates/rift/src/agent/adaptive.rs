@@ -54,7 +54,7 @@ impl Adaptive {
             return;
         }
         let result = self.run_session().await;
-        let mut exit = match result {
+        let exit = match result {
             Ok(kind) => LaneExit {
                 kind,
                 native_status: None,
@@ -70,9 +70,6 @@ impl Adaptive {
                 }
             }
         };
-        if self.resources.control(Role::Adaptive).limited() {
-            exit.kind = LaneExitKind::ResourceLimited;
-        }
         let _ = self.sink.event(Event::LaneExited { lane, exit }).await;
     }
 
@@ -199,10 +196,6 @@ impl Adaptive {
                             "thread/tokenUsage/updated" => {
                                 let usage = token_usage(&params)?;
                                 self.sink.event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage }).await?;
-                                let used = usage.total().saturating_add(self.snapshots.borrow().statistics.observer_tokens);
-                                if self.config.budget.token_limit.is_some_and(|limit| used >= limit) {
-                                    return Ok(LaneExitKind::ResourceLimited);
-                                }
                             }
                             "turn/completed" if params["turn"]["id"].as_str() == Some(turn_id) => {
                                 finished = true;

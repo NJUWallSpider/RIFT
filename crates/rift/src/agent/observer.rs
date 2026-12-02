@@ -630,7 +630,7 @@ mod tests {
         let private = install.home.join("private-fixture.txt");
         std::fs::write(&private, "Private fixture\n")?;
         let cancel = CancellationToken::new();
-        let resources = Resources::prepare(id, 1, &cancel);
+        let resources = Resources::prepare(id, 1);
         let client = Client::start(
             observer_command(&paths, &install, &cwd, &cancel)?,
             &paths.observer.join("transcript.jsonl"),

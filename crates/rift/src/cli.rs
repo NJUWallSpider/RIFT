@@ -122,8 +122,6 @@ pub struct SolveArgs {
     #[arg(long)]
     pub threads: Option<u32>,
     #[arg(long)]
-    pub token_limit: Option<u64>,
-    #[arg(long)]
     pub agent_backends: Option<BackendPolicy>,
     #[arg(long, value_enum)]
     pub network: Option<NetworkPolicy>,
