@@ -1,7 +1,9 @@
 use super::{
     Screen,
-    app::{App, HISTORY_POINTS, Point, event_line},
+    app::{App, HISTORY_POINTS, Info, Playback, Point},
     render,
+    text::Lang,
+    theme::Mode,
 };
 use crate::{config::Settings, journal};
 use anyhow::{Context, Result};
@@ -17,13 +19,12 @@ use std::{
 struct Timeline {
     events: Vec<Recorded>,
     points: Vec<Point>,
-    log: Vec<String>,
+    lines: Vec<String>,
 }
 
 struct Recorded {
     state: SolveSnapshot,
     points: usize,
-    log: usize,
 }
 
 impl Timeline {
@@ -36,13 +37,10 @@ impl Timeline {
         {
             self.points.push(point);
         }
-        if let Some(line) = event_line(line) {
-            self.log.push(line);
-        }
+        self.lines.push(line.to_owned());
         self.events.push(Recorded {
             state: snapshot.clone(),
             points: self.points.len(),
-            log: self.log.len(),
         });
     }
 
@@ -65,14 +63,28 @@ pub fn run(root: &Path, mut speed: f64, from_event: Option<u64>) -> Result<()> {
     let replayed = journal::replay(root, |state, line| timeline.record(state, line))?;
     let manifest = replayed.manifest;
     let settings: Settings = toml::from_str(&std::fs::read_to_string(root.join("config.toml"))?)?;
-    let mut view = App::replay(
-        manifest
+    let lang = Lang::from_setting(&settings.ui.language);
+    let info = Info {
+        model: manifest
             .model_name
-            .unwrap_or_else(|| manifest.session_id.to_string()),
-        format!("Replay · {}", manifest.baseline.name),
-        manifest.controller.time_limit_ms,
-        settings.ui.theme,
-    );
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| format!("session {}", &manifest.session_id.to_string()[..8])),
+        baseline: format!("{} {}", manifest.baseline.name, manifest.baseline.version),
+        agent: manifest.adaptive.as_ref().and_then(|a| a.model.clone()),
+        observer: manifest.observer.is_some(),
+        time_limit_ms: manifest.controller.time_limit_ms,
+        gap_limit: manifest.controller.relative_gap_limit.get(),
+        threads: Some(manifest.resources.threads),
+    };
+    let mode = Mode::resolve(settings.ui.theme);
+    let mut view = App::replay(info, lang, mode, root);
+    // Each journal line yields zero or more timeline entries; remember the count after each.
+    let mut reached = Vec::with_capacity(timeline.lines.len());
+    for line in &timeline.lines {
+        view.feeds.timeline.push_line(line.as_bytes());
+        reached.push(view.feeds.timeline.entries.len());
+    }
     let last = timeline.events.len() - 1;
     let mut index = from_event
         .map(|id| timeline.search(id))
@@ -80,7 +92,6 @@ pub fn run(root: &Path, mut speed: f64, from_event: Option<u64>) -> Result<()> {
         .unwrap_or(0);
     let mut playhead_ms = timeline.events[index].state.elapsed_ms as f64;
     let mut playing = from_event.is_none();
-    let mut visible_log = 0;
     let mut screen = Screen::enter()?;
     let refresh = Duration::from_millis(100);
     let mut tick = Instant::now();
@@ -96,19 +107,20 @@ pub fn run(root: &Path, mut speed: f64, from_event: Option<u64>) -> Result<()> {
         }
         tick = draw_at;
         let entry = &timeline.events[index];
-        if visible_log != entry.log {
-            view.show_recorded_logs(&timeline.log[..entry.log]);
-            visible_log = entry.log;
-        }
-        let state = if playing { "Playing" } else { "Paused" };
-        view.playback = Some(format!(
-            "{state} ×{speed} · Event {}/{}",
-            entry.state.last_event.0, timeline.events[last].state.last_event.0,
-        ));
+        view.feeds.visible = Some(reached[index]);
+        view.playback = Some(Playback {
+            playing,
+            speed,
+            position: index,
+            total: last + 1,
+            event: entry.state.last_event.0,
+            last_event: timeline.events[last].state.last_event.0,
+        });
         let points = visible_points(&timeline.points[..entry.points]);
+        let shown = (playhead_ms as u64).max(entry.state.elapsed_ms);
         screen
             .terminal
-            .draw(|frame| render::draw(frame, &view, &entry.state, &points, playhead_ms as u64))?;
+            .draw(|frame| render::draw(frame, &view, &entry.state, &points, shown))?;
 
         let timeout = refresh.saturating_sub(draw_at.elapsed());
         if event::poll(timeout)?

@@ -1,6 +1,8 @@
 mod app;
+mod feed;
 mod render;
 mod replay;
+mod text;
 mod theme;
 
 pub use app::History;
@@ -39,8 +41,9 @@ pub struct Live {
 }
 
 pub fn run(live: Live) -> Result<()> {
+    let mode = theme::Mode::resolve(live.config.settings.ui.theme);
     let mut screen = Screen::enter()?;
-    let mut app = app::App::new(&live.paths, &live.config);
+    let mut app = app::App::new(&live.paths, &live.config, mode);
     let refresh = Duration::from_secs_f64(1.0 / f64::from(live.config.settings.ui.refresh_hz));
     let mut last_draw = Instant::now() - refresh;
     let mut last_event = None;
@@ -51,7 +54,7 @@ pub fn run(live: Live) -> Result<()> {
         let snapshot = live.snapshots.borrow().clone();
         dirty |= Some(snapshot.last_event) != last_event || elapsed / 1_000 != last_clock;
         if last_draw.elapsed() >= refresh {
-            dirty |= app.poll_logs()?;
+            dirty |= app.poll()?;
             if dirty {
                 let points = live.history.points();
                 screen

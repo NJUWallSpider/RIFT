@@ -1,0 +1,334 @@
+//! Baseline and Adaptive side by side, split by the rift.
+
+use super::{
+    super::{
+        app::{ADAPTIVE_DUAL, ADAPTIVE_PRIMAL, BASELINE_DUAL, BASELINE_PRIMAL, last_change},
+        feed::{ActivityKind, Mark, Who},
+    },
+    Ctx, format,
+};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use rift_core::{
+    event::Lane,
+    state::{LaneState, LaneStatus},
+};
+
+pub fn cards(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    let [old, seam, new] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(5),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    card(frame, inset(old), cx, Lane::Baseline);
+    draw_seam(frame, seam, cx);
+    card(frame, inset(new), cx, Lane::Adaptive);
+}
+
+fn inset(area: Rect) -> Rect {
+    Rect::new(
+        area.x + 1,
+        area.y,
+        area.width.saturating_sub(1),
+        area.height,
+    )
+}
+
+fn draw_seam(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    // A slash that drifts right as it descends, broken once, like the mark.
+    let lines: Vec<Line> = (0..area.height)
+        .map(|row| {
+            let offset = (row as usize).min(area.width.saturating_sub(1) as usize);
+            let glyph = if row == area.height / 2 { "╲" } else { "╱" };
+            Line::from(vec![
+                Span::raw(" ".repeat(offset.saturating_sub(row as usize / 2))),
+                Span::styled(
+                    glyph,
+                    Style::new().fg(cx.p.rift).add_modifier(Modifier::BOLD),
+                ),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn lane_state<'a>(cx: &'a Ctx<'_>, lane: Lane) -> &'a LaneState {
+    match lane {
+        Lane::Baseline => &cx.state.baseline,
+        Lane::Adaptive => &cx.state.adaptive,
+    }
+}
+
+fn status_color(cx: &Ctx<'_>, status: LaneStatus, accent: Color) -> Color {
+    match status {
+        LaneStatus::Running => accent,
+        LaneStatus::Starting => cx.p.muted,
+        LaneStatus::Completed => cx.p.ok,
+        LaneStatus::Cancelled => cx.p.faint,
+        LaneStatus::Failed => cx.p.error,
+        LaneStatus::ResourceLimited => cx.p.warning,
+    }
+}
+
+fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
+    let p = cx.p;
+    let state = lane_state(cx, lane);
+    let (accent, title, tagline, engine) = match lane {
+        Lane::Baseline => (
+            p.old,
+            cx.t("Baseline", "基线"),
+            cx.t("fixed algorithm", "既定算法"),
+            cx.app.info.baseline.clone(),
+        ),
+        Lane::Adaptive => (
+            p.rift,
+            cx.t("Adaptive", "自适应"),
+            cx.t("invented strategy", "自创策略"),
+            cx.state
+                .adaptive_model
+                .clone()
+                .or_else(|| cx.app.info.agent.clone())
+                .unwrap_or_else(|| "Codex".into()),
+        ),
+    };
+    let bold = Modifier::BOLD;
+    let color = status_color(cx, state.status, accent);
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            super::spaced(title),
+            Style::new().fg(accent).add_modifier(bold),
+        ),
+        Span::styled(format!("   {tagline} · {engine}"), cx.muted()),
+    ])];
+    let holds_primal = cx
+        .state
+        .effective
+        .primal
+        .is_some_and(|x| x.bound.source == lane);
+    let holds_dual = cx.state.effective.dual.is_some_and(|x| x.source == lane);
+    let star = |held: bool| {
+        if held {
+            Span::styled(" ★", Style::new().fg(accent))
+        } else {
+            Span::raw("")
+        }
+    };
+    lines.push(Line::from(vec![
+        Span::styled("● ", Style::new().fg(color)),
+        Span::styled(
+            pad(cx.app.lang.lane_status(state.status), 10),
+            Style::new().fg(color),
+        ),
+        Span::styled(cx.t("P ", "原 "), cx.faint()),
+        Span::styled(
+            state
+                .primal
+                .map_or("—".into(), |x| format::value(x.bound.value.get())),
+            cx.fg().add_modifier(bold),
+        ),
+        star(holds_primal),
+        Span::styled(cx.t("   D ", "   对 "), cx.faint()),
+        Span::styled(
+            state
+                .dual
+                .map_or("—".into(), |x| format::value(x.value.get())),
+            Style::new().fg(p.dual).add_modifier(bold),
+        ),
+        star(holds_dual),
+    ]));
+    match lane {
+        Lane::Baseline => baseline_lines(cx, state, &mut lines),
+        Lane::Adaptive => adaptive_lines(cx, &mut lines),
+    }
+    lines.truncate(area.height as usize);
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn improvement(cx: &Ctx<'_>, primal: usize, dual: usize) -> Span<'static> {
+    let last = [last_change(cx.points, primal), last_change(cx.points, dual)]
+        .into_iter()
+        .flatten()
+        .max();
+    Span::styled(
+        match last {
+            Some(ms) => format!(
+                "{} {}",
+                cx.t("last improvement", "最近改进"),
+                cx.app
+                    .lang
+                    .ago(&format::span(cx.elapsed.saturating_sub(ms)))
+            ),
+            None => cx.t("no bound yet", "尚无界").into(),
+        },
+        cx.muted(),
+    )
+}
+
+fn baseline_lines(cx: &Ctx<'_>, state: &LaneState, lines: &mut Vec<Line<'static>>) {
+    let native = state
+        .exit
+        .as_ref()
+        .and_then(|exit| exit.native_status.clone().or(exit.detail.clone()))
+        .or(state.native_status.clone());
+    let latest = cx
+        .app
+        .feeds
+        .baseline
+        .0
+        .iter()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .cloned();
+    lines.push(Line::from(vec![
+        Span::styled(cx.t("log  ", "日志  "), cx.faint()),
+        Span::styled(
+            latest.map_or_else(|| "—".into(), |l| l.trim().to_owned()),
+            cx.muted(),
+        ),
+    ]));
+    let mut row = vec![improvement(cx, BASELINE_PRIMAL, BASELINE_DUAL)];
+    let solutions = cx
+        .app
+        .feeds
+        .entries()
+        .filter(|e| e.who == Who::Baseline && e.mark == Mark::Accepted)
+        .count();
+    if solutions > 0 {
+        row.push(Span::styled(
+            format!("  ·  {solutions} {}", cx.t("accepted", "次接受")),
+            cx.muted(),
+        ));
+    }
+    lines.push(Line::from(row));
+    if let Some(native) = native {
+        lines.push(Line::from(vec![
+            Span::styled(cx.t("native  ", "原生状态  "), cx.faint()),
+            Span::styled(native, cx.muted()),
+        ]));
+    }
+}
+
+fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
+    let p = cx.p;
+    let transcript = &cx.app.feeds.transcript;
+    let now = transcript.current().map(|activity| match &activity.kind {
+        ActivityKind::Command { command, .. } => vec![
+            Span::styled("$ ", Style::new().fg(p.rift)),
+            Span::styled(one_line(command), cx.fg()),
+        ],
+        ActivityKind::Thinking => vec![Span::styled(
+            cx.t("thinking…", "思考中…"),
+            cx.muted().add_modifier(Modifier::ITALIC),
+        )],
+        ActivityKind::Files(files) => vec![Span::styled(
+            format!("{} {}", cx.t("editing", "编辑"), files.join(", ")),
+            cx.fg(),
+        )],
+        _ => vec![Span::styled(first(&activity.text), cx.fg())],
+    });
+    let mut now_line = vec![Span::styled(cx.t("now  ", "当前  "), cx.faint())];
+    match now {
+        Some(spans) => now_line.extend(spans),
+        None => now_line.push(Span::styled(
+            transcript
+                .last_message()
+                .map_or_else(|| "—".into(), |m| first(&m.text)),
+            cx.muted(),
+        )),
+    }
+    lines.push(Line::from(now_line));
+    lines.push(Line::from(vec![improvement(
+        cx,
+        ADAPTIVE_PRIMAL,
+        ADAPTIVE_DUAL,
+    )]));
+    let count = |mark| {
+        cx.app
+            .feeds
+            .entries()
+            .filter(|e| e.who == Who::Adaptive && e.mark == mark)
+            .count()
+    };
+    let tokens = cx.state.statistics.adaptive_tokens;
+    lines.push(Line::from(vec![
+        Span::styled(cx.t("claims  ", "声明  "), cx.faint()),
+        Span::styled(format!("{}", count(Mark::Claim)), cx.fg()),
+        Span::styled("  ✓ ", Style::new().fg(p.ok)),
+        Span::styled(format!("{}", count(Mark::Accepted)), cx.fg()),
+        Span::styled("  ✗ ", Style::new().fg(p.error)),
+        Span::styled(format!("{}", count(Mark::Rejected)), cx.fg()),
+        Span::styled("  ⟲ ", Style::new().fg(p.warning)),
+        Span::styled(format!("{}", count(Mark::Revoked)), cx.fg()),
+        Span::styled(
+            format!(
+                "   ·  {} {}  ·  {} tok",
+                transcript.commands(),
+                cx.t("commands", "条命令"),
+                format::tokens(tokens)
+            ),
+            cx.muted(),
+        ),
+    ]));
+}
+
+fn first(text: &str) -> String {
+    super::super::feed::first_line(text, 200)
+}
+
+/// One line per lane for narrow screens.
+pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    let p = cx.p;
+    let lines: Vec<Line> = [(Lane::Baseline, p.old), (Lane::Adaptive, p.rift)]
+        .into_iter()
+        .map(|(lane, accent)| {
+            let state = lane_state(cx, lane);
+            let color = status_color(cx, state.status, accent);
+            Line::from(vec![
+                Span::styled(
+                    format!(" {}", pad(cx.app.lang.lane(lane), 9)),
+                    Style::new().fg(accent).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("● ", Style::new().fg(color)),
+                Span::styled(
+                    pad(cx.app.lang.lane_status(state.status), 10),
+                    Style::new().fg(color),
+                ),
+                Span::styled(
+                    format!(
+                        " P {}  D {}",
+                        state
+                            .primal
+                            .map_or("—".into(), |x| format::value(x.bound.value.get())),
+                        state
+                            .dual
+                            .map_or("—".into(), |x| format::value(x.value.get()))
+                    ),
+                    cx.fg(),
+                ),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn pad(text: &str, width: usize) -> String {
+    let used = unicode_width::UnicodeWidthStr::width(text);
+    format!("{text}{}", " ".repeat(width.saturating_sub(used)))
+}
+
+/// A multi-line command on one row, e.g. `python -c ' ⏎ import highspy …`.
+fn one_line(command: &str) -> String {
+    let joined = command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ⏎ ");
+    super::super::feed::clean(&joined, 200)
+}

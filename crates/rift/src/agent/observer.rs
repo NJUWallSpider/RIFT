@@ -462,7 +462,7 @@ fn log_modified(path: &Path, since: Instant) -> bool {
         .is_some_and(|age| age <= since.elapsed())
 }
 
-fn language(config: &str) -> String {
+pub(crate) fn language(config: &str) -> String {
     if config != "auto" {
         return config.to_owned();
     }
