@@ -635,7 +635,20 @@ fn install_solver_tools(
             continue;
         }
         let staged = bin.join(exe);
-        if managed {
+        if let Some((local, executable)) = config.local_solvers.get(backend).and_then(|local| {
+            local
+                .executable
+                .as_ref()
+                .map(|executable| (local, executable))
+        }) {
+            access.insert(string(executable)?, "read");
+            access.insert(string(&local.library)?, "read");
+            let libraries = local
+                .library
+                .parent()
+                .context("local solver library directory")?;
+            stage_solver_command(backend, executable, libraries, &staged, environment)?;
+        } else if managed {
             let archive = if backend == "highs" {
                 "highs-cli"
             } else {
@@ -660,17 +673,7 @@ fn install_solver_tools(
                     set_solver_library_access(&directory, prefix, "read", access)?;
                 }
             }
-            if cfg!(target_os = "macos") && backend == "gurobi" {
-                environment.insert("GUROBI_HOME".into(), string(sdk)?);
-                // The vendor executable embeds an absolute install name.
-                fs::write(
-                    &staged,
-                    "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$GUROBI_HOME/lib\"\nexec \"$GUROBI_HOME/bin/gurobi_cl\" \"$@\"\n",
-                )?;
-                fs::set_permissions(&staged, Permissions::from_mode(0o500))?;
-            } else {
-                symlink(executable, &staged)?;
-            }
+            stage_solver_command(backend, &executable, &sdk.join("lib"), &staged, environment)?;
         } else if let Some((_, executable)) = executables.first() {
             symlink(executable, &staged)?;
         } else {
@@ -682,6 +685,33 @@ fn install_solver_tools(
         });
     }
     Ok(allowed)
+}
+
+fn stage_solver_command(
+    backend: &str,
+    executable: &Path,
+    libraries: &Path,
+    staged: &Path,
+    environment: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    if cfg!(target_os = "macos") && backend == "gurobi" {
+        let sdk = executable
+            .parent()
+            .and_then(Path::parent)
+            .context("Gurobi SDK root")?;
+        environment.insert("GUROBI_HOME".into(), string(sdk)?);
+        environment.insert("RIFT_GUROBI_CLI".into(), string(executable)?);
+        environment.insert("RIFT_GUROBI_CLI_LIB".into(), string(libraries)?);
+        // The vendor executable embeds an absolute install name.
+        fs::write(
+            staged,
+            "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$RIFT_GUROBI_CLI_LIB\"\nexec \"$RIFT_GUROBI_CLI\" \"$@\"\n",
+        )?;
+        fs::set_permissions(staged, Permissions::from_mode(0o500))?;
+    } else {
+        symlink(executable, staged)?;
+    }
+    Ok(())
 }
 
 fn extend_backend_interfaces(

@@ -1,13 +1,15 @@
 use crate::{
     agent::auth::Installation,
-    backend::find_executable,
+    backend::{LocalSolver, discover, find_executable},
     config::{Backend, BackendPolicy, SolveConfig},
     runtime::process::capture,
+    tui::setup::{Choice, Review, SolverRow},
 };
 use anyhow::{Context, Result, ensure};
 use rift_core::dependencies::{self, Download, LOCK};
 use std::{
     fs::{self, DirBuilder, OpenOptions},
+    io::{self, IsTerminal},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -16,14 +18,198 @@ use std::{
 
 const DOWNLOADER: &str = include_str!("../../../scripts/install-dependency.sh");
 
-pub async fn setup(optional: Vec<Backend>) -> Result<()> {
-    local_uv().await?;
-    let archives = vec!["gmp", "highs", "highs-cli", "highs-source", "python"];
-    install(archives, Some(true)).await?;
-    codex().await?;
-    if !optional.is_empty() {
-        install(optional.into_iter().map(Backend::name).collect(), None).await?;
+#[derive(Default)]
+struct Downloads {
+    archives: Vec<&'static str>,
+    wheels: Vec<(&'static str, &'static Download)>,
+}
+
+impl Downloads {
+    fn add(&mut self, name: &'static str) {
+        if !self.archives.contains(&name) && dependencies::installed(name).is_none() {
+            self.archives.push(name);
+        }
     }
+
+    fn codex(&mut self) {
+        if std::env::var_os("RIFT_CODEX_PATH").is_none() && !using_fixtures() {
+            self.add("codex");
+        }
+    }
+
+    fn python(&mut self, allow_highs: bool) -> Result<()> {
+        self.add("python");
+        let target = LOCK
+            .targets
+            .get(dependencies::platform())
+            .context("automatic dependencies are available on macOS arm64 and Linux x86-64")?;
+        let directory = dependencies::root()?.join("wheelhouse");
+        self.wheels.extend(
+            LOCK.wheels
+                .iter()
+                .chain(&target.wheels)
+                .filter(|(name, wheel)| {
+                    (name.as_str() != "highspy" || allow_highs)
+                        && !directory.join(wheel_filename(wheel)).is_file()
+                })
+                .map(|(name, wheel)| (name.as_str(), wheel)),
+        );
+        Ok(())
+    }
+
+    fn labels(&self) -> Vec<String> {
+        let mut labels: Vec<_> = self
+            .archives
+            .iter()
+            .map(|&name| download_label(name))
+            .collect();
+        if !self.wheels.is_empty() {
+            labels.push(format!("Adaptive Python packages ({})", self.wheels.len()));
+        }
+        labels
+    }
+
+    fn python_packages(&self) -> Vec<String> {
+        self.wheels
+            .iter()
+            .map(|(name, wheel)| {
+                let version = wheel_filename(wheel)
+                    .split('-')
+                    .nth(1)
+                    .expect("locked wheel version");
+                format!("{name} {version}")
+            })
+            .collect()
+    }
+}
+
+fn wheel_filename(wheel: &Download) -> &str {
+    wheel.url.rsplit('/').next().expect("locked wheel filename")
+}
+
+enum SolverStatus {
+    Local(LocalSolver),
+    Cached,
+    Missing,
+    Invalid(String),
+}
+
+impl SolverStatus {
+    fn provision(&self, backend: Backend, downloads: &mut Downloads) -> Result<()> {
+        match self {
+            Self::Missing => downloads.add(backend.name()),
+            Self::Invalid(error) => anyhow::bail!("{error}"),
+            Self::Local(_) | Self::Cached => {}
+        }
+        Ok(())
+    }
+
+    fn row(&self, backend: Backend) -> SolverRow {
+        match self {
+            Self::Local(_) => SolverRow::Ready(archive_label(backend.name()), "Local SDK"),
+            Self::Cached => SolverRow::Ready(archive_label(backend.name()), "RIFT cache"),
+            Self::Invalid(error) => {
+                SolverRow::Invalid(archive_label(backend.name()), error.clone())
+            }
+            Self::Missing => SolverRow::Missing(archive_label(backend.name())),
+        }
+    }
+}
+
+async fn survey() -> [(Backend, SolverStatus); 4] {
+    async fn inspect(backend: Backend) -> (Backend, SolverStatus) {
+        let solver = match discover(backend).await {
+            Ok(Some(local)) => SolverStatus::Local(local),
+            Ok(None) if dependencies::library(backend.name()).is_some() => SolverStatus::Cached,
+            Ok(None) => SolverStatus::Missing,
+            Err(error) => SolverStatus::Invalid(format!("{error:#}")),
+        };
+        (backend, solver)
+    }
+
+    let (highs, scip, gurobi, copt) = tokio::join!(
+        inspect(Backend::Highs),
+        inspect(Backend::Scip),
+        inspect(Backend::Gurobi),
+        inspect(Backend::Copt),
+    );
+    [highs, scip, gurobi, copt]
+}
+
+fn archive_label(name: &str) -> String {
+    match name {
+        "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
+        "highs-source" => format!("HiGHS {} source", dependencies::version("highs")),
+        _ => {
+            let label = match name {
+                "gmp" => "GMP",
+                "highs" => "HiGHS",
+                "scip" => "SCIP",
+                "gurobi" => "Gurobi",
+                "copt" => "COPT",
+                "python" => "Python",
+                "codex" => "Codex CLI",
+                _ => name,
+            };
+            format!("{label} {}", dependencies::version(name))
+        }
+    }
+}
+
+fn download_label(name: &str) -> String {
+    let label = archive_label(name);
+    let companion = LOCK
+        .targets
+        .get(dependencies::platform())
+        .and_then(|target| target.archives.get(name))
+        .and_then(|archive| archive.companion.as_ref());
+    if let Some(extra) = companion {
+        format!("{label} + {}", extra.name)
+    } else {
+        label
+    }
+}
+
+pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
+    local_uv().await?;
+    let solvers = survey().await;
+    let mut downloads = Downloads::default();
+    for name in ["gmp", "highs-source"] {
+        downloads.add(name);
+    }
+    downloads.python(true)?;
+    downloads.codex();
+
+    let mut choices = Vec::new();
+    let mut optional = Vec::new();
+    for (backend, status) in &solvers {
+        if *backend == Backend::Highs {
+            status.provision(*backend, &mut downloads)?;
+            if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
+                downloads.add("highs-cli");
+            }
+        } else if matches!(status, SolverStatus::Missing) {
+            choices.push(Choice {
+                label: download_label(backend.name()),
+                selected: requested.contains(backend),
+            });
+            optional.push(*backend);
+        } else if requested.contains(backend) {
+            status.provision(*backend, &mut downloads)?;
+        }
+    }
+    let rows = solvers
+        .iter()
+        .map(|(backend, status)| status.row(*backend))
+        .collect();
+    let selected = approve(&downloads, rows, choices, yes).await?;
+    for (backend, install) in optional.into_iter().zip(selected) {
+        if install {
+            downloads.add(backend.name());
+        }
+    }
+    install(downloads).await?;
+    Installation::locate().await?;
     println!(
         "RIFT dependencies are ready in {}. Run rift login to sign in.",
         dependencies::root()?.display()
@@ -31,35 +217,103 @@ pub async fn setup(optional: Vec<Backend>) -> Result<()> {
     Ok(())
 }
 
-pub async fn prepare_solve(config: &SolveConfig) -> Result<PathBuf> {
+pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBuf> {
     let uv = local_uv().await?;
     if using_fixtures() {
         return Ok(uv);
     }
     let backend = config.settings.solver.backend;
     let policy = &config.settings.adaptive.backends;
-    let mut archives = vec!["gmp", backend.name(), "python"];
+    let solvers = survey().await;
+    let mut downloads = Downloads::default();
+    downloads.add("gmp");
+    downloads.codex();
     let allow_highs = policy.allows("highs", backend);
-    if allow_highs {
-        archives.extend(["highs-cli", "highs-source"]);
+    downloads.python(allow_highs)?;
+    for (item, status) in &solvers {
+        if *item == backend {
+            status.provision(*item, &mut downloads)?;
+        }
+        if !policy.allows(item.name(), backend) {
+            continue;
+        }
+        if *item == Backend::Highs {
+            downloads.add("highs-source");
+            if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
+                downloads.add("highs-cli");
+            }
+        } else if matches!(policy, BackendPolicy::Allowlist(_)) {
+            status.provision(*item, &mut downloads)?;
+            if matches!(status, SolverStatus::Local(local) if local.executable.is_none()) {
+                downloads.add(item.name());
+            }
+        }
     }
-    if let BackendPolicy::Allowlist(_) = policy {
-        archives.extend(
-            Backend::ALL
-                .into_iter()
-                .filter(|item| *item != backend && *item != Backend::Highs)
-                .map(Backend::name)
-                .filter(|name| policy.allows(name, backend)),
-        );
-    }
-    install(archives, Some(allow_highs)).await?;
+    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
+    install(downloads).await?;
+    config.local_solvers = solvers
+        .into_iter()
+        .filter_map(|(backend, status)| match status {
+            SolverStatus::Local(local) => Some((backend.name(), local)),
+            _ => None,
+        })
+        .collect();
     Ok(uv)
+}
+
+async fn approve(
+    downloads: &Downloads,
+    solvers: Vec<SolverRow>,
+    choices: Vec<Choice>,
+    yes: bool,
+) -> Result<Vec<bool>> {
+    let required = downloads.labels();
+    let python_packages = downloads.python_packages();
+    let selected: Vec<_> = choices.iter().map(|choice| choice.selected).collect();
+    if required.is_empty() && choices.is_empty() {
+        return Ok(selected);
+    }
+    if yes || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        for row in &solvers {
+            eprintln!("{}", row.summary());
+        }
+        let pending: Vec<_> = required
+            .into_iter()
+            .chain(
+                choices
+                    .into_iter()
+                    .filter(|choice| choice.selected)
+                    .map(|choice| choice.label),
+            )
+            .collect();
+        if !pending.is_empty() {
+            let list = pending.join(", ");
+            ensure!(
+                yes,
+                "downloads need approval for {list}. Re-run in a terminal or pass --yes"
+            );
+            eprintln!("Approved downloads · {list}");
+            if !python_packages.is_empty() {
+                eprintln!("Adaptive Python · {}", python_packages.join(", "));
+            }
+        }
+        return Ok(selected);
+    }
+    tokio::task::spawn_blocking(move || {
+        crate::tui::setup::confirm(Review {
+            required,
+            python_packages,
+            solvers,
+            choices,
+        })
+    })
+    .await?
 }
 
 pub async fn local_uv() -> Result<PathBuf> {
     let expected = dependencies::version("uv");
     let path = find_executable("uv", std::iter::empty())
-        .with_context(|| format!("install uv {expected} and add it to PATH"))?;
+        .with_context(|| format!("install uv {expected} and add it to PATH (https://github.com/astral-sh/uv/releases/tag/{expected})"))?;
     let mut command = tokio::process::Command::new(&path);
     command.arg("--version");
     let (status, output, _) = capture(command, Duration::from_secs(5))
@@ -77,17 +331,21 @@ pub async fn local_uv() -> Result<PathBuf> {
     Ok(path)
 }
 
-pub async fn checker() -> Result<()> {
-    if !using_fixtures() {
-        install(vec!["gmp"], None).await?;
+pub async fn checker(yes: bool) -> Result<()> {
+    if using_fixtures() {
+        return Ok(());
     }
-    Ok(())
+    let mut downloads = Downloads::default();
+    downloads.add("gmp");
+    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
+    install(downloads).await
 }
 
-pub async fn codex() -> Result<Installation> {
-    if std::env::var_os("RIFT_CODEX_PATH").is_none() && !using_fixtures() {
-        install(vec!["codex"], None).await?;
-    }
+pub async fn codex(yes: bool) -> Result<Installation> {
+    let mut downloads = Downloads::default();
+    downloads.codex();
+    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
+    install(downloads).await?;
     Installation::locate().await
 }
 
@@ -95,11 +353,14 @@ pub fn using_fixtures() -> bool {
     cfg!(feature = "test-fixtures") && std::env::var_os("RIFT_TEST_FIXTURES").is_some()
 }
 
-async fn install(archives: Vec<&'static str>, wheels: Option<bool>) -> Result<()> {
-    tokio::task::spawn_blocking(move || install_locked(&archives, wheels)).await?
+async fn install(downloads: Downloads) -> Result<()> {
+    if downloads.archives.is_empty() && downloads.wheels.is_empty() {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || install_locked(downloads)).await?
 }
 
-fn install_locked(archives: &[&str], wheels: Option<bool>) -> Result<()> {
+fn install_locked(downloads: Downloads) -> Result<()> {
     let platform = dependencies::platform();
     let target = LOCK
         .targets
@@ -118,7 +379,7 @@ fn install_locked(archives: &[&str], wheels: Option<bool>) -> Result<()> {
         .open(root.join(".install.lock"))?;
     lock.lock()?;
 
-    for &name in archives {
+    for name in downloads.archives {
         let archive = &target.archives[name];
         let destination = root.join(name);
         if archive.is_present(&destination) {
@@ -143,15 +404,11 @@ fn install_locked(archives: &[&str], wheels: Option<bool>) -> Result<()> {
         fs::rename(&staging, &destination)?;
     }
 
-    if let Some(allow_highs) = wheels {
+    if !downloads.wheels.is_empty() {
         let directory = root.join("wheelhouse");
         fs::create_dir_all(&directory)?;
-        for (name, wheel) in LOCK.wheels.iter().chain(&target.wheels) {
-            if name == "highspy" && !allow_highs {
-                continue;
-            }
-            let filename = wheel.url.rsplit('/').next().context("missing wheel name")?;
-            let destination = directory.join(filename);
+        for (name, wheel) in downloads.wheels {
+            let destination = directory.join(wheel_filename(wheel));
             if destination.is_file() {
                 continue;
             }

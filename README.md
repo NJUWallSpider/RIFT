@@ -34,19 +34,21 @@ rift --version
 
 应看到 `rift 0.1.0`。请保留整个解压目录。发行包包含 RIFT、MIPLIB Solution Checker、四个 Worker、提示词和协议文件。
 
-### 2. 一键安装运行依赖
+### 2. 初始化运行依赖
 
 先安装 **uv 0.11.23** 并将它加入 `PATH`。可以运行 `uv --version` 检查版本。[`uv 0.11.23` 下载](https://github.com/astral-sh/uv/releases/tag/0.11.23)
 
-联网后执行 `rift` 或 `rift setup`。RIFT 先检查本机的 uv，再下载并校验 GMP 6.3.0、HiGHS 1.16.0、Codex CLI 0.172.0、CPython 3.12.16 和固定版本的 Adaptive Python 包。下载使用系统的 Bash、curl、tar 和 SHA-256 工具，校验通过后才写入缓存。
+运行 `rift` 或 `rift setup`。RIFT 会检查本机的 uv 0.11.23、优先探测本机已安装的求解器，并列出缺失的必需项。可选求解器用方向键和空格选择，按 `Y` 确认下载，按 `Esc` 取消。下载使用系统的 Bash、curl、tar 和 SHA-256 工具，校验通过后才写入缓存。
+
+Adaptive 始终使用 RIFT 管理的 Python 环境和锁定的包。按 `P` 可查看需要下载的 Python 包名和版本。
 
 ```sh
 rift
-# 可选，同时安装三个额外求解器
-rift setup --with scip,gurobi,copt
+# 批处理时明确批准下载，并选中缺失的 SCIP
+rift setup --with scip --yes
 ```
 
-第一次直接运行 `rift solve` 也会安装该次求解所需的依赖。单独运行 `rift verify` 时只安装 GMP，`rift login` 只安装 Codex CLI。版本、下载地址和 SHA-256 都记录在发行包的 [dependencies.json](dependencies.json) 中。下载支持标准的 `HTTPS_PROXY` 环境变量。
+`rift solve` 会在下载当次求解缺失的依赖前确认。单独运行 `rift verify` 时只检查 GMP，`rift login` 只检查 Codex CLI。批处理可对这些命令传 `--yes`。版本、下载地址和 SHA-256 都记录在发行包的 [dependencies.json](dependencies.json) 中。下载支持标准的 `HTTPS_PROXY` 环境变量。
 
 下载保存在 RIFT 数据目录的 `dependencies/` 下，按平台和版本锁存放。macOS 默认数据目录为 `~/Library/Application Support/rift`，Linux 默认使用 `${XDG_DATA_HOME:-$HOME/.local/share}/rift`。可用 `RIFT_DATA_DIR` 覆盖，也可通过 `rift doctor` 查看实际路径。已有准确版本的 Codex 可通过 `RIFT_CODEX_PATH` 指定绝对路径。
 
@@ -286,7 +288,7 @@ rift solve problem.mps --threads 4
 
 ## 安装其他求解器
 
-使用 `rift setup --with scip,gurobi,copt`，也可只选其中一项。直接在 `rift solve` 中选择某个 Baseline 后端或在 `--agent-backends` 中明确列出可选求解器时，RIFT 会按需下载。`open` 和 `all` 策略会使用已安装且符合各自规则的可选求解器。
+初始化会列出尚未安装的 SCIP、Gurobi 和 COPT。`rift setup --with scip,gurobi,copt` 可预先选中其中一项或多项。直接选择 Baseline 后端或在 `--agent-backends` 中明确列出求解器时，RIFT 会在下载缺失项前确认。`open` 和 `all` 策略会使用已安装且符合各自规则的可选求解器。
 
 | 后端 | 唯一支持版本 | 下载来源与许可 |
 | --- | --- | --- |
@@ -295,7 +297,7 @@ rift solve problem.mps --threads 4
 | Gurobi | 14.0.0 | [Gurobi](https://support.gurobi.com/hc/en-us/articles/360048138771-Gurobi-release-and-support-history) · [许可配置](https://support.gurobi.com/hc/en-us/articles/360013417211-Where-do-I-place-the-Gurobi-license-file-gurobi-lic) |
 | COPT | 8.0.7 | [COPT](https://github.com/COPT-Public/COPT-Release) · [许可配置](https://guide.coap.online/copt/en-doc/install.html#setting-up-license) |
 
-Gurobi 和 COPT 使用你已有的厂商许可。按厂商文档配置后，用 `rift backends` 检查 Worker。原生 Worker 默认只查 RIFT 管理的缓存。开发时可用 `RIFT_HIGHS_LIBRARY`、`RIFT_SCIP_LIBRARY`、`RIFT_GUROBI_LIBRARY` 或 `RIFT_COPT_LIBRARY` 指定绝对库路径，Worker 仍会检查精确版本。
+RIFT 优先使用明确指定的共享库，然后检查厂商的安装目录、`PATH` 对应的安装前缀、Homebrew 和系统库目录，最后使用 RIFT 缓存。可用 `RIFT_HIGHS_LIBRARY`、`RIFT_SCIP_LIBRARY`、`RIFT_GUROBI_LIBRARY` 或 `RIFT_COPT_LIBRARY` 指定绝对库路径。Worker 会检查精确版本。Gurobi 和 COPT 使用厂商许可，可用 `rift backends` 检查求解可用性。
 
 ```sh
 rift solve first.mps --backend scip

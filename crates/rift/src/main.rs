@@ -36,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     let result = if std::env::args_os().len() == 1 {
-        bootstrap::setup(Vec::new()).await.map(|()| 0)
+        bootstrap::setup(Vec::new(), false).await.map(|()| 0)
     } else {
         dispatch(Cli::parse()).await
     };
@@ -53,15 +53,16 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
         Some(Command::Solve(args)) => solve(*args).await,
-        Some(Command::Setup { optional }) => {
-            bootstrap::setup(optional).await?;
+        Some(Command::Setup { optional, yes }) => {
+            bootstrap::setup(optional, yes).await?;
             Ok(0)
         }
         Some(Command::Login {
             with_api_key,
             device_auth,
+            yes,
         }) => {
-            bootstrap::codex()
+            bootstrap::codex(yes)
                 .await?
                 .login(with_api_key, device_auth)
                 .await?;
@@ -71,8 +72,12 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             agent::auth::Installation::locate().await?.logout().await?;
             Ok(0)
         }
-        Some(Command::Verify { model, solution }) => {
-            bootstrap::checker().await?;
+        Some(Command::Verify {
+            model,
+            solution,
+            yes,
+        }) => {
+            bootstrap::checker(yes).await?;
             verify_solution(&model, &solution)
         }
         Some(Command::Replay {
@@ -203,16 +208,19 @@ async fn dispatch(cli: Cli) -> Result<u8> {
 }
 
 async fn solve(args: SolveArgs) -> Result<u8> {
-    let config = Settings::load()?.resolve(args)?;
+    let yes = args.yes;
+    let mut config = Settings::load()?.resolve(args)?;
     let metadata =
         std::fs::metadata(&config.mps).with_context(|| format!("open {}", config.mps.display()))?;
     ensure!(
         metadata.is_file(),
         "the MPS path must refer to a regular file"
     );
-    let uv = bootstrap::prepare_solve(&config).await?;
-    let worker = backend::Worker::probe(config.settings.solver.backend).await?;
-    let codex = bootstrap::codex().await?;
+    let uv = bootstrap::prepare_solve(&mut config, yes).await?;
+    let backend = config.settings.solver.backend;
+    let worker =
+        backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())).await?;
+    let codex = agent::auth::Installation::locate().await?;
     codex.require_login(config.settings.ui.enabled).await?;
     let format = config.format;
     let requested_cancel = CancellationToken::new();

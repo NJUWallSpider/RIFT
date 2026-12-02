@@ -58,13 +58,18 @@ jobs:
           rg -F 'install uv 0.11.23 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
           test ! -e "$RUNNER_TEMP/missing-uv"
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
-          "$release/bin/rift"
+          if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
+            exit 1
+          fi
+          rg -F 'downloads need approval' "$RUNNER_TEMP/approval.log"
+          test ! -e "$RIFT_DATA_DIR"
+          "$release/bin/rift" setup --yes
           dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
           test ! -e "$dependencies/scip"
           test ! -e "$dependencies/gurobi"
           test ! -e "$dependencies/copt"
           test ! -e "$dependencies/uv"
-          "$release/bin/rift" setup --with scip
+          "$release/bin/rift" setup --with scip --yes
           "$release/bin/rift" doctor
           echo "RIFT_DATA_DIR=$RIFT_DATA_DIR" >> "$GITHUB_ENV"
           echo "RIFT_RELEASE=$release" >> "$GITHUB_ENV"

@@ -63,6 +63,8 @@ pub trait NativeBackend: Sized {
 struct Args {
     #[arg(long)]
     probe: bool,
+    #[arg(long, requires = "probe")]
+    library_only: bool,
     #[arg(long, required_unless_present = "probe")]
     model: Option<PathBuf>,
     #[arg(long)]
@@ -132,7 +134,9 @@ fn entry<B: NativeBackend>() -> Result<()> {
     );
     if args.probe {
         let library_hash = library_hash(backend.solver_symbol())?;
-        backend.probe()?;
+        if !args.library_only {
+            backend.probe()?;
+        }
         let mut channel = channel;
         serde_json::to_writer(
             &mut channel,

@@ -1,3 +1,7 @@
+mod discovery;
+
+pub(crate) use discovery::{LocalSolver, discover};
+
 use crate::{
     artifact::{ArtifactKind, ArtifactStore},
     config::{Backend, ResourceBudget},
@@ -38,6 +42,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Worker {
     pub path: PathBuf,
     pub manifest: BaselineManifest,
+    library: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -50,72 +55,23 @@ struct Probe {
 
 impl Worker {
     pub async fn probe(backend: Backend) -> Result<Self> {
-        let name = format!("rift-worker-{}", backend.name());
-        let preferred = [
-            std::env::var_os("RIFT_WORKER_DIR").map(PathBuf::from),
-            std::env::current_exe()?.parent().map(Path::to_path_buf),
-        ];
-        let path = find_executable(&name, preferred.into_iter().flatten())
-            .with_context(|| format!("{name} is unavailable"))?;
-        let mut command = Command::new(&path);
-        command
-            .arg("--probe")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut process = ManagedProcess::spawn(command)?;
-        let mut stdout = process
-            .child
-            .stdout
-            .take()
-            .context("worker probe stdout")?
-            .take(16 * 1024);
-        let mut stderr = process
-            .child
-            .stderr
-            .take()
-            .context("worker probe stderr")?
-            .take(16 * 1024);
-        let mut result = Vec::new();
-        let mut errors = Vec::new();
-        let (status, _, _) = tokio::time::timeout(Duration::from_secs(8), async {
-            tokio::try_join!(
-                process.wait(),
-                async { Ok(stdout.read_to_end(&mut result).await?) },
-                async { Ok(stderr.read_to_end(&mut errors).await?) },
-            )
-        })
-        .await
-        .context("worker probe timed out")??;
-        ensure!(
-            status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&errors).trim()
-        );
-        let probe: Probe =
-            serde_json::from_slice(&result).context("invalid worker probe response")?;
-        ensure!(
-            probe.backend == backend.name(),
-            "expected worker {name}, found {}",
-            probe.backend
-        );
-        ensure!(
-            probe.protocol_version == PROTOCOL_VERSION,
-            "incompatible worker protocol"
-        );
-        let expected = dependencies::version(backend.name());
-        ensure!(
-            crate::bootstrap::using_fixtures() || probe.version == expected,
-            "{name} reported {}, but RIFT requires {expected}",
-            probe.version
-        );
-        if let Some(hash) = &probe.library_hash {
-            blake3::Hash::from_hex(hash).context("invalid native solver library hash")?;
-        }
+        let local = if crate::bootstrap::using_fixtures() {
+            None
+        } else {
+            discover(backend).await?
+        };
+        Self::probe_selected(backend, local.as_ref()).await
+    }
+
+    pub async fn probe_selected(backend: Backend, local: Option<&LocalSolver>) -> Result<Self> {
+        let path = worker_path(backend)?;
+        let library = local.map(|local| local.library.clone());
+        let probe = probe_library(backend, &path, library.as_deref(), false).await?;
         let worker_path = path.clone();
         let worker_hash = tokio::task::spawn_blocking(move || hash_file(&worker_path)).await??;
         Ok(Self {
             path,
+            library,
             manifest: BaselineManifest {
                 name: probe.backend,
                 version: probe.version,
@@ -124,6 +80,86 @@ impl Worker {
             },
         })
     }
+}
+
+fn worker_path(backend: Backend) -> Result<PathBuf> {
+    let name = format!("rift-worker-{}", backend.name());
+    let preferred = [
+        std::env::var_os("RIFT_WORKER_DIR").map(PathBuf::from),
+        std::env::current_exe()?.parent().map(Path::to_path_buf),
+    ];
+    find_executable(&name, preferred.into_iter().flatten())
+        .with_context(|| format!("{name} is unavailable"))
+}
+
+async fn probe_library(
+    backend: Backend,
+    path: &Path,
+    library: Option<&Path>,
+    library_only: bool,
+) -> Result<Probe> {
+    let name = format!("rift-worker-{}", backend.name());
+    let mut command = Command::new(path);
+    if let Some(library) = library {
+        command.env(dependencies::library_override(backend.name()), library);
+    }
+    if library_only {
+        command.arg("--library-only");
+    }
+    command
+        .arg("--probe")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut process = ManagedProcess::spawn(command)?;
+    let mut stdout = process
+        .child
+        .stdout
+        .take()
+        .context("worker probe stdout")?
+        .take(16 * 1024);
+    let mut stderr = process
+        .child
+        .stderr
+        .take()
+        .context("worker probe stderr")?
+        .take(16 * 1024);
+    let mut result = Vec::new();
+    let mut errors = Vec::new();
+    let (status, _, _) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(
+            process.wait(),
+            async { Ok(stdout.read_to_end(&mut result).await?) },
+            async { Ok(stderr.read_to_end(&mut errors).await?) },
+        )
+    })
+    .await
+    .context("worker probe timed out")??;
+    ensure!(
+        status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&errors).trim()
+    );
+    let probe: Probe = serde_json::from_slice(&result).context("invalid worker probe response")?;
+    ensure!(
+        probe.backend == backend.name(),
+        "expected worker {name}, found {}",
+        probe.backend
+    );
+    ensure!(
+        probe.protocol_version == PROTOCOL_VERSION,
+        "incompatible worker protocol"
+    );
+    let expected = dependencies::version(backend.name());
+    ensure!(
+        crate::bootstrap::using_fixtures() || probe.version == expected,
+        "{name} reported {}, but RIFT requires {expected}",
+        probe.version
+    );
+    if let Some(hash) = &probe.library_hash {
+        blake3::Hash::from_hex(hash).context("invalid native solver library hash")?;
+    }
+    Ok(probe)
 }
 
 pub fn find_executable(
@@ -215,6 +251,12 @@ async fn drive(
 ) -> Result<LaneExit> {
     let remaining = sink.clock.remaining();
     let mut command = Command::new(worker.path);
+    if let Some(library) = worker.library {
+        command.env(
+            dependencies::library_override(&worker.manifest.name),
+            library,
+        );
+    }
     if let Some(hash) = &worker.manifest.library_hash {
         command.arg("--expected-library-hash").arg(hash);
     }

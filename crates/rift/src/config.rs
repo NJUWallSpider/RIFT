@@ -4,7 +4,7 @@ use clap::ValueEnum;
 use directories::ProjectDirs;
 use rift_core::bounds::Finite;
 use serde::{Deserialize, Serialize};
-use std::{env, fmt, fs, path::PathBuf, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, env, fmt, fs, path::PathBuf, str::FromStr, time::Duration};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -234,6 +234,7 @@ pub struct SolveConfig {
     pub gap_limit: Finite,
     pub output: Option<PathBuf>,
     pub format: Format,
+    pub(crate) local_solvers: BTreeMap<&'static str, crate::backend::LocalSolver>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -315,6 +316,7 @@ impl Settings {
             gap_limit,
             output: args.output,
             format,
+            local_solvers: BTreeMap::new(),
         })
     }
 }

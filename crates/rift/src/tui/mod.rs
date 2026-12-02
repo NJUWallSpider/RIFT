@@ -2,6 +2,7 @@ mod app;
 mod feed;
 mod render;
 mod replay;
+pub(crate) mod setup;
 mod text;
 mod theme;
 

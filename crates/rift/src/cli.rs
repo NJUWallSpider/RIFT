@@ -31,6 +31,9 @@ pub enum Command {
             value_name = "SOLVER"
         )]
         optional: Vec<Backend>,
+        /// Approve the required downloads and those selected with --with.
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Sign in using Codex's official authentication flow.
     Login {
@@ -38,6 +41,9 @@ pub enum Command {
         with_api_key: bool,
         #[arg(long)]
         device_auth: bool,
+        /// Approve downloading the pinned Codex CLI if missing.
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Sign out of RIFT's Codex profile.
     Logout,
@@ -45,6 +51,9 @@ pub enum Command {
     Verify {
         model: PathBuf,
         solution: PathBuf,
+        /// Approve downloading the pinned checker dependency if missing.
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Replay the recorded controller events without starting either solve lane.
     Replay {
@@ -132,6 +141,9 @@ pub enum SandboxProbe {
 pub struct SolveArgs {
     #[arg(required = true)]
     pub mps: Option<PathBuf>,
+    /// Approve the downloads required for this solve.
+    #[arg(short, long)]
+    pub yes: bool,
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,
     #[arg(long)]
