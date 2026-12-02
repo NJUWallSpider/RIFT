@@ -55,13 +55,13 @@ jobs:
             "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
             exit 1
           fi
-          rg -F 'install uv 0.13.12 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
+          grep -F 'install uv 0.13.12 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
           test ! -e "$RUNNER_TEMP/missing-uv"
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
           if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
             exit 1
           fi
-          rg -F 'downloads need approval' "$RUNNER_TEMP/approval.log"
+          grep -F 'downloads need approval' "$RUNNER_TEMP/approval.log"
           test ! -e "$RIFT_DATA_DIR"
           "$release/bin/rift" setup --yes
           dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
