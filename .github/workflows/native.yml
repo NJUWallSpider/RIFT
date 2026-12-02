@@ -32,7 +32,7 @@ jobs:
       - name: Install the required local uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          version: '0.11.23'
+          version: '0.13.12'
           enable-cache: false
       - name: Check compiler and test workspace
         run: |
@@ -55,7 +55,7 @@ jobs:
             "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
             exit 1
           fi
-          rg -F 'install uv 0.11.23 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
+          rg -F 'install uv 0.13.12 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
           test ! -e "$RUNNER_TEMP/missing-uv"
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
           if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
@@ -84,10 +84,11 @@ jobs:
         run: |
           uv=$(command -v uv)
           python="$RIFT_TEST_DEPS/python/bin/python3"
+          "$uv" lock --check --no-build --python "$python"
           mkdir "$RUNNER_TEMP/rift-wheel-test"
           cd "$RUNNER_TEMP/rift-wheel-test"
           "$uv" venv --quiet --offline --python "$python" .venv
-          "$uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps \
+          "$uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps --no-build \
             "$RIFT_TEST_DEPS/wheelhouse/"*.whl
           "$uv" pip check --quiet --python .venv/bin/python --offline
           .venv/bin/python "$GITHUB_WORKSPACE/crates/rift/tests/offline_toolkit.py"

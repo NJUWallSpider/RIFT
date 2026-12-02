@@ -2,6 +2,7 @@ use crate::{
     agent::auth::Installation,
     backend::{LocalSolver, discover, find_executable},
     config::{Backend, BackendPolicy, SolveConfig},
+    package::{locked_wheels, wheel_filename},
     runtime::process::capture,
     tui::setup::{Choice, Review, SolverRow},
 };
@@ -39,20 +40,10 @@ impl Downloads {
 
     fn python(&mut self, allow_highs: bool) -> Result<()> {
         self.add("python");
-        let target = LOCK
-            .targets
-            .get(dependencies::platform())
-            .context("automatic dependencies are available on macOS arm64 and Linux x86-64")?;
         let directory = dependencies::root()?.join("wheelhouse");
         self.wheels.extend(
-            LOCK.wheels
-                .iter()
-                .chain(&target.wheels)
-                .filter(|(name, wheel)| {
-                    (name.as_str() != "highspy" || allow_highs)
-                        && !directory.join(wheel_filename(wheel)).is_file()
-                })
-                .map(|(name, wheel)| (name.as_str(), wheel)),
+            locked_wheels(allow_highs)?
+                .filter(|(_, wheel)| !directory.join(wheel_filename(wheel)).is_file()),
         );
         Ok(())
     }
@@ -81,10 +72,6 @@ impl Downloads {
             })
             .collect()
     }
-}
-
-fn wheel_filename(wheel: &Download) -> &str {
-    wheel.url.rsplit('/').next().expect("locked wheel filename")
 }
 
 enum SolverStatus {

@@ -44,12 +44,27 @@ impl BackendPolicy {
     pub fn allows(&self, backend: &str, baseline: Backend) -> bool {
         match self {
             Self::BaselineOnly => baseline.name() == backend,
-            Self::Open => matches!(backend, "highs" | "scip" | "cbc" | "glpk"),
+            Self::Open => {
+                matches!(backend, "highs" | "scip" | "cbc" | "glpk")
+                    || PYTHON_BACKENDS.iter().any(|&(name, _, _)| name == backend)
+            }
             Self::All => true,
             Self::Allowlist(list) => list.iter().any(|allowed| allowed == backend),
         }
     }
 }
+
+// Keep bundled engines separate from the pinned native solver interfaces.
+pub const PYTHON_BACKENDS: [(&str, &str, &str); 4] = [
+    ("scipy-highs", "scipy", "scipy.optimize.linprog/milp"),
+    ("cp-sat", "ortools", "ortools.sat.python.cp_model"),
+    (
+        "ortools-scip",
+        "ortools",
+        "ortools.linear_solver.pywraplp (SCIP)",
+    ),
+    ("z3", "z3-solver", "z3"),
+];
 
 impl fmt::Display for BackendPolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -88,7 +103,10 @@ impl FromStr for BackendPolicy {
                 let mut allowed = Vec::new();
                 for name in value.split(',') {
                     ensure!(
-                        ["highs", "scip", "gurobi", "copt", "cbc", "glpk"].contains(&name),
+                        ["highs", "scip", "gurobi", "copt", "cbc", "glpk"].contains(&name)
+                            || PYTHON_BACKENDS
+                                .iter()
+                                .any(|&(backend, _, _)| backend == name),
                         "unknown allowed backend {name:?}"
                     );
                     if !allowed.iter().any(|item| item == name) {

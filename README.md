@@ -36,9 +36,9 @@ rift --version
 
 ### 2. 初始化运行依赖
 
-先安装 **uv 0.11.23** 并将它加入 `PATH`。可以运行 `uv --version` 检查版本。[`uv 0.11.23` 下载](https://github.com/astral-sh/uv/releases/tag/0.11.23)
+先安装 **uv 0.13.12** 并将它加入 `PATH`。可以运行 `uv --version` 检查版本。[`uv 0.13.12` 下载](https://github.com/astral-sh/uv/releases/tag/0.13.12)
 
-运行 `rift` 或 `rift setup`。RIFT 会检查本机的 uv 0.11.23、优先探测本机已安装的求解器，并列出缺失的必需项。可选求解器用方向键和空格选择，按 `Y` 确认下载，按 `Esc` 取消。下载使用系统的 Bash、curl、tar 和 SHA-256 工具，校验通过后才写入缓存。
+运行 `rift` 或 `rift setup`。RIFT 会检查本机的 uv 0.13.12、优先探测本机已安装的求解器，并列出缺失的必需项。可选求解器用方向键和空格选择，按 `Y` 确认下载，按 `Esc` 取消。下载使用系统的 Bash、curl、tar 和 SHA-256 工具，校验通过后才写入缓存。
 
 Adaptive 始终使用 RIFT 管理的 Python 环境和锁定的包。按 `P` 可查看需要下载的 Python 包名和版本。
 
@@ -249,14 +249,16 @@ rift config show
 | `open`（默认） | 已安装、获准的开源后端和库 |
 | `all` | 所有已安装、获授权的后端 |
 
-也可传逗号分隔的名单，如 `highs,scip`。`--network off`（默认）关闭 Agent 工具的公网访问、Web Search 和在线装包，`--network on` 全部启用，Agent 可用 `uv pip install` 在线取包。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
+也可传逗号分隔的名单，如 `highs,scip`。`--network off`（默认）关闭 Agent 工具的公网访问和 Web Search，`--network on` 开启这两项。两种模式均使用求解期间只读的 Python 环境。Codex 调用模型服务仍需要网络，任务上下文和 Agent 的工具输出可能包含模型数据。
 
 > [!IMPORTANT]
-> macOS 上文件、网络和报告套接字受原生沙箱控制。按完整路径启动名单外的独立程序仍可能成功，因此后端名单标记为 `advisory`，无法作为严格对照实验的执行保证。在线会话的后端名单也会标记为 `advisory`。
+> SciPy 和 OR-Tools 的 wheel 包含原生求解引擎。包内接口由提示词约束，实验记录将这类限制标为 `advisory`。macOS 上按完整路径启动名单外的独立程序仍可能成功，在线会话也会标记为 `advisory`。
 
 当策略允许 `highs` 时，RIFT 会在 Adaptive 工作区放置一份可写的 HiGHS 1.16.0 源码，Adaptive 可以原地修改、编译并用于实验。编译需要主机的 C/C++ 工具链和 CMake。Baseline 使用已锁定的 HiGHS 共享库。
 
-每次求解使用下载的 CPython 3.12.16 和本机的 uv 0.11.23 创建独立的 `.venv`，从本地缓存离线安装固定版本的 Python 包。Adaptive 可以用 `uv pip list` 查看实际环境，允许 HiGHS 时可以使用同版本的 `highspy`。SCIP 使用 10.1.0 的原生命令行。
+Adaptive 使用标准 CPython 3.13.18 和本机的 uv 0.13.12。RIFT 在求解开始前校验并离线安装 [`uv.lock`](uv.lock) 中选定的平台 wheel，环境在求解时只读。使用 `python` 或 `uv run --no-sync` 运行脚本，使用 `uv pip list` 查看实际包版本。Adaptive wheel 支持 macOS 15+ ARM64 和 Linux x86-64（glibc 2.28+）。
+
+环境包含 NumPy、SciPy、Numba、NetworkX、SymPy、gmpy2、OR-Tools、Z3、Pandas 及其锁定依赖，共 20 个包。允许 `highs` 时另装 `highspy==1.16.0`。`open` 还允许包内的 `scipy-highs`、`cp-sat`、`ortools-scip` 和 `z3`。自定义后端名单可分别选择这些引擎。原生 SCIP 命令行使用 10.1.0。
 
 ### Linux CPU 限制
 
@@ -319,7 +321,7 @@ bash scripts/package.sh
 | `rift: command not found` | 确认解压目录中的 `bin/` 已加入当前 shell 的 `PATH`。 |
 | Codex 版本不符或找不到 | 用 `rift setup` 安装锁定版本。若设置了 `RIFT_CODEX_PATH`，检查它是否指向 Codex CLI 0.172.0。 |
 | `AUTH_REQUIRED` | 用求解时相同的 `RIFT_DATA_DIR` 设置执行 `rift login`。SSH 上可用 `rift login --device-auth`。 |
-| 找不到 uv 或版本不符 | 确认 `uv --version` 显示 `0.11.23`，再运行 `rift setup`。 |
+| 找不到 uv 或版本不符 | 确认 `uv --version` 显示 `0.13.12`，再运行 `rift setup`。 |
 | `rift-worker-… is unavailable` 或加载库失败 | 运行 `rift setup --with <求解器>` 后用 `rift backends` 查看状态。Gurobi 和 COPT 需要厂商许可。 |
 | `create adaptive Python environment`、`bwrap: loopback: Failed RTM_NEWADDR` | 检查主机是否允许 Codex/Bubblewrap 创建所需的用户和网络命名空间。受限主机可使用符合要求的 Linux 虚拟机。 |
 | `rift-solchecker` 启动或加载失败 | 确认 `rift-solchecker` 与 `rift` 位于同一个 `bin/`，并用 `rift setup` 安装 GMP。可用 `rift doctor` 查看 Checker 状态。 |
@@ -328,7 +330,7 @@ bash scripts/package.sh
 
 ## 开发与测试
 
-运行集成测试需要在 `PATH` 中提供 uv 0.11.23。
+运行集成测试需要在 `PATH` 中提供 uv 0.13.12。
 
 ```sh
 cargo fmt --all -- --check

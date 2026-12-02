@@ -1,5 +1,6 @@
 /target/
 /dist/
+/.venv/
 /schemas/codex/
 .DS_Store
 license*.key

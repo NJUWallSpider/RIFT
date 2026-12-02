@@ -47,7 +47,7 @@ for worker in "${workers[@]}"; do
     install -m 755 "$bin_dir/$worker" "$stage/bin/"
 done
 cp -R prompts schemas "$stage/"
-cp LICENSE THIRD_PARTY_NOTICES README.md dependencies.json "$stage/"
+cp LICENSE THIRD_PARTY_NOTICES README.md dependencies.json pyproject.toml uv.lock .python-version "$stage/"
 printf '\n## MIPLIB 2017 Solution Checker (MIPcc26, MIT)\n\n' >> "$stage/THIRD_PARTY_NOTICES"
 cat crates/rift-core/miplib/LICENSE >> "$stage/THIRD_PARTY_NOTICES"
 printf '\n' >> "$stage/THIRD_PARTY_NOTICES"

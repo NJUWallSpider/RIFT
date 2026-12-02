@@ -125,7 +125,21 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             );
         }
         environment.check_isolation(&client, &paths).await?;
-        environment.prepare_python(&client).await?;
+        environment.prepare_python().await?;
+        let venv_config = environment.tools_root.join(".venv/pyvenv.cfg");
+        environment
+            .probe(
+                &client,
+                &[
+                    "sandbox-probe",
+                    "write",
+                    venv_config
+                        .to_str()
+                        .context("Python environment path is not UTF-8")?,
+                ],
+                false,
+            )
+            .await?;
         for (operation, path) in [("read", mock_auth), ("write", journal)] {
             let path = path.to_str().context("probe path is not UTF-8")?;
             environment
@@ -240,7 +254,7 @@ async fn probe_research_packages(
             &[
                 "-ec",
                 r#"
-python -c 'import highspy, numpy; from importlib.util import find_spec; assert find_spec("pyscipopt") is None; assert find_spec("ortools") is None'
+python -c 'import highspy, numpy, ortools; from importlib.util import find_spec; assert find_spec("pyscipopt") is None; assert find_spec("pip") is None'
 "#,
             ],
             true,

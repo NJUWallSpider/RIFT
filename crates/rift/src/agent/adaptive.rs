@@ -103,13 +103,13 @@ impl Adaptive {
         let cwd = &self.paths.workspace;
         let prepared = async {
             client.initialize().await?;
-            self.environment.prepare_python(client).await?;
+            self.environment.prepare_python().await?;
             crate::session::write_json(
                 &self.paths.adaptive.join("environment.json"),
                 &json!({
                     "filesystem": "restricted",
                     "network": self.config.settings.adaptive.network,
-                    "backend_policy_advisory": cfg!(target_os = "macos") || self.config.settings.adaptive.network == crate::config::NetworkPolicy::On,
+                    "backend_policy_advisory": self.environment.backend_policy_advisory(),
                     "report_transport": if cfg!(target_os = "linux") { "linux_mailbox_to_unix" } else { "unix" },
                     "allowed_backends": self.environment.allowed_backends,
                     "wheelhouse": self.environment.wheelhouse.is_some(),

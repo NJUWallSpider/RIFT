@@ -1,10 +1,10 @@
-use super::{
-    auth::Installation,
-    codex::{Client, REQUEST_TIMEOUT},
-};
+use super::auth::Installation;
+#[cfg(test)]
+use super::codex::{Client, REQUEST_TIMEOUT};
 use crate::{
     backend::executable_candidates,
-    config::{NetworkPolicy, SolveConfig},
+    config::{NetworkPolicy, PYTHON_BACKENDS, SolveConfig},
+    runtime::process::capture,
     session::SessionPaths,
 };
 use anyhow::{Context, Result};
@@ -100,7 +100,7 @@ impl Environment {
         fs::set_permissions(&report, Permissions::from_mode(0o500))?;
         let scratch = paths.workspace.join("tmp");
         fs::create_dir_all(&scratch)?;
-        let venv = paths.workspace.join(".venv");
+        let venv = root.join(".venv");
         let python = venv.join("bin/python");
 
         let mut access = BTreeMap::new();
@@ -160,6 +160,7 @@ impl Environment {
             report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
             ("RIFT_PYTHON".into(), string(&python)?),
+            ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
             ("PYTHONNOUSERSITE".into(), "1".into()),
             ("VIRTUAL_ENV".into(), string(&venv)?),
             ("UV_CACHE_DIR".into(), string(&scratch.join("uv-cache"))?),
@@ -167,21 +168,26 @@ impl Environment {
             ("UV_NO_CONFIG".into(), "1".into()),
             ("UV_NO_ENV_FILE".into(), "1".into()),
             ("UV_NO_PROJECT".into(), "1".into()),
+            ("UV_NO_INDEX".into(), "1".into()),
+            ("UV_NO_BUILD".into(), "1".into()),
+            ("UV_OFFLINE".into(), "1".into()),
             ("UV_PYTHON_DOWNLOADS".into(), "never".into()),
             ("PIP_CONFIG_FILE".into(), "/dev/null".into()),
-            ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
+            ("PIP_NO_INDEX".into(), "1".into()),
         ]);
         for name in [
             "OMP_NUM_THREADS",
             "OPENBLAS_NUM_THREADS",
             "MKL_NUM_THREADS",
             "NUMEXPR_NUM_THREADS",
+            "NUMBA_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
         ] {
             environment.insert(name.into(), config.budget.threads.to_string());
         }
         let mut allowed_backends =
             install_solver_tools(config, &bin, &mut access, &mut environment)?;
-        let wheelhouse = install_wheelhouse(config, &root, &mut environment, cancel)?;
+        let wheelhouse = install_wheelhouse(config, &root, cancel)?;
         let highs_source = prepare_source(paths, config, cancel)?;
         extend_backend_interfaces(
             &mut allowed_backends,
@@ -253,59 +259,69 @@ impl Environment {
         json!({"python": self.python, "uv": self.uv, "packages": packages})
     }
 
-    pub(crate) async fn prepare_python(&self, client: &Client) -> Result<()> {
-        self.probe_command_until(
-            client,
-            &self.uv,
+    pub fn backend_policy_advisory(&self) -> bool {
+        // Python wheels can expose bundled engines through importable native extensions.
+        cfg!(target_os = "macos") || self.online || self.wheelhouse.is_some()
+    }
+
+    pub(crate) async fn prepare_python(&self) -> Result<()> {
+        let Some(catalog) = &self.wheelhouse else {
+            return Ok(());
+        };
+        self.run_uv(
             &[
                 "venv",
                 "--quiet",
                 "--offline",
                 "--python",
                 &string(&self.base_python)?,
-                ".venv",
+                self.environment["VIRTUAL_ENV"].as_str(),
             ],
-            true,
-            30_000,
+            Duration::from_secs(30),
         )
         .await
         .context("create adaptive Python environment")?;
 
-        if let Some(catalog) = &self.wheelhouse
-            && !catalog.wheels.is_empty()
-        {
-            let paths = catalog
-                .wheels
-                .iter()
-                .map(|wheel| string(&catalog.path.join(&wheel.file)))
-                .collect::<Result<Vec<_>>>()?;
-            // The frozen catalog already includes dependencies. Installing exact
-            // wheel paths without resolving dependencies also excludes direct URLs.
-            let args: Vec<_> = [
-                "pip",
-                "install",
-                "--quiet",
-                "--no-cache",
-                "--offline",
-                "--no-index",
-                "--no-deps",
-            ]
-            .into_iter()
-            .chain(paths.iter().map(String::as_str))
-            .collect();
-            self.probe_command_until(client, &self.uv, &args, true, 120_000)
-                .await
-                .context("install approved Python tools")?;
-            self.probe_command_until(
-                client,
-                &self.uv,
-                &["pip", "check", "--quiet", "--offline"],
-                true,
-                30_000,
-            )
+        let paths = catalog
+            .wheels
+            .iter()
+            .map(|wheel| string(&catalog.path.join(&wheel.file)))
+            .collect::<Result<Vec<_>>>()?;
+        // The lock already includes transitive dependencies. uv receives only verified wheels.
+        let args: Vec<_> = [
+            "pip",
+            "install",
+            "--quiet",
+            "--no-cache",
+            "--offline",
+            "--no-index",
+            "--no-deps",
+            "--no-build",
+        ]
+        .into_iter()
+        .chain(paths.iter().map(String::as_str))
+        .collect();
+        self.run_uv(&args, Duration::from_secs(120))
             .await
-            .context("check approved Python dependencies")?;
-        }
+            .context("install locked Adaptive Python packages")?;
+        self.run_uv(
+            &["pip", "check", "--quiet", "--offline"],
+            Duration::from_secs(30),
+        )
+        .await
+        .context("check locked Adaptive Python dependencies")?;
+        Ok(())
+    }
+
+    async fn run_uv(&self, args: &[&str], timeout: Duration) -> Result<()> {
+        let mut command = Command::new(&self.uv);
+        command
+            .args(args)
+            .current_dir(&self.cwd)
+            .env_clear()
+            .envs(&self.environment);
+        let (status, _, stderr) = capture(command, timeout).await?;
+        anyhow::ensure!(status.success(), "uv exited with {status}: {stderr}");
         Ok(())
     }
 
@@ -458,6 +474,7 @@ impl Environment {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn probe_command_until(
         &self,
         client: &Client,
@@ -738,6 +755,20 @@ fn extend_backend_interfaces(
             if wheel.name == "highspy" {
                 add_interface("highs", format!("python:highspy ({})", wheel.version()));
             }
+            for (name, package, interface) in PYTHON_BACKENDS {
+                if wheel.name == package
+                    && config
+                        .settings
+                        .adaptive
+                        .backends
+                        .allows(name, config.settings.solver.backend)
+                {
+                    add_interface(
+                        name,
+                        format!("python:{interface} ({package} {})", wheel.version()),
+                    );
+                }
+            }
         }
     }
     if has_highs_source
@@ -777,27 +808,24 @@ fn set_solver_library_access(
 fn install_wheelhouse(
     config: &SolveConfig,
     tools: &Path,
-    environment: &mut BTreeMap<String, String>,
     cancel: &CancellationToken,
 ) -> Result<Option<Wheelhouse>> {
-    if config.settings.adaptive.network == NetworkPolicy::Off {
-        environment.insert("PIP_NO_INDEX".into(), "1".into());
-        environment.insert("UV_OFFLINE".into(), "1".into());
-        environment.insert("UV_NO_INDEX".into(), "1".into());
-    }
     if crate::bootstrap::using_fixtures() {
         return Ok(None);
     }
     let candidate = dependencies::root()?.join("wheelhouse");
     let wheelhouse = tools.join("wheelhouse");
+    let allow_highs = config
+        .settings
+        .adaptive
+        .backends
+        .allows("highs", config.settings.solver.backend);
     let (hash, wheels) = crate::package::freeze(
         &candidate,
         &wheelhouse,
-        &config.settings.adaptive.backends,
-        config.settings.solver.backend,
+        crate::package::locked_wheels(allow_highs)?,
         cancel,
     )?;
-    environment.insert("PIP_FIND_LINKS".into(), string(&wheelhouse)?);
     Ok(Some(Wheelhouse {
         path: wheelhouse,
         hash,
