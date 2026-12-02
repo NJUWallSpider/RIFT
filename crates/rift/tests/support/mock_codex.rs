@@ -64,6 +64,25 @@ fn serve(
                 json!({"id":id,"result":{"userAgent":"rift-test"}}),
             )?,
             "initialized" => {}
+            "command/exec" if observer => {
+                ensure!(
+                    params["permissionProfile"] == "rift-observer"
+                        && params["command"][0] == "/usr/bin/tail",
+                    "observer must read log excerpts in its own sandbox"
+                );
+                let path = params["command"][3].as_str().context("observer log path")?;
+                let text = if path.ends_with("/baseline.log") {
+                    "Baseline log fixture"
+                } else if path.ends_with("/adaptive/transcript.jsonl") {
+                    "Adaptive log fixture"
+                } else {
+                    anyhow::bail!("unexpected observer log path {path}");
+                };
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"exitCode":0,"stdout":text,"stderr":""}}),
+                )?;
+            }
             "command/exec" => send(
                 &mut output,
                 json!({"id":id,"result":{"exitCode":0,"stdout":"","stderr":""}}),
@@ -152,6 +171,12 @@ fn serve(
                             && readable["events"].is_string()
                             && readable["status"].is_string(),
                         "observer update missing readable_paths: {update_json}"
+                    );
+                    let excerpts = &update_json["log_excerpts"];
+                    ensure!(
+                        excerpts["baseline_log"]["text"] == "Baseline log fixture"
+                            && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture",
+                        "observer update missing log excerpts: {update_json}"
                     );
                     if scenario != "observer_silent" {
                         send(

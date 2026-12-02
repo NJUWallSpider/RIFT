@@ -22,12 +22,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{io::AsyncWriteExt, sync::watch};
+use tokio::{io::AsyncWriteExt, process::Command, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 const PROMPT: &str = include_str!("../../../../prompts/observer.md");
 const UPDATE: &str = include_str!("../../../../prompts/observer-update.md");
 const PROFILE: &str = "rift-observer";
+const LOG_BYTES: u32 = 4096;
 const DISABLED_FEATURES: &[&str] = &[
     "apps",
     "plugins",
@@ -91,6 +92,16 @@ impl Observer {
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
         while self.running() {
+            let excerpts = match &conversation {
+                Some(active) => tokio::select! {
+                    _ = self.cancel.cancelled() => break,
+                    excerpts = log_excerpts(&active.client, &self.paths) => excerpts,
+                },
+                None => Value::Null,
+            };
+            if !self.running() {
+                break;
+            }
             let snapshot = self.snapshots.borrow().clone();
             let signature = Signature::from(&snapshot);
             let context = json!({
@@ -104,6 +115,7 @@ impl Observer {
                     "adaptive_workspace": self.paths.workspace,
                     "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
                 },
+                "log_excerpts": excerpts,
                 "snapshot": snapshot,
                 "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
             });
@@ -204,39 +216,8 @@ impl Observer {
     async fn start(&self) -> Result<Conversation> {
         let cwd = self.paths.observer.join("work");
         tokio::fs::create_dir_all(&cwd).await?;
-        let access = filesystem_access(
-            &self.paths,
-            &self.install.home,
-            #[cfg(target_os = "linux")]
-            self.install.executable(),
-            &cwd,
-            #[cfg(target_os = "linux")]
-            &self.cancel,
-        )?;
-        let filesystem = inline(&access)?;
-        let env = inline(&BTreeMap::from([
-            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-            ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
-        ]))?;
-        let mut command = self.install.command();
-        for config in [
-            format!("default_permissions={PROFILE:?}"),
-            format!("permissions.{PROFILE}={{filesystem={filesystem},network={{enabled=false}}}}"),
-            "approval_policy=\"never\"".into(),
-            format!("shell_environment_policy={{inherit=\"none\",set={env}}}"),
-            "allow_login_shell=false".into(),
-            "project_doc_max_bytes=0".into(),
-            "web_search=\"disabled\"".into(),
-            "mcp_servers={}".into(),
-        ] {
-            command.arg("-c").arg(config);
-        }
-        for feature in DISABLED_FEATURES {
-            command.arg("-c").arg(format!("features.{feature}=false"));
-        }
-        command.arg("app-server").current_dir(&cwd);
         let client = Client::start(
-            command,
+            observer_command(&self.paths, &self.install, &cwd, &self.cancel)?,
             &self.paths.observer.join("transcript.jsonl"),
             &self.paths.observer.join("stderr.log"),
             &self.resources,
@@ -322,6 +303,82 @@ impl Observer {
     }
 }
 
+fn observer_command(
+    paths: &SessionPaths,
+    install: &Installation,
+    cwd: &Path,
+    _cancel: &CancellationToken,
+) -> Result<Command> {
+    let access = filesystem_access(
+        paths,
+        &install.home,
+        #[cfg(target_os = "linux")]
+        install.executable(),
+        cwd,
+        #[cfg(target_os = "linux")]
+        _cancel,
+    )?;
+    let filesystem = inline(&access)?;
+    let env = inline(&BTreeMap::from([
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
+    ]))?;
+    let mut command = install.command();
+    for config in [
+        format!("default_permissions={PROFILE:?}"),
+        format!("permissions.{PROFILE}={{filesystem={filesystem},network={{enabled=false}}}}"),
+        "approval_policy=\"never\"".into(),
+        format!("shell_environment_policy={{inherit=\"none\",set={env}}}"),
+        "allow_login_shell=false".into(),
+        "project_doc_max_bytes=0".into(),
+        "web_search=\"disabled\"".into(),
+        "mcp_servers={}".into(),
+    ] {
+        command.arg("-c").arg(config);
+    }
+    for feature in DISABLED_FEATURES {
+        command.arg("-c").arg(format!("features.{feature}=false"));
+    }
+    command.arg("app-server").current_dir(cwd);
+    Ok(command)
+}
+
+async fn log_excerpts(client: &Client, paths: &SessionPaths) -> Value {
+    let cwd = paths.observer.join("work");
+    let baseline = paths.input.join("baseline.log");
+    let adaptive = paths.adaptive.join("transcript.jsonl");
+    let (baseline, adaptive) = tokio::join!(
+        read_log(client, &cwd, &baseline),
+        read_log(client, &cwd, &adaptive)
+    );
+    json!({"baseline_log": baseline, "adaptive_transcript": adaptive})
+}
+
+async fn read_log(client: &Client, cwd: &Path, path: &Path) -> Value {
+    match client
+        .request_with_timeout(
+            "command/exec",
+            json!({
+                "command": ["/usr/bin/tail", "-c", LOG_BYTES.to_string(), path],
+                "cwd": cwd, "permissionProfile": PROFILE,
+                "env": {"PATH": "/usr/bin:/bin"}, "timeoutMs": 3000, "outputBytesCap": LOG_BYTES,
+            }),
+            Duration::from_secs(5),
+        )
+        .await
+    {
+        Ok(result) if result["exitCode"] == 0 => json!({
+            "exit_code": 0,
+            "text": result["stdout"],
+        }),
+        Ok(result) => json!({
+            "exit_code": result["exitCode"],
+            "error": result["stderr"],
+        }),
+        Err(error) => json!({"error": error.to_string()}),
+    }
+}
+
 struct Conversation {
     client: Client,
     thread: String,
@@ -404,8 +461,6 @@ async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
             break;
         }
     }
-    // In the pinned version UnifiedExec is a shell backend. Empty environments
-    // remove its entire tool family, including filesystem tools such as apply_patch.
     for &required in DISABLED_FEATURES {
         if !disabled.contains(required) {
             bail!("could not confirm observer feature {required} was disabled");
@@ -554,6 +609,60 @@ fn filesystem_access(
 mod tests {
     use super::*;
     use rift_core::SessionId;
+
+    #[tokio::test]
+    #[ignore = "requires the pinned real Codex binary and OS sandbox support"]
+    async fn real_observer_reads_session_logs_and_workspace() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let id = SessionId(uuid::Uuid::new_v4());
+        let paths = SessionPaths::create(temp.path(), id, false)?;
+        let cwd = paths.observer.join("work");
+        std::fs::create_dir_all(&cwd)?;
+        let baseline = paths.input.join("baseline.log");
+        let workspace = paths.workspace.join("progress.txt");
+        std::fs::write(&baseline, "Baseline fixture\n")?;
+        std::fs::write(
+            paths.adaptive.join("transcript.jsonl"),
+            "Adaptive fixture\n",
+        )?;
+        std::fs::write(&workspace, "Workspace fixture\n")?;
+        let install = Installation::locate_in(temp.path().join("codex-home")).await?;
+        let private = install.home.join("private-fixture.txt");
+        std::fs::write(&private, "Private fixture\n")?;
+        let cancel = CancellationToken::new();
+        let resources = Resources::prepare(id, 1, &cancel);
+        let client = Client::start(
+            observer_command(&paths, &install, &cwd, &cancel)?,
+            &paths.observer.join("transcript.jsonl"),
+            &paths.observer.join("stderr.log"),
+            &resources,
+            Role::Observer,
+        )
+        .await?;
+        client.initialize().await?;
+        let excerpts = log_excerpts(&client, &paths).await;
+        let workspace = read_log(&client, &cwd, &workspace).await;
+        let denied = read_log(&client, &cwd, &private).await;
+        client.stop().await?;
+        assert_eq!(
+            excerpts["baseline_log"],
+            json!({"exit_code": 0, "text": "Baseline fixture\n"})
+        );
+        assert_eq!(
+            excerpts["adaptive_transcript"],
+            json!({"exit_code": 0, "text": "Adaptive fixture\n"})
+        );
+        assert_eq!(
+            workspace,
+            json!({"exit_code": 0, "text": "Workspace fixture\n"})
+        );
+        assert!(
+            denied["exit_code"].as_i64().is_some_and(|code| code != 0),
+            "{denied}"
+        );
+        assert!(denied.get("text").is_none(), "{denied}");
+        Ok(())
+    }
 
     #[test]
     fn observer_sandbox_is_strictly_readonly_across_session_paths() -> Result<()> {
