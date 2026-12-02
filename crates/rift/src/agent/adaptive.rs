@@ -1,6 +1,6 @@
 use super::{
     auth::Installation,
-    codex::{Client, RpcError},
+    codex::{Client, Notification, RpcError},
     environment::{Environment, PROFILE},
 };
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     },
     session::SessionPaths,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     controller::AdaptiveFeedback,
     event::{AgentKind, Event, Lane, LaneExit, LaneExitKind, TokenUsage},
@@ -29,6 +29,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
+const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
 const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
@@ -43,7 +44,7 @@ pub struct Adaptive {
     pub sink: EventSink,
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub feedback: watch::Receiver<Option<AdaptiveFeedback>>,
-    pub cancel: CancellationToken,
+    pub stop: CancellationToken,
     pub resources: Arc<Resources>,
 }
 
@@ -74,7 +75,7 @@ impl Adaptive {
     }
 
     async fn run_session(&mut self) -> Result<LaneExitKind> {
-        if self.cancel.is_cancelled() {
+        if self.stop.is_cancelled() {
             return Ok(LaneExitKind::Cancelled);
         }
         let command = self.environment.command(&self.install)?;
@@ -93,7 +94,7 @@ impl Adaptive {
                 cleanup?;
                 Ok(kind)
             }
-            Err(_) if self.cancel.is_cancelled() => Ok(LaneExitKind::Cancelled),
+            Err(_) if self.stop.is_cancelled() => Ok(LaneExitKind::Cancelled),
             Err(error) => Err(error),
         }
     }
@@ -118,18 +119,21 @@ impl Adaptive {
                     "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
+            let context_path = self.write_context_files()?;
             client
                 .request(
                     "thread/start",
                     json!({
                         "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
                         "model": self.config.settings.adaptive.model, "ephemeral": false,
+                        "config": {"model_reasoning_effort": self.config.settings.adaptive.effort},
+                        "developerInstructions": self.initial_prompt(&context_path),
                     }),
                 )
                 .await
         };
         let thread = tokio::select! {
-            _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
+            _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
             response = prepared => response?,
         };
         let thread_id = id(&thread, "thread")?;
@@ -142,21 +146,35 @@ impl Adaptive {
                 model: model.into(),
             })
             .await?;
-        let context_path = self.write_context_files()?;
-        let turn = tokio::select! {
-            _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
-            response = client.request("turn/start", json!({
-                "threadId": thread_id, "input": text_input(self.initial_prompt(&context_path)), "permissions": PROFILE,
-                "effort": self.config.settings.adaptive.effort,
-            })) => response?,
-        };
-        let turn_id = id(&turn, "turn")?;
-        let mut finished = false;
+        let mut active_turn = None::<String>;
         let result = async {
+            let goal = tokio::select! {
+                biased;
+                _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
+                response = client.request("thread/goal/set", json!({
+                    "threadId": thread_id, "objective": GOAL.trim(), "status": "active", "origin": "user",
+                })) => response?,
+            };
+            ensure!(goal["goal"]["status"] == "active", "Codex did not activate the Adaptive goal");
+            let mut pending_feedback = None;
             loop {
+                if let (Some(turn), Some(feedback)) = (active_turn.as_deref(), pending_feedback.as_ref()) {
+                    let response = tokio::select! {
+                        biased;
+                        _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
+                        response = client.request("turn/steer", json!({
+                            "threadId": thread_id, "expectedTurnId": turn, "input": feedback,
+                        })) => response,
+                    };
+                    match response {
+                        Ok(_) => pending_feedback = None,
+                        Err(error) if turn_changed(&error) => active_turn = None,
+                        Err(error) => return Err(error),
+                    }
+                }
                 tokio::select! {
                     biased;
-                    _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
+                    _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
                     changed = self.feedback.changed() => {
                         changed?;
                         let feedback = self.feedback.borrow_and_update().clone();
@@ -175,53 +193,69 @@ impl Adaptive {
                                     "snapshot": snapshot,
                                 }),
                             );
-                            let response = tokio::select! {
-                                _ = self.cancel.cancelled() => return Ok(LaneExitKind::Cancelled),
-                                response = client.request("turn/steer", json!({
-                                    "threadId":thread_id, "expectedTurnId":turn_id, "input":text_input(prompt),
-                                })) => response,
-                            };
-                            if let Err(error) = response && !turn_changed(&error) {
-                                return Err(error);
-                            }
+                            pending_feedback = Some(text_input(prompt));
                         }
                     }
-                    notification = client.next() => {
-                        let notification = notification?;
-                        let params = notification.params;
-                        if params["threadId"].as_str().is_some_and(|id| id != thread_id) {
-                            continue;
-                        }
-                        match notification.method.as_str() {
-                            "thread/tokenUsage/updated" => {
-                                let usage = token_usage(&params)?;
-                                self.sink.event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage }).await?;
-                            }
-                            "turn/completed" if params["turn"]["id"].as_str() == Some(turn_id) => {
-                                finished = true;
-                                if self.cancel.is_cancelled() || self.sink.clock.expired() {
-                                    return Ok(LaneExitKind::Cancelled);
-                                }
-                                if params["turn"]["status"] == "completed" {
-                                    return Ok(LaneExitKind::Completed);
-                                }
-                                bail!("Codex turn failed with status {}", params["turn"]["status"]);
-                            }
-                            _ => {}
-                        }
-                    }
+                    notification = client.next() => self.handle_notification(thread_id, &mut active_turn, notification?).await?,
                 }
             }
         }
         .await;
-        if !finished {
+        // Stop native continuation before interrupting any running turn.
+        let _ = client
+            .request_with_timeout(
+                "thread/goal/set",
+                json!({"threadId": thread_id, "status": "paused", "origin": "automatic"}),
+                Duration::from_millis(400),
+            )
+            .await;
+        while let Some(notification) = client.try_next() {
+            let _ = self
+                .handle_notification(thread_id, &mut active_turn, notification)
+                .await;
+        }
+        if let Some(turn) = &active_turn {
             let _ = tokio::time::timeout(
                 Duration::from_millis(400),
-                client.interrupt(thread_id, turn_id),
+                client.interrupt(thread_id, turn),
             )
             .await;
         }
         result
+    }
+
+    async fn handle_notification(
+        &self,
+        thread: &str,
+        active_turn: &mut Option<String>,
+        notification: Notification,
+    ) -> Result<()> {
+        let params = notification.params;
+        if params["threadId"].as_str().is_some_and(|id| id != thread) {
+            return Ok(());
+        }
+        match notification.method.as_str() {
+            "turn/started" => *active_turn = Some(id(&params, "turn")?.into()),
+            "thread/tokenUsage/updated" => {
+                let usage = token_usage(&params)?;
+                self.sink
+                    .event(Event::TokenUsageUpdated {
+                        agent: AgentKind::Adaptive,
+                        usage,
+                    })
+                    .await?;
+            }
+            "turn/completed" => {
+                if active_turn.as_deref() == Some(id(&params, "turn")?) {
+                    *active_turn = None;
+                }
+                if params["turn"]["status"] == "failed" {
+                    bail!("Codex turn failed: {}", params["turn"]["error"]);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn write_context_files(&self) -> Result<PathBuf> {
@@ -293,6 +327,7 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
     let mut hash = blake3::Hasher::new();
     for (file, prompt) in [
         ("adaptive.md", ADAPTIVE),
+        ("adaptive-goal.md", GOAL),
         ("environment.md", ENVIRONMENT),
         ("highs-source.md", HIGHS_SOURCE),
         ("context.md", CONTEXT),

@@ -55,6 +55,8 @@ fn serve(
     let observer = !environment.contains_key("RIFT_REPORT_SOCKET")
         && !environment.contains_key("RIFT_REPORT_MAILBOX");
     let mut report: Option<PathBuf> = None;
+    let mut adaptive_instructions = None;
+    let mut adaptive_turn = None;
     for line in io::stdin().lock().lines() {
         let request: Value = serde_json::from_str(&line?)?;
         let Some(method) = request["method"].as_str() else {
@@ -106,6 +108,7 @@ fn serve(
                 let data: Vec<_> = [
                     "apps",
                     "plugins",
+                    "goals",
                     "hooks",
                     "multi_agent",
                     "multi_agent_v2",
@@ -135,6 +138,21 @@ fn serve(
                         params["dynamicTools"] == json!([]),
                         "observer thread has dynamic tools"
                     );
+                } else {
+                    adaptive_instructions = Some(
+                        params["developerInstructions"]
+                            .as_str()
+                            .context("Adaptive instructions")?
+                            .to_owned(),
+                    );
+                    ensure!(
+                        params["permissions"] == "rift-session",
+                        "Adaptive permissions"
+                    );
+                    ensure!(
+                        params["config"]["model_reasoning_effort"].is_string(),
+                        "Adaptive effort"
+                    );
                 }
                 let model = if observer {
                     "fixture-observer-mini"
@@ -147,72 +165,105 @@ fn serve(
                 )?;
             }
             "turn/start" => {
+                ensure!(observer, "Adaptive turns must be started by Codex Goal");
                 turns += 1;
                 let turn = format!("turn-{turns}");
                 send(&mut output, json!({"id":id,"result":{"turn":{"id":turn}}}))?;
-                if observer {
+                ensure!(
+                    params["permissions"] == "rift-observer",
+                    "observer must have a separate profile"
+                );
+                let prompt = params["input"][0]["text"]
+                    .as_str()
+                    .context("observer prompt")?;
+                if turns == 1 {
                     ensure!(
-                        params["permissions"] == "rift-observer",
-                        "observer must have a separate profile"
+                        prompt.contains("RIFT · 求解观察者"),
+                        "first observer turn must include observer.md"
                     );
-                    let prompt = params["input"][0]["text"]
-                        .as_str()
-                        .context("observer prompt")?;
-                    if turns == 1 {
-                        ensure!(
-                            prompt.contains("RIFT · 求解观察者"),
-                            "first observer turn must include observer.md"
-                        );
-                    } else {
-                        ensure!(
-                            !prompt.contains("RIFT · 求解观察者"),
-                            "subsequent observer turns should only send observer-update.md"
-                        );
-                    }
-                    let update_json = extract_fenced_json(prompt)?;
-                    let readable = &update_json["readable_paths"];
+                } else {
                     ensure!(
-                        readable["baseline_log"].is_string()
-                            && readable["adaptive_workspace"].is_string()
-                            && readable["adaptive_transcript"].is_string()
-                            && readable["events"].is_string()
-                            && readable["status"].is_string(),
-                        "observer update missing readable_paths: {update_json}"
+                        !prompt.contains("RIFT · 求解观察者"),
+                        "subsequent observer turns should only send observer-update.md"
                     );
-                    let excerpts = &update_json["log_excerpts"];
-                    ensure!(
-                        excerpts["baseline_log"]["text"] == "Baseline log fixture"
-                            && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture",
-                        "observer update missing log excerpts: {update_json}"
-                    );
-                    if scenario != "observer_silent" {
-                        send(
-                            &mut output,
-                            json!({"method":"item/completed","params":{
-                                "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
-                            }}),
-                        )?;
-                    }
+                }
+                let update_json = extract_fenced_json(prompt)?;
+                let readable = &update_json["readable_paths"];
+                ensure!(
+                    readable["baseline_log"].is_string()
+                        && readable["adaptive_workspace"].is_string()
+                        && readable["adaptive_transcript"].is_string()
+                        && readable["events"].is_string()
+                        && readable["status"].is_string(),
+                    "observer update missing readable_paths: {update_json}"
+                );
+                let excerpts = &update_json["log_excerpts"];
+                ensure!(
+                    excerpts["baseline_log"]["text"] == "Baseline log fixture"
+                        && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture",
+                    "observer update missing log excerpts: {update_json}"
+                );
+                if scenario != "observer_silent" {
                     send(
                         &mut output,
-                        json!({"method":"thread/tokenUsage/updated","params":{
-                            "threadId":"test-thread","turnId":turn,"tokenUsage":{
-                                "total":{"inputTokens":9,"cachedInputTokens":0,"outputTokens":4,"reasoningOutputTokens":1}
-                            }
+                        json!({"method":"item/completed","params":{
+                            "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
                         }}),
                     )?;
-                    send(
-                        &mut output,
-                        json!({"method":"turn/completed","params":{
-                            "threadId":"test-thread","turn":{"id":turn,"status":"completed"}
-                        }}),
-                    )?;
-                } else if turns == 1
-                    && matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded")
-                {
-                    let prompt = params["input"][0]["text"]
-                        .as_str()
-                        .context("initial prompt")?;
+                }
+                send(
+                    &mut output,
+                    json!({"method":"thread/tokenUsage/updated","params":{
+                        "threadId":"test-thread","turnId":turn,"tokenUsage":{
+                            "total":{"inputTokens":9,"cachedInputTokens":0,"outputTokens":4,"reasoningOutputTokens":1}
+                        }
+                    }}),
+                )?;
+                send(
+                    &mut output,
+                    json!({"method":"turn/completed","params":{
+                        "threadId":"test-thread","turn":{"id":turn,"status":"completed"}
+                    }}),
+                )?;
+            }
+            "thread/goal/set" => {
+                ensure!(
+                    !observer && params["threadId"] == "test-thread",
+                    "unexpected goal thread"
+                );
+                let status = params["status"].as_str().context("goal status")?;
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"goal":{
+                        "threadId":"test-thread","status":status,"tokenBudget":null
+                    }}}),
+                )?;
+                if status == "paused" {
+                    ensure!(params["origin"] == "automatic", "goal pause origin");
+                    continue;
+                }
+                ensure!(
+                    status == "active"
+                        && params["origin"] == "user"
+                        && params["objective"]
+                            .as_str()
+                            .is_some_and(|goal| goal.contains("Controller"))
+                        && params.get("tokenBudget").is_none(),
+                    "unexpected goal request: {params}"
+                );
+                if scenario == "disconnect" {
+                    return Ok(());
+                }
+                goal_turn(&mut output, "turn-1", "inProgress")?;
+                adaptive_turn = Some("turn-1");
+                if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
+                    let prompt = adaptive_instructions.as_deref().context("initial prompt")?;
+                    if scenario == "cooperate" {
+                        goal_turn(&mut output, "turn-1", "completed")?;
+                        goal_turn(&mut output, "turn-2", "inProgress")?;
+                        adaptive_turn = Some("turn-2");
+                    }
+                    let turn = adaptive_turn.unwrap();
                     let context_path = extract_context_path(prompt)?;
                     let context_md = std::fs::read_to_string(&context_path)
                         .with_context(|| format!("read {context_path}"))?;
@@ -282,26 +333,34 @@ fn serve(
                             false,
                         )?;
                     }
-                } else if scenario == "disconnect" {
-                    return Ok(());
-                } else {
-                    let error = (scenario == "turn_failure")
-                        .then(|| json!({"codexErrorInfo":"serverOverloaded","retryAfterMs":1}));
-                    let status = if error.is_some() {
+                    if scenario == "steer" {
+                        goal_turn(&mut output, "turn-1", "completed")?;
+                        goal_turn(&mut output, "turn-2", "inProgress")?;
+                        adaptive_turn = Some("turn-2");
+                    }
+                } else if scenario != "await_stop" {
+                    let status = if scenario == "turn_failure" {
                         "failed"
                     } else {
                         "completed"
                     };
-                    send(
-                        &mut output,
-                        json!({"method":"turn/completed","params":{
-                            "threadId":"test-thread","turn":{"id":turn,"status":status,"error":error}
-                        }}),
-                    )?;
+                    goal_turn(&mut output, "turn-1", status)?;
+                    adaptive_turn = None;
                 }
             }
             "turn/steer" => {
                 ensure!(scenario == "steer", "unexpected steering request");
+                if params["expectedTurnId"].as_str() != adaptive_turn {
+                    send(
+                        &mut output,
+                        json!({"id":id,"error":{"code":-32600,"message":"turn ID mismatch"}}),
+                    )?;
+                    continue;
+                }
+                ensure!(
+                    params["expectedTurnId"] == "turn-2",
+                    "feedback must reach the continuation turn"
+                );
                 let prompt = params["input"][0]["text"]
                     .as_str()
                     .context("steering prompt")?;
@@ -324,11 +383,33 @@ fn serve(
                     true,
                 )?;
             }
-            "turn/interrupt" => send(&mut output, json!({"id":id,"result":{}}))?,
+            "turn/interrupt" => {
+                if !observer {
+                    ensure!(
+                        params["turnId"].as_str() == adaptive_turn,
+                        "wrong Adaptive turn interrupted"
+                    );
+                }
+                send(&mut output, json!({"id":id,"result":{}}))?;
+            }
             _ => bail!("unexpected mock Codex method {method}"),
         }
     }
     Ok(())
+}
+
+fn goal_turn(output: &mut impl Write, turn: &str, status: &str) -> Result<()> {
+    let method = if status == "inProgress" {
+        "turn/started"
+    } else {
+        "turn/completed"
+    };
+    send(
+        output,
+        json!({"method":method,"params":{
+            "threadId":"test-thread","turn":{"id":turn,"status":status}
+        }}),
+    )
 }
 
 fn extract_context_path(prompt: &str) -> Result<String> {

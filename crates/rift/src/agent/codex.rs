@@ -160,6 +160,10 @@ impl Client {
             .context("Codex App Server closed its notifications")
     }
 
+    pub fn try_next(&mut self) -> Option<Notification> {
+        self.notifications.try_recv().ok()
+    }
+
     pub async fn interrupt(&self, thread: &str, turn: &str) -> Result<()> {
         self.request(
             "turn/interrupt",
@@ -248,6 +252,7 @@ async fn read_app_server(
                 method,
                 "turn/started"
                     | "turn/completed"
+                    | "thread/goal/updated"
                     | "item/started"
                     | "item/completed"
                     | "item/agentMessage/delta"
@@ -262,7 +267,7 @@ async fn read_app_server(
                 if final_message
                     || matches!(
                         method,
-                        "turn/completed" | "error" | "thread/tokenUsage/updated"
+                        "turn/started" | "turn/completed" | "error" | "thread/tokenUsage/updated"
                     )
                 {
                     let _ = notifications.send(notification).await;

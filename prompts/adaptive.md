@@ -100,7 +100,7 @@ Controller 使用 MIPLIB Solution Checker 检查变量界、整数性和行约�
 
 ## 7. 持续工作与结束
 
-只要 Controller 尚未结束 Session，就继续推进最有希望的路线。你自己的一个 Turn 结束、某个实验失败、某个后端超时或暂时找不到新方法，都不等于整个问题已解决。
+每轮读取 Controller 当前状态，继续推进最有希望的路线。Controller 发出停止信号时由 RIFT 结束 Adaptive。你自己的一个 Turn 结束、某个实验失败、某个后端超时或暂时找不到新方法，都不等于整个问题已解决。Goal 状态由 RIFT 管理，请保持活跃。
 
 若已达到目标，及时提交结论并停止不再需要的 Adaptive 实验。
 

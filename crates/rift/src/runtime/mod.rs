@@ -182,27 +182,20 @@ pub async fn solve(
         let config = Arc::clone(&config);
         let paths = paths.clone();
         let resources = Arc::clone(&resources);
-        let cancel = cancel.clone();
+        let stop = cancel.child_token();
         let sink = sink.clone();
         let model = model.id;
         tasks.spawn(async move {
             let prepared = {
                 let paths = paths.clone();
                 let config = Arc::clone(&config);
-                let prepare_cancel = cancel.clone();
+                let prepare_stop = stop.clone();
                 tokio::task::spawn_blocking(move || {
-                    Environment::adaptive(
-                        &paths,
-                        &config,
-                        model,
-                        &socket_path,
-                        &uv,
-                        &prepare_cancel,
-                    )
+                    Environment::adaptive(&paths, &config, model, &socket_path, &uv, &prepare_stop)
                 })
                 .await
             };
-            if cancel.is_cancelled() {
+            if stop.is_cancelled() {
                 let _ = sink
                     .event(Event::LaneExited {
                         lane: Lane::Adaptive,
@@ -226,7 +219,7 @@ pub async fn solve(
                         sink,
                         snapshots: view,
                         feedback: feedback_view,
-                        cancel,
+                        stop,
                         resources,
                     }
                     .run()

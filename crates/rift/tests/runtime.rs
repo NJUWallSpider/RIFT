@@ -166,14 +166,18 @@ fn solves_frozen_input_and_persists_the_verified_result_and_events() {
 fn worker_status_and_audited_bounds_control_the_terminal_decision() {
     for (scenario, expected, exit) in [
         ("infeasible", TerminationReason::Infeasible, 0),
-        ("uncertain", TerminationReason::Exhausted, 0),
-        ("crash", TerminationReason::Exhausted, 0),
-        ("wide", TerminationReason::Exhausted, 0),
+        ("uncertain", TerminationReason::TimeLimit, 0),
+        ("crash", TerminationReason::TimeLimit, 0),
+        ("wide", TerminationReason::TimeLimit, 0),
         ("cross", TerminationReason::Inconsistent, 2),
         ("limit", TerminationReason::TimeLimit, 0),
     ] {
         let fixture = Fixture::new();
-        let limit = if scenario == "limit" { 0.7 } else { 5.0 };
+        let limit = if expected == TerminationReason::TimeLimit {
+            0.7
+        } else {
+            5.0
+        };
         let solved = checked(
             fixture
                 .solve(scenario, limit, true, "json")
@@ -273,8 +277,11 @@ fn configuration_file_is_overridden_by_explicit_flags() {
 #[test]
 fn cancellation_reaps_the_worker_and_its_descendant() {
     let fixture = Fixture::new();
+    let trace = fixture.temp.path().join("codex.trace");
     let mut child = fixture
         .solve("sleep", 15.0, true, "json")
+        .env("RIFT_TEST_CODEX_SCENARIO", "await_stop")
+        .env("RIFT_TEST_CODEX_TRACE", &trace)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -288,13 +295,15 @@ fn cancellation_reaps_the_worker_and_its_descendant() {
         if let Some(root) = root
             && let Ok(pid) = fs::read_to_string(root.path().join("baseline/descendant.pid"))
             && let Ok(pid) = pid.parse::<i32>()
+            && fs::read_to_string(root.path().join("adaptive/transcript.jsonl"))
+                .is_ok_and(|text| text.contains("turn/started"))
         {
             break pid;
         }
         if Instant::now() >= until {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("mock worker did not start its descendant");
+            panic!("mock worker or Adaptive goal did not start");
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -302,6 +311,15 @@ fn cancellation_reaps_the_worker_and_its_descendant() {
     kill_process(Pid::from_raw(child.id() as i32).unwrap(), Signal::INT).unwrap();
     let solved = checked(child.wait_with_output().unwrap(), 130);
     assert_eq!(solved.status, TerminationReason::Cancelled);
+    assert_eq!(
+        solved.adaptive.native_exit.unwrap().kind,
+        rift_core::event::LaneExitKind::Cancelled
+    );
+    assert!(
+        fs::read_to_string(trace)
+            .unwrap()
+            .contains("thread/goal/set\nthread/goal/set\nturn/interrupt")
+    );
     assert!(
         wait_for_exit(descendant),
         "descendant {descendant} survived cancellation"
@@ -341,11 +359,19 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
     assert_eq!(result.primal_source, Some(Lane::Adaptive));
     assert_eq!(result.dual_source, Some(Lane::Baseline));
     assert_eq!(result.statistics.adaptive_tokens, 34);
-    assert!(
-        fs::read_to_string(trace)
-            .unwrap()
-            .contains("turn/interrupt")
-    );
+    let calls = fs::read_to_string(trace).unwrap();
+    assert!(calls.contains("thread/goal/set\nthread/goal/set\nturn/interrupt"));
+    assert!(!calls.contains("turn/start"));
+    let transcript = fs::read_to_string(fixture.root().join("adaptive/transcript.jsonl")).unwrap();
+    let starts: Vec<_> = transcript
+        .lines()
+        .filter_map(|line| {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            (event["method"] == "turn/started")
+                .then(|| event["params"]["turn"]["id"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(starts, ["turn-1", "turn-2"]);
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture.root().join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["adaptive"]["model"], "fixture-model");
@@ -436,11 +462,11 @@ fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
 }
 
 #[test]
-fn adaptive_exits_after_its_only_turn_while_baseline_keeps_solving() {
+fn controller_stops_adaptive_at_deadline_even_if_a_goal_turn_has_already_ended() {
     use rift_core::event::{Lane, LaneExitKind};
 
     for (scenario, expected_exit) in [
-        ("completed", LaneExitKind::Completed),
+        ("completed", LaneExitKind::Cancelled),
         ("turn_failure", LaneExitKind::Failed),
         ("disconnect", LaneExitKind::Failed),
     ] {
@@ -459,11 +485,24 @@ fn adaptive_exits_after_its_only_turn_while_baseline_keeps_solving() {
         assert_eq!(result.primal_source, Some(Lane::Baseline), "{scenario}");
         assert_eq!(result.adaptive.native_exit.unwrap().kind, expected_exit);
         let trace = fs::read_to_string(trace).unwrap();
-        assert_eq!(
-            trace.lines().filter(|line| *line == "turn/start").count(),
-            1,
+        assert!(
+            !trace.lines().any(|line| line == "turn/start"),
             "{scenario}"
         );
+        assert!(
+            trace.lines().any(|line| line == "thread/goal/set"),
+            "{scenario}"
+        );
+        if scenario == "completed" {
+            assert_eq!(
+                trace
+                    .lines()
+                    .filter(|line| *line == "thread/goal/set")
+                    .count(),
+                2
+            );
+            assert!(!trace.contains("turn/interrupt"));
+        }
     }
 }
 

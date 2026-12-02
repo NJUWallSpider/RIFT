@@ -32,6 +32,7 @@ const LOG_BYTES: u32 = 4096;
 const DISABLED_FEATURES: &[&str] = &[
     "apps",
     "plugins",
+    "goals",
     "hooks",
     "multi_agent",
     "multi_agent_v2",

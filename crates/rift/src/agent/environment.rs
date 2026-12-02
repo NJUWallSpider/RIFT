@@ -356,6 +356,7 @@ impl Environment {
             "project_doc_max_bytes=0".into(),
             "mcp_servers={}".into(),
             "features.apps=false".into(),
+            "features.goals=true".into(),
             "features.hooks=false".into(),
             "features.memories=false".into(),
             "features.multi_agent=false".into(),
