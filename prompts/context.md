@@ -1,6 +1,6 @@
 # RIFT Session Context
 
-RIFT generated the configuration and path manifest below when the session started. For live bounds and acceptance status, rely on the interface named in `status` and on Controller feedback.
+Relative paths start in your initial working directory, `workspace`, where you may write. Bare command names are on `PATH`. For live bounds and acceptance status, use `status.command` and Controller feedback.
 
 ```json
 {{context_json}}

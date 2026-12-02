@@ -270,23 +270,56 @@ fn serve(
                     let context_md = std::fs::read_to_string(&context_path)
                         .with_context(|| format!("read {context_path}"))?;
                     let context = extract_fenced_json(&context_md)?;
-                    for forbidden in ["cpu_threads", "remaining_seconds", "remaining_ms"] {
+                    for forbidden in [
+                        "schema_version",
+                        "cpu_threads",
+                        "remaining_seconds",
+                        "remaining_ms",
+                    ] {
                         ensure!(
                             context.get(forbidden).is_none(),
-                            "adaptive context unexpectedly exposed budget field {forbidden}"
+                            "unexpected adaptive context field {forbidden}"
                         );
                     }
-                    let python = &context["python_environment"];
+                    let root = cwd
+                        .parent()
+                        .and_then(Path::parent)
+                        .and_then(Path::to_str)
+                        .context("session directory")?;
                     ensure!(
-                        python["python"]
-                            .as_str()
-                            .is_some_and(|path| path.ends_with("/.venv/bin/python"))
-                            && python["uv"]
-                                .as_str()
-                                .is_some_and(|path| path.ends_with("/tools/bin/uv"))
+                        cwd.join("../../input/context.md").canonicalize()?
+                            == Path::new(&context_path)
+                            && context["workspace"] == "."
+                            && context["model"]["path"] == "../../input/model.mps"
+                            && context["baseline"]["log_path"] == "../../input/baseline.log"
+                            && context["status"]["snapshot_path"] == "../../input/status.json"
+                            && !context_md.contains(root),
+                        "expected workspace-relative paths in context.md"
+                    );
+                    let python = &context["python_environment"];
+                    let tools = context["allowed_tools"]
+                        .as_array()
+                        .context("allowed tools")?;
+                    ensure!(
+                        python["python"] == "../../tools/.venv/bin/python"
+                            && python["uv"] == "../../tools/bin/uv"
                             && python["packages"].is_object()
+                            && tools.iter().all(|tool| tool.as_str().is_some_and(|name| {
+                                !name.contains('/')
+                                    && !name.starts_with("python:")
+                                    && !matches!(name, "rift" | "python" | "uv" | "highs")
+                            }))
                             && context.get("wheelhouse_path").is_none(),
                         "expected the prepared Python environment in context.md"
+                    );
+                    let source = &context["highs_source"];
+                    ensure!(
+                        !context_md.contains("c_cpp_source:")
+                            && (source.is_null() || source["path"] == "highs-source")
+                            && context_md.matches("highs-source").count() <= 1
+                            && context["status"]["command"] == json!(["rift", "status", "--json"])
+                            && context["report"]["command_prefix"] == json!(["rift", "report"]),
+                        "expected one HiGHS source path and PATH-based Controller commands"
                     );
                     let path = PathBuf::from(
                         context["report"]["command_prefix"][0]

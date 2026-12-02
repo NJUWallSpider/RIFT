@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod linux;
 
 pub const PROFILE: &str = "rift-session";
+pub(super) const HIGHS_SOURCE_INTERFACE: &str = "c_cpp_source:workspace/highs-source";
 #[cfg(test)]
 const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
     8_000
@@ -41,6 +42,7 @@ const SOLVERS: [(&str, &str, &str, &str); 6] = [
 
 pub struct Environment {
     cwd: PathBuf,
+    #[cfg(test)]
     pub report: PathBuf,
     pub tools_root: PathBuf,
     pub allowed_backends: Vec<AllowedBackend>,
@@ -208,6 +210,7 @@ impl Environment {
         }
         Ok(Self {
             cwd: paths.workspace.clone(),
+            #[cfg(test)]
             report,
             tools_root: root,
             allowed_backends,
@@ -227,36 +230,31 @@ impl Environment {
     }
 
     pub fn allowed_tools(&self) -> Vec<String> {
-        let mut tools = vec![
-            self.report.display().to_string(),
-            self.uv.display().to_string(),
-            self.python.display().to_string(),
-        ];
-        if let Ok(entries) = fs::read_dir(self.tools_root.join("bin")) {
-            let mut names: Vec<_> = entries
-                .filter_map(Result::ok)
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| name != "rift" && name != "uv")
-                .collect();
-            names.sort();
-            tools.extend(names);
-        }
-        if let Some(catalog) = &self.wheelhouse {
-            for wheel in &catalog.wheels {
-                tools.push(format!("python:{}", wheel.name));
-            }
-        }
+        let Ok(entries) = fs::read_dir(self.tools_root.join("bin")) else {
+            return Vec::new();
+        };
+        let mut tools: Vec<_> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| {
+                !matches!(name.as_str(), "rift" | "uv")
+                    && !SOLVERS
+                        .iter()
+                        .any(|(_, executable, _, _)| name == executable)
+            })
+            .collect();
+        tools.sort();
         tools
     }
 
-    pub fn python_context(&self) -> Value {
+    pub fn python_context(&self, path: impl Fn(&Path) -> PathBuf) -> Value {
         let packages: BTreeMap<_, _> = self
             .wheelhouse
             .iter()
             .flat_map(|catalog| &catalog.wheels)
             .map(|wheel| (wheel.name.as_str(), wheel.version()))
             .collect();
-        json!({"python": self.python, "uv": self.uv, "packages": packages})
+        json!({"python": path(&self.python), "uv": path(&self.uv), "packages": packages})
     }
 
     pub fn backend_policy_advisory(&self) -> bool {
@@ -778,7 +776,7 @@ fn extend_backend_interfaces(
             .backends
             .allows("highs", config.settings.solver.backend)
     {
-        add_interface("highs", "c_cpp_source:workspace/highs-source".into());
+        add_interface("highs", HIGHS_SOURCE_INTERFACE.into());
     }
 }
 

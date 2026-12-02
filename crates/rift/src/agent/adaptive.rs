@@ -1,7 +1,7 @@
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
-    environment::{Environment, PROFILE},
+    environment::{Environment, HIGHS_SOURCE_INTERFACE, PROFILE},
 };
 use crate::{
     config::SolveConfig,
@@ -114,7 +114,7 @@ impl Adaptive {
                     "allowed_backends": self.environment.allowed_backends,
                     "wheelhouse": self.environment.wheelhouse.is_some(),
                     "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
-                    "python_environment": self.environment.python_context(),
+                    "python_environment": self.environment.python_context(Path::to_path_buf),
                     "highs_source_hash": self.environment.highs_source.as_ref().map(|source| &source.hash),
                     "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
@@ -260,27 +260,56 @@ impl Adaptive {
 
     fn write_context_files(&self) -> Result<PathBuf> {
         let snapshot = self.snapshots.borrow();
+        let root = self.paths.root.as_path();
+        let workspace = self.paths.workspace.as_path();
+        let root_from_workspace: PathBuf = workspace
+            .strip_prefix(root)?
+            .components()
+            .map(|_| "..")
+            .collect();
+        let path = |path: &Path| {
+            if let Ok(relative) = path.strip_prefix(workspace) {
+                return relative.to_path_buf();
+            }
+            path.strip_prefix(root).map_or_else(
+                |_| path.to_path_buf(),
+                |relative| root_from_workspace.join(relative),
+            )
+        };
+        let allowed_backends: Vec<_> = self
+            .environment
+            .allowed_backends
+            .iter()
+            .map(|backend| {
+                let interfaces: Vec<_> = backend
+                    .interfaces
+                    .iter()
+                    .filter(|interface| interface.as_str() != HIGHS_SOURCE_INTERFACE)
+                    .map(|interface| path(Path::new(interface)))
+                    .collect();
+                json!({"name": backend.name, "interfaces": interfaces})
+            })
+            .collect();
         let context_json = json!({
-            "schema_version": rift_core::SCHEMA_VERSION,
             "session_id": snapshot.session_id,
             "model": {
                 "id": snapshot.model_id,
-                "path": self.paths.model(),
-                "metadata_path": self.paths.input.join("model.meta.json"),
+                "path": path(&self.paths.model()),
+                "metadata_path": path(&self.paths.input.join("model.meta.json")),
                 "objective_sense": snapshot.objective_sense,
             },
-            "workspace": self.paths.workspace,
+            "workspace": ".",
             "baseline": {
                 "backend": self.config.settings.solver.backend,
                 "version": self.baseline_version,
-                "log_path": self.paths.input.join("baseline.log"),
+                "log_path": path(&self.paths.input.join("baseline.log")),
             },
             "status": {
-                "snapshot_path": self.paths.status(),
-                "command": [self.environment.report, "status", "--json"],
+                "snapshot_path": path(&self.paths.status()),
+                "command": ["rift", "status", "--json"],
             },
             "report": {
-                "command_prefix": [self.environment.report, "report"],
+                "command_prefix": ["rift", "report"],
                 "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "evidence_option": "--evidence",
@@ -293,14 +322,13 @@ impl Adaptive {
                 },
             },
             "backend_policy": self.config.settings.adaptive.backends,
-            "allowed_backends": self.environment.allowed_backends,
+            "allowed_backends": allowed_backends,
             "allowed_tools": self.environment.allowed_tools(),
-            "python_environment": self.environment.python_context(),
-            "readable_roots": [self.paths.input, self.environment.tools_root],
-            "writable_roots": [self.paths.workspace],
+            "python_environment": self.environment.python_context(path),
+            "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
             "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
-                "path": source.path,
+                "path": path(&source.path),
                 "version": source.version,
             })),
             "relative_gap": self.config.gap_limit,
