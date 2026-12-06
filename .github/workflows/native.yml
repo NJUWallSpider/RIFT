@@ -130,11 +130,15 @@ jobs:
           uv=$(realpath "$(command -v uv)")
           docker run --rm --network none --cap-add SYS_ADMIN \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --mount "type=bind,src=$RIFT_DATA_DIR,dst=/opt/rift-data,readonly" \
+            --mount "type=bind,src=$RIFT_DATA_DIR,dst=/opt/rift-data-source,readonly" \
             --mount "type=bind,src=$build,dst=$build,readonly" \
             --mount "type=bind,src=$uv,dst=/usr/local/bin/uv,readonly" \
             -e RIFT_DATA_DIR=/opt/rift-data \
-            ubuntu:24.04 "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
+            ubuntu:24.04 bash -euc '
+              # Match the probe user while preserving the cache permissions.
+              cp -a --no-preserve=ownership /opt/rift-data-source "$RIFT_DATA_DIR"
+              exec "$@"
+            ' sandbox-probe "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rift-${{ matrix.target }}
