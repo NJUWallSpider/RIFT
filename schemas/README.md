@@ -11,3 +11,5 @@ and decides optimality and gap-limit termination using the active bounds.
 The release also contains the Codex App Server protocol schemas used by RIFT.
 Regenerate them with `bash scripts/generate-codex-schemas.sh schemas/codex`
 and the pinned Codex CLI 0.172.0.
+The corresponding upstream attribution is included in the release at
+`third-party-licenses/Codex-NOTICE.txt`.

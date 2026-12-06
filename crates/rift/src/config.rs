@@ -19,6 +19,10 @@ pub enum Backend {
 impl Backend {
     pub const ALL: [Self; 4] = [Self::Highs, Self::Scip, Self::Gurobi, Self::Copt];
 
+    pub fn requires_local_installation(self) -> bool {
+        matches!(self, Self::Gurobi | Self::Copt)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Highs => "highs",

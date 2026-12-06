@@ -126,12 +126,16 @@ fn candidates(backend: Backend) -> Vec<PathBuf> {
         return Vec::new();
     };
     let name = backend.name();
-    let library = Path::new(
-        target.archives[name]
+    let library = Path::new(match backend {
+        Backend::Gurobi if cfg!(target_os = "macos") => "libgurobi140.dylib",
+        Backend::Gurobi => "libgurobi140.so",
+        Backend::Copt if cfg!(target_os = "macos") => "libcopt.dylib",
+        Backend::Copt => "libcopt.so",
+        Backend::Highs | Backend::Scip => target.archives[name]
             .library
             .as_deref()
             .expect("native library"),
-    );
+    });
     let filename = library.file_name().unwrap().to_str().unwrap();
     let stem = library.file_stem().unwrap().to_str().unwrap();
     let version = dependencies::version(name);

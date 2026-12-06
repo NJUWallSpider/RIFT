@@ -19,6 +19,28 @@ use std::{
 
 const DOWNLOADER: &str = include_str!("../../../scripts/install-dependency.sh");
 
+#[cfg(test)]
+mod tests {
+    use super::{Backend, Downloads, LOCK, SolverStatus};
+
+    #[test]
+    fn missing_commercial_solvers_require_a_vendor_installation() {
+        for backend in [Backend::Gurobi, Backend::Copt] {
+            let mut downloads = Downloads::default();
+            let error = SolverStatus::Missing
+                .provision(backend, &mut downloads)
+                .unwrap_err();
+            assert!(error.to_string().contains("from the vendor"));
+            assert!(downloads.archives.is_empty());
+            assert!(
+                LOCK.targets
+                    .values()
+                    .all(|target| !target.archives.contains_key(backend.name()))
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 struct Downloads {
     archives: Vec<&'static str>,
@@ -84,6 +106,11 @@ enum SolverStatus {
 impl SolverStatus {
     fn provision(&self, backend: Backend, downloads: &mut Downloads) -> Result<()> {
         match self {
+            Self::Missing if backend.requires_local_installation() => anyhow::bail!(
+                "Install {} from the vendor, configure its license, and set {} to the absolute library path",
+                archive_label(backend.name()),
+                dependencies::library_override(backend.name())
+            ),
             Self::Missing => downloads.add(backend.name()),
             Self::Invalid(error) => anyhow::bail!("{error}"),
             Self::Local(_) | Self::Cached => {}
@@ -97,6 +124,9 @@ impl SolverStatus {
             Self::Cached => SolverRow::Ready(archive_label(backend.name()), "RIFT cache"),
             Self::Invalid(error) => {
                 SolverRow::Invalid(archive_label(backend.name()), error.clone())
+            }
+            Self::Missing if backend.requires_local_installation() => {
+                SolverRow::LocalRequired(archive_label(backend.name()))
             }
             Self::Missing => SolverRow::Missing(archive_label(backend.name())),
         }
@@ -175,7 +205,8 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
             if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
                 downloads.add("highs-cli");
             }
-        } else if matches!(status, SolverStatus::Missing) {
+        } else if matches!(status, SolverStatus::Missing) && !backend.requires_local_installation()
+        {
             choices.push(Choice {
                 label: download_label(backend.name()),
                 selected: requested.contains(backend),
@@ -231,7 +262,9 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
             }
         } else if matches!(policy, BackendPolicy::Allowlist(_)) {
             status.provision(*item, &mut downloads)?;
-            if matches!(status, SolverStatus::Local(local) if local.executable.is_none()) {
+            if !item.requires_local_installation()
+                && matches!(status, SolverStatus::Local(local) if local.executable.is_none())
+            {
                 downloads.add(item.name());
             }
         }
@@ -367,7 +400,10 @@ fn install_locked(downloads: Downloads) -> Result<()> {
     lock.lock()?;
 
     for name in downloads.archives {
-        let archive = &target.archives[name];
+        let archive = target
+            .archives
+            .get(name)
+            .with_context(|| format!("no managed download for {name}"))?;
         let destination = root.join(name);
         if archive.is_present(&destination) {
             continue;

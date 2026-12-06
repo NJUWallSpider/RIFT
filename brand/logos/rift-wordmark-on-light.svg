@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="96" viewBox="0 0 256 96" role="img">
+  <title>RIFT wordmark logo, on light</title>
+  <path id="wordmark" transform="translate(16 16)" fill="#12151C" fill-rule="evenodd" d="M0 0H30C44 0 52 7 52 21C52 30 48 36 40 39L56 64H39L25 42H14V64H0Z M14 12V30H29C35 30 38 27 38 21C38 15 35 12 29 12Z M72 0H86V64H72Z M104 0H153L145 12H118V27H144V39H118V64H104Z M164 0H224L216 12H201V64H187V12H164Z"/>
+</svg>

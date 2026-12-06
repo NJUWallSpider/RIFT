@@ -2,8 +2,10 @@ name: Native build and tests
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -41,15 +43,31 @@ jobs:
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace --all-features
       - name: Build release archive
-        run: bash scripts/package.sh
+        id: package
+        run: |
+          archive=$(bash scripts/package.sh)
+          test -f "$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - name: Install locked dependencies from the release
+        env:
+          RIFT_ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
           mkdir "$RUNNER_TEMP/rift-package"
-          tar -xzf dist/"rift-v0.1.0-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/rift-package"
-          release="$RUNNER_TEMP/rift-package/rift-v0.1.0-${{ matrix.target }}"
+          tar -xzf "$RIFT_ARCHIVE" -C "$RUNNER_TEMP/rift-package"
+          name=$(basename "$RIFT_ARCHIVE" .tar.gz)
+          release="$RUNNER_TEMP/rift-package/$name"
           test "$(find "$release/bin" -type f | wc -l)" -eq 6
           test ! -e "$release/lib"
           test ! -e "$release/share"
+          cmp LICENSE "$release/LICENSE"
+          cmp NOTICE "$release/NOTICE"
+          cmp crates/rift-core/miplib/LICENSE "$release/third-party-licenses/MIPLIB-MIT.txt"
+          cmp scripts/licenses/codex-NOTICE.txt "$release/third-party-licenses/Codex-NOTICE.txt"
+          cmp scripts/licenses/z3-MIT.txt "$release/third-party-licenses/Z3-MIT.txt"
+          cmp scripts/licenses/gmp/COPYING.LESSERv3 "$release/third-party-licenses/gmp/COPYING.LESSERv3"
+          cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
+          test -s "$release/third-party-licenses/Rust-stdlib.html"
+          cmp examples/first.mps "$release/examples/first.mps"
           mkdir "$RUNNER_TEMP/empty-path"
           if env PATH="$RUNNER_TEMP/empty-path" RIFT_DATA_DIR="$RUNNER_TEMP/missing-uv" \
             "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
@@ -77,6 +95,9 @@ jobs:
       - name: Test packaged workers and checker
         run: |
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
+          printf '=obj= 4\n X 2\n Y 1\n' > "$RUNNER_TEMP/first.sol"
+          "$RIFT_RELEASE/bin/rift" verify "$RIFT_RELEASE/examples/first.mps" "$RUNNER_TEMP/first.sol" |
+            jq -e '.accepted and .trust == "miplib_verified" and .quality.objective == 4'
           RIFT_TEST_BACKENDS=highs,scip RIFT_WORKER_DIR="$RIFT_RELEASE/bin" \
             cargo test --locked -p rift --test native -- --ignored --nocapture
           cargo test --locked -p rift-workers --lib --features scip differential -- --ignored
@@ -117,5 +138,6 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rift-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
+          overwrite: true

@@ -24,7 +24,7 @@ pub enum Command {
     Solve(Box<SolveArgs>),
     /// Download and verify RIFT's pinned runtime dependencies.
     Setup {
-        /// Also install the selected optional solvers.
+        /// Install optional SCIP or check a locally installed Gurobi or COPT.
         #[arg(
             long = "with",
             value_delimiter = ',',

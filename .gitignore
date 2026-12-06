@@ -5,4 +5,5 @@
 .DS_Store
 license*.key
 license*.dat
+*.lic
 tmp/

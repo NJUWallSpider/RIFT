@@ -339,10 +339,16 @@ pub(crate) fn library(backend: &str) -> Result<Library> {
         path
     } else {
         dependencies::library(backend).with_context(|| {
-            format!(
-                "{backend} {} is unavailable. Run rift setup --with {backend} or set {explicit}",
-                dependencies::version(backend)
-            )
+            let version = dependencies::version(backend);
+            if matches!(backend, "gurobi" | "copt") {
+                format!(
+                    "{backend} {version} is unavailable. Install it from the vendor, configure its license, and set {explicit}"
+                )
+            } else {
+                format!(
+                    "{backend} {version} is unavailable. Run rift setup --with {backend} or set {explicit}"
+                )
+            }
         })?
     };
     let load = || unsafe {

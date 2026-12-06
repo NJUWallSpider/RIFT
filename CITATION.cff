@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use RIFT in your work, please cite this software."
+type: software
+title: RIFT
+authors:
+  - name: RIFT contributors
+version: "0.1.0"
+repository-code: https://github.com/NJUWallSpider/RIFT
+license: Apache-2.0

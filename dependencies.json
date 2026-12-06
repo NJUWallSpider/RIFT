@@ -16,7 +16,12 @@
           "url": "https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/download/GMP-v6.3.0%2B5/GMP.v6.3.0.aarch64-apple-darwin.tar.gz",
           "sha256": "0ae3713894c68fa64884742a658f1f381ebf8757f9eb89118503f0428e59607b",
           "strip": 0,
-          "library": "lib/libgmp.10.dylib"
+          "library": "lib/libgmp.10.dylib",
+          "files": [
+            "share/licenses/GMP/COPYING.LESSERv3",
+            "share/licenses/GMP/COPYINGv2",
+            "share/licenses/GMP/COPYINGv3"
+          ]
         },
         "highs": {
           "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:c758868c9632031d093d776611d21f22c455ea0b7619b3a27702e16134d6fcd8",
@@ -36,7 +41,9 @@
           "strip": 1,
           "files": [
             "CMakeLists.txt",
-            "Version.txt"
+            "Version.txt",
+            "LICENSE.txt",
+            "THIRD_PARTY_NOTICES.md"
           ]
         },
         "scip": {
@@ -45,20 +52,6 @@
           "strip": 1,
           "executable": "bin/scip",
           "library": "lib/libscip.dylib"
-        },
-        "gurobi": {
-          "url": "https://packages.gurobi.com/14.0/gurobi14.0.0_macos_universal2.tar.gz",
-          "sha256": "0d99dc0bf8a97a6c81d99cd434d1e035fe2138e3e0e1b6648c2030f70193303b",
-          "strip": 2,
-          "executable": "bin/gurobi_cl",
-          "library": "lib/libgurobi140.dylib"
-        },
-        "copt": {
-          "url": "https://pub.shanshu.ai/download/copt/8.0.7/osx64/CardinalOptimizer-8.0.7-universal_mac.tar.gz",
-          "sha256": "ff9cf8538723163f19b4409f67b6cbdff53e8f0c33ab51a3e9ea14a043015e1c",
-          "strip": 1,
-          "executable": "bin/copt_cmd",
-          "library": "lib/libcopt.dylib"
         },
         "python": {
           "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
@@ -132,7 +125,12 @@
           "url": "https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/download/GMP-v6.3.0%2B5/GMP.v6.3.0.x86_64-linux-gnu-cxx11.tar.gz",
           "sha256": "c3678b0f2d329af6dccb3c02f443109e84c45ff0422f22cea020fe193153d91b",
           "strip": 0,
-          "library": "lib/libgmp.so.10"
+          "library": "lib/libgmp.so.10",
+          "files": [
+            "share/licenses/GMP/COPYING.LESSERv3",
+            "share/licenses/GMP/COPYINGv2",
+            "share/licenses/GMP/COPYINGv3"
+          ]
         },
         "highs": {
           "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:0d871d4f78a7cf450d092bc74ad4339ef60093e3e0efee8c519dd67a9c2f8e83",
@@ -152,7 +150,9 @@
           "strip": 1,
           "files": [
             "CMakeLists.txt",
-            "Version.txt"
+            "Version.txt",
+            "LICENSE.txt",
+            "THIRD_PARTY_NOTICES.md"
           ]
         },
         "scip": {
@@ -172,20 +172,6 @@
               "share/licenses/PCRE2/LICENCE.md": "share/licenses/PCRE2/LICENCE.md"
             }
           }
-        },
-        "gurobi": {
-          "url": "https://packages.gurobi.com/14.0/gurobi14.0.0_linux64.tar.gz",
-          "sha256": "83094f93c30e7283c55c94aba9b41024912f7011075a500b550c83bb77905412",
-          "strip": 2,
-          "executable": "bin/gurobi_cl",
-          "library": "lib/libgurobi140.so"
-        },
-        "copt": {
-          "url": "https://pub.shanshu.ai/download/copt/8.0.7/linux64/CardinalOptimizer-8.0.7-lnx64.tar.gz",
-          "sha256": "2ccc00a88dee16f89df28a58edfdb96b53bf095e1134f40d1e1c086d24294af0",
-          "strip": 1,
-          "executable": "bin/copt_cmd",
-          "library": "lib/libcopt.so"
         },
         "python": {
           "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",

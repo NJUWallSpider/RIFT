@@ -20,6 +20,7 @@ use std::io::{self, Write};
 pub(crate) enum SolverRow {
     Ready(String, &'static str),
     Missing(String),
+    LocalRequired(String),
     Invalid(String, String),
 }
 
@@ -28,6 +29,7 @@ impl SolverRow {
         match self {
             Self::Ready(label, source) => format!("{label} · {source}"),
             Self::Missing(label) => format!("{label} · available to install"),
+            Self::LocalRequired(label) => format!("{label} · install from vendor"),
             Self::Invalid(label, reason) => format!("{label} · {reason}"),
         }
     }
@@ -277,6 +279,10 @@ fn draw(
             SolverRow::Invalid(name, reason) => Some(Line::styled(
                 format!("! {name}  {reason}"),
                 Style::new().fg(palette.warning),
+            )),
+            SolverRow::LocalRequired(name) => Some(Line::styled(
+                format!("{name}  {}", t(zh, "Install from vendor", "请从厂商安装")),
+                Style::new().fg(palette.muted),
             )),
             SolverRow::Missing(_) => None,
         })

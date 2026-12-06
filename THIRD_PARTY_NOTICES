@@ -1,11 +1,68 @@
-RIFT distributions include the MIPLIB Solution Checker and Rust dependencies. The packaging script
-appends the component versions, licenses, and applicable notices to this file.
-Source required by a bundled dependency's license is in third-party-source/.
+# Third-party notices for RIFT
 
-MIPLIB Solution Checker: https://www.mixedinteger.org/2026/competition/
-Checker source and MIT license: crates/rift-core/miplib/
-Rust dependency versions: Cargo.lock
-Generated App Server schemas depend on Codex CLI 0.172.0 (Apache-2.0).
-The objc2 framework bindings use the upstream MIT notice from madsmtm/objc2.
-Runtime downloads and their SHA-256 digests are listed in dependencies.json.
-Each download retains the original upstream license and notices.
+RIFT's Apache-2.0 license covers its own code and prompts. Third-party
+components retain their upstream licenses, copyrights, and notices.
+
+## Source and release contents
+
+- **MIPLIB 2017 Solution Checker (MIT).** RIFT adapts the December 2025
+  MIPcc26 repackaging
+  for model export and solution verification. The original Zuse Institute
+  Berlin copyright and MIT terms are in `crates/rift-core/miplib/LICENSE`
+  and in the release at `third-party-licenses/MIPLIB-MIT.txt`. The upstream
+  archive and digest are recorded in `crates/rift-core/miplib/README.md`.
+  [MIPcc26 source](https://www.mixedinteger.org/2026/competition/)
+- **Rust.** The release's compiled Rust dependencies are recorded in
+  `Cargo.lock`. Packaging appends target-specific dependency licenses and
+  notices below and includes the MPL-2.0 dependency source under
+  `third-party-source/`. The toolchain's standard library attributions
+  are included as `third-party-licenses/Rust-stdlib.html`.
+- **Codex App Server schemas.** The generated schemas come from the pinned
+  Codex CLI 0.172.0 (Apache-2.0). The release includes the upstream notice
+  at `third-party-licenses/Codex-NOTICE.txt`. The CLI itself is obtained
+  separately from the upstream release.
+  [Source](https://github.com/openai/codex/tree/rust-v0.172.0) ·
+  [NOTICE](https://github.com/openai/codex/blob/rust-v0.172.0/NOTICE)
+
+## Runtime components
+
+- **GMP and zlib.** The packaged Checker dynamically links to external GMP
+  and zlib. Setup can fetch the GMP_jll binary with its license files.
+  GMP 6.3.0 offers LGPL-3.0-or-later or GPL-2.0-or-later for the library.
+  The release includes the LGPLv3 and GPLv3 texts in
+  `third-party-licenses/gmp/` for the dynamic use of GMP.
+  The host supplies zlib. A distributor that adds
+  a copy of GMP to its own package must follow its chosen GMP license for that
+  copy, including the applicable corresponding-source requirements.
+  [GMP_jll release](https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/tag/GMP-v6.3.0%2B5) ·
+  [GMP terms](https://gmplib.org/manual/Copying) ·
+  [zlib terms](https://zlib.net/zlib_license.html)
+- **HiGHS.** RIFT uses the pinned HiGHS release
+  and keeps its `LICENSE.txt`, `THIRD_PARTY_NOTICES.md` and the notices in
+  `extern/` in the source tree that Adaptive copies into a session.
+  Retain those notices and the applicable license texts when redistributing
+  that source or binaries built from it, including modified versions.
+  [HiGHS source and licenses](https://github.com/ERGO-Code/HiGHS/tree/v1.16.0)
+- **SCIP and PCRE2.** Setup obtains the pinned SCIP Optimization Suite
+  with its archive notices. On Linux the cache also preserves the two
+  upstream license files from the pinned PCRE2 companion archive.
+  [SCIP release](https://github.com/scipopt/scip/releases/tag/v10.1.0)
+- **Python, uv, and wheels.** The Python runtime archive and the wheels in
+  `uv.lock` and `dependencies.json` come from upstream providers. RIFT
+  installs the upstream wheels with their distribution metadata and bundled
+  licensing files, and extracts the Python runtime with its notices.
+  Users install uv separately. Each component and bundled library follows
+  its own upstream terms. The pinned Z3 wheels declare MIT in their metadata.
+  The corresponding upstream text is in `scripts/licenses/z3-MIT.txt` and
+  the release includes it at `third-party-licenses/Z3-MIT.txt`.
+  [Z3 4.16.0 license](https://github.com/Z3Prover/z3/blob/z3-4.16.0/LICENSE.txt)
+- **Gurobi and COPT.** The Rust Workers were introduced in RIFT commit
+  `370e124` and bind by name to the documented C APIs.
+  The repository and release contain RIFT's adapter code or compiled
+  Workers. Obtain the SDKs and configure licenses through the vendors.
+  The vendors' terms govern their libraries, SDK files, and license files.
+  [Gurobi C API](https://docs.gurobi.com/projects/optimizer/en/current/reference/c.html) ·
+  [COPT C API](https://guide.coap.online/copt/en-doc/capiref.html)
+
+Upstream URLs and SHA-256 values for runtime downloads are recorded in
+`dependencies.json`.

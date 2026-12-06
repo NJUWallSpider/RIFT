@@ -32,6 +32,20 @@ for line in sys.stdin:
             print(checker)
 ')
 test -x "$checker"
+case "$host" in
+    aarch64-apple-darwin)
+        linked=$(otool -L "$checker" | awk 'NR > 1 { print $1 }')
+        ;;
+    x86_64-unknown-linux-gnu)
+        linked=$(readelf -d "$checker" | awk '/\(NEEDED\)/ { print $NF }' | tr -d '[]')
+        ;;
+esac
+for library in gmp z; do
+    if ! grep -Eq "(^|/)lib${library}((\.[0-9]+)*\.dylib|\.so(\.[0-9]+)*)$" <<< "$linked"; then
+        echo "The release checker must dynamically link lib${library}; install its shared development library." >&2
+        exit 1
+    fi
+done
 build_root=$("$cargo" metadata --no-deps --format-version=1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 bin_dir="$build_root/$host/release"
 
@@ -46,11 +60,22 @@ install -m 755 "$bin_dir/rift" "$checker" "$stage/bin/"
 for worker in "${workers[@]}"; do
     install -m 755 "$bin_dir/$worker" "$stage/bin/"
 done
-cp -R prompts schemas "$stage/"
-cp LICENSE THIRD_PARTY_NOTICES README.md dependencies.json pyproject.toml uv.lock .python-version "$stage/"
-printf '\n## MIPLIB 2017 Solution Checker (MIPcc26, MIT)\n\n' >> "$stage/THIRD_PARTY_NOTICES"
-cat crates/rift-core/miplib/LICENSE >> "$stage/THIRD_PARTY_NOTICES"
-printf '\n' >> "$stage/THIRD_PARTY_NOTICES"
+mkdir -p "$stage/prompts" "$stage/schemas" "$stage/third-party-licenses/gmp"
+mkdir -p "$stage/examples" "$stage/docs/assets" "$stage/brand/logos"
+install -m 644 prompts/*.md "$stage/prompts/"
+install -m 644 schemas/README.md schemas/*.json "$stage/schemas/"
+install -m 644 examples/first.mps "$stage/examples/"
+install -m 644 docs/{installation,configuration,architecture,result-semantics,reproducibility}.md "$stage/docs/"
+install -m 644 docs/assets/{first-tui.png,rmatr200-p5-tui.png,benchmark-cumulative.svg,benchmark-cumulative.csv} "$stage/docs/assets/"
+install -m 644 brand/logos/rift-horizontal-on-{dark,light}.svg "$stage/brand/logos/"
+cp LICENSE NOTICE THIRD_PARTY_NOTICES README.md README.zh-CN.md CITATION.cff CHANGELOG.md CONTRIBUTING.md \
+    SECURITY.md dependencies.json pyproject.toml uv.lock rust-toolchain.toml .python-version "$stage/"
+install -m 644 crates/rift-core/miplib/LICENSE "$stage/third-party-licenses/MIPLIB-MIT.txt"
+install -m 644 scripts/licenses/codex-NOTICE.txt "$stage/third-party-licenses/Codex-NOTICE.txt"
+install -m 644 scripts/licenses/z3-MIT.txt "$stage/third-party-licenses/Z3-MIT.txt"
+install -m 644 scripts/licenses/gmp/{COPYING.LESSERv3,COPYINGv3} "$stage/third-party-licenses/gmp/"
+install -m 644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
+    "$stage/third-party-licenses/Rust-stdlib.html"
 bash scripts/generate-codex-schemas.sh "$stage/schemas/codex"
 "$cargo" metadata --format-version=1 --locked --filter-platform "$host" \
     --features rift-workers/scip,rift-workers/gurobi,rift-workers/copt |

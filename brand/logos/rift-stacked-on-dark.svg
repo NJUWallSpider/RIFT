@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img">
+  <title>RIFT stacked logo, on dark</title>
+  <g id="mark" transform="translate(72 30) scale(1.12)">
+    <path fill="#F3F6FA" d="M0 0H69L41 42H18Z M81 0H100L59 98H6L39 55H59Z"/>
+    <path fill="#E8792F" d="M10 80L25 48H38L43 43H49L76 0L60 43H52L49 48H42Z"/>
+  </g>
+  <path id="wordmark" transform="translate(27.2 166) scale(.9)" fill="#F3F6FA" fill-rule="evenodd" d="M0 0H30C44 0 52 7 52 21C52 30 48 36 40 39L56 64H39L25 42H14V64H0Z M14 12V30H29C35 30 38 27 38 21C38 15 35 12 29 12Z M72 0H86V64H72Z M104 0H153L145 12H118V27H144V39H118V64H104Z M164 0H224L216 12H201V64H187V12H164Z"/>
+</svg>
