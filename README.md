@@ -77,8 +77,6 @@ RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the o
 
 ## Citation
 
-### Paper
-
 If you reference RIFT's methods or benchmark results, cite the paper by Haozhen Bai, Qian Hu, and Caihua Chen (2026). [arXiv:2612.10892](https://arxiv.org/abs/2612.10892)
 
 ```bibtex
@@ -90,19 +88,6 @@ If you reference RIFT's methods or benchmark results, cite the paper by Haozhen 
   archivePrefix = {arXiv},
   primaryClass  = {math.OC},
   url           = {https://arxiv.org/abs/2612.10892}
-}
-```
-
-### Software
-
-If your work uses the software, cite the version you ran. This entry cites RIFT v0.1.0. [CITATION.cff](CITATION.cff)
-
-```bibtex
-@software{rift,
-  author  = {{RIFT contributors}},
-  title   = {RIFT},
-  version = {0.1.0},
-  url     = {https://github.com/NJUWallSpider/RIFT}
 }
 ```
 

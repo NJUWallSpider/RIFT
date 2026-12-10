@@ -25,6 +25,6 @@ rift solve examples/first.mps
 
 ## 引用
 
-引用 RIFT 的方法或基准结果时，请引用 Bai、Hu 和 Chen 于 2026 年发布的论文。使用 RIFT 软件时，请注明所用版本。 [论文（arXiv:2612.10892）](https://arxiv.org/abs/2612.10892) · [BibTeX 引用指南](README.md#citation)
+引用 RIFT 的方法或基准结果时，请引用 Bai、Hu 和 Chen 于 2026 年发布的论文。 [论文（arXiv:2612.10892）](https://arxiv.org/abs/2612.10892) · [BibTeX 引用指南](README.md#citation)
 
 [英文首页与终端演示](README.md) · [配置](docs/configuration.md) · [参与贡献](CONTRIBUTING.md) · [Apache 2.0 许可证](LICENSE)
