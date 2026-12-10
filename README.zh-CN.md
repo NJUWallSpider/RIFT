@@ -23,4 +23,8 @@ rift solve examples/first.mps
 
 在 MIPLIB 2017 Benchmark v2 的 240 例、单例 3,600 秒条件下，RIFT 有 **225** 例通过事后验收。对比结果使用相同的匿名化输入和本地资源限制，RIFT 额外使用远端模型推理。运行时的 `optimal` 或 `gap_limit` 可能依赖 Adaptive 提供的全局界。查看结果中的 `termination.trust` 和 `dual_trust`，并按实际用途核查全局结论。 [复现说明](docs/reproducibility.md) · [结果语义](docs/result-semantics.md)
 
+## 引用
+
+引用 RIFT 的方法或基准结果时，请引用 Bai、Hu 和 Chen 于 2026 年发布的论文。使用 RIFT 软件时，请注明所用版本。 [论文（arXiv:2612.10892）](https://arxiv.org/abs/2612.10892) · [BibTeX 引用指南](README.md#citation)
+
 [英文首页与终端演示](README.md) · [配置](docs/configuration.md) · [参与贡献](CONTRIBUTING.md) · [Apache 2.0 许可证](LICENSE)

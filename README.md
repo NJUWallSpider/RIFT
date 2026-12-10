@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-**Mixed-Integer Programming with Solve-Time Algorithm Design**
+**Mixed-Integer Programming with LLM-Driven Solve-Time Algorithm Design**
 
-[Get started](#installation) · [Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Reproducibility](#reproducibility) · [License](#license) · [简体中文](README.zh-CN.md)
+[Get started](#installation) · [Paper](https://arxiv.org/abs/2612.10892) · [Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Reproducibility](#reproducibility) · [License](#license) · [简体中文](README.zh-CN.md)
 
 ## What is RIFT?
 
@@ -77,7 +77,25 @@ RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the o
 
 ## Citation
 
-To cite the software, use the citation metadata or this BibTeX entry. [CITATION.cff](CITATION.cff)
+### Paper
+
+If you reference RIFT's methods or benchmark results, cite the paper by Haozhen Bai, Qian Hu, and Caihua Chen (2026). [arXiv:2612.10892](https://arxiv.org/abs/2612.10892)
+
+```bibtex
+@misc{bai2026mixedintegerprogrammingllmdrivensolvetime,
+  title         = {Mixed-Integer Programming with {LLM}-Driven Solve-Time Algorithm Design},
+  author        = {Haozhen Bai and Qian Hu and Caihua Chen},
+  year          = {2026},
+  eprint        = {2612.10892},
+  archivePrefix = {arXiv},
+  primaryClass  = {math.OC},
+  url           = {https://arxiv.org/abs/2612.10892}
+}
+```
+
+### Software
+
+If your work uses the software, cite the version you ran. This entry cites RIFT v0.1.0. [CITATION.cff](CITATION.cff)
 
 ```bibtex
 @software{rift,

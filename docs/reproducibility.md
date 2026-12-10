@@ -14,7 +14,9 @@ Expect `status: "optimal"`, primal and dual bounds of 4, and a relative gap of 0
 
 ## Benchmark protocol
 
-The paper *Mixed-Integer Programming with Solve-Time Algorithm Design* evaluated all 240 instances in MIPLIB 2017 Benchmark v2. Use the official Benchmark v2 archive and its corresponding test list for the original inputs. The evaluated RIFT source is pinned to commit `bec3e0f78d4806d65cf5ddc6520f05c3815c3bad`. [MIPLIB downloads](https://miplib.zib.de/download.html) · [Evaluated RIFT revision](https://github.com/NJUWallSpider/RIFT/tree/bec3e0f78d4806d65cf5ddc6520f05c3815c3bad)
+The paper *Mixed-Integer Programming with LLM-Driven Solve-Time Algorithm Design* evaluated all 240 instances in MIPLIB 2017 Benchmark v2. Use the official Benchmark v2 archive and its corresponding test list for the original inputs. The evaluated RIFT source is pinned to commit `bec3e0f78d4806d65cf5ddc6520f05c3815c3bad`. [Paper](https://arxiv.org/abs/2612.10892) · [MIPLIB downloads](https://miplib.zib.de/download.html) · [Evaluated RIFT revision](https://github.com/NJUWallSpider/RIFT/tree/bec3e0f78d4806d65cf5ddc6520f05c3815c3bad)
+
+The Apache-2.0 license also applies to RIFT's original source code and prompts at commit `bec3e0f78d4806d65cf5ddc6520f05c3815c3bad`, the revision used in the paper's computational experiments. Third-party components retain their respective licenses. [License](../LICENSE) · [Third-party notices](../THIRD_PARTY_NOTICES)
 
 | Setting | Designated evaluation |
 | --- | --- |
@@ -32,7 +34,7 @@ One official record per instance and system supplies the figure. The exported co
 
 The aggregate CSV contains a count at each change in the curve, starting at zero and ending at 3,600 seconds for each system. Group by `system`, order by `elapsed_seconds`, and draw a post-step curve of `instances_solved` against elapsed time. The plot uses a log-scaled time axis beginning at 0.1 seconds. The zero-time record is the initial count. Expected final counts are RIFT 225, Gurobi-8 222, HiGHS-4 + CP-SAT-4 161, and HiGHS-8 156. [Aggregate CSV](assets/benchmark-cumulative.csv) · [Cumulative plot](assets/benchmark-cumulative.svg)
 
-These materials support checking the headline counts and redrawing the comparison. A full experimental replay also needs the designated transformed inputs, per-instance records, and review material. This page is the entry point for public links when the paper and those materials are available.
+These materials support checking the headline counts and redrawing the comparison. A full experimental replay also needs the designated transformed inputs, per-instance records, and review material.
 
 ## Algorithm design on rmatr200-p5
 
