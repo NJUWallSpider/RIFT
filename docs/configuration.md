@@ -44,6 +44,8 @@ enabled = true
 
 Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive uses the Codex default model unless you set `[adaptive].model` or `--model`. Observer prefers an available nano model, then a mini model, then another model selected from the available list. Set `[observer].model` or `--observer-model` to select it explicitly.
 
+The optional `[proof]` section configures Lean verification for Adaptive finite dual bounds. `mode` defaults to `off` and also accepts `shadow` and `strict`. [Proof Agent settings](proof-agent.md#solve)
+
 ## Common flags
 
 | Flag | Effect |

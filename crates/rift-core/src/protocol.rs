@@ -1,3 +1,4 @@
+use crate::proof::ProofStatus;
 use crate::{
     ClaimId, ModelId, SCHEMA_VERSION, bounds::Finite, claim::TrustLevel, miplib::VerificationError,
 };
@@ -36,6 +37,8 @@ pub struct ReportResponse {
     pub trust: Option<TrustLevel>,
     pub effective_dual_bound: Option<Finite>,
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_status: Option<ProofStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_error: Option<VerificationError>,
 }

@@ -4,6 +4,7 @@ use crate::{
     claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
     event::Lane,
     miplib::{VerificationError, VerificationResult},
+    proof::ProofMode,
     state::{LaneStatus, SessionPhase, Termination, TerminationReason},
 };
 
@@ -30,6 +31,7 @@ impl Controller {
                 trust,
                 disposition: ClaimDisposition::Pending,
                 verified: None,
+                proof_status: None,
                 detail: None,
             },
         );
@@ -75,6 +77,25 @@ impl Controller {
                 None,
                 effects,
             ),
+            Claim::DualBound {
+                value,
+                evidence: Some(evidence),
+            } if lane == Lane::Adaptive && !self.proof_mode.is_off() => {
+                if self.proof_mode == ProofMode::Shadow {
+                    self.accept(id, effects);
+                }
+                self.request_proof(id, value, evidence, effects);
+            }
+            Claim::Infeasible { .. } | Claim::Unbounded { .. }
+                if lane == Lane::Adaptive && self.proof_mode == ProofMode::Strict =>
+            {
+                self.reject(
+                    id,
+                    "strict proof mode supports only finite Adaptive dual bounds".into(),
+                    None,
+                    effects,
+                );
+            }
             _ => self.accept(id, effects),
         }
     }
@@ -189,7 +210,7 @@ impl Controller {
         self.accept(id, effects);
     }
 
-    fn accept(&mut self, id: ClaimId, effects: &mut Vec<Effect>) {
+    pub(super) fn accept(&mut self, id: ClaimId, effects: &mut Vec<Effect>) {
         let record = self.ledger.get_mut(&id).expect("known claim");
         record.disposition = ClaimDisposition::Accepted;
         match record.claim {
@@ -207,7 +228,7 @@ impl Controller {
         effects.push(change(id, ClaimDisposition::Accepted));
     }
 
-    fn reject(
+    pub(super) fn reject(
         &mut self,
         id: ClaimId,
         detail: String,
@@ -231,6 +252,7 @@ impl Controller {
     }
 
     pub(super) fn revoke(&mut self, id: ClaimId, detail: &str, effects: &mut Vec<Effect>) {
+        self.cancel_proof(id, detail, effects);
         let record = self.ledger.get_mut(&id).expect("known claim");
         record.disposition = ClaimDisposition::Revoked;
         record.detail = Some(detail.into());
@@ -268,6 +290,7 @@ impl Controller {
         let mut termination = Termination::new(reason, elapsed_ms);
         termination.detail = detail;
         self.stop = Some(termination);
+        self.cancel_proofs("the active solve was interrupted", effects);
         for (id, _) in std::mem::take(&mut self.pending) {
             self.reject(
                 id,

@@ -1,0 +1,31 @@
+{
+  "canonical_bound": 5.0,
+  "certificate_bytes": 281,
+  "certificate_target_hash": "d1de3531f77304dd26c30c618e7770f18506a249be57b112cd60a1a9f52feb15",
+  "certified_objective": null,
+  "check_kind": "disproof",
+  "claim_id": 1,
+  "claim_kind": "dual_bound",
+  "columns": 2,
+  "deadline": 100000,
+  "detail": "candidate elaboration failed: exit status: 1 Elaborate.lean:8:4: error: Tactic `decide` proved that the proposition\n  Rift.PrimalWitness.disproves Rift.Target.model Rift.Target.witnessData Rift.Target.witnessObjective\n      Rift.Target.bound =\n    true\nis false",
+  "failure_stage": "lean",
+  "lean": {
+    "elaboration_ms": 1475,
+    "kernel_replay_ms": null,
+    "target_compile_ms": 1346
+  },
+  "model_hash": "73df64cf95f85cf48e5ac3c55f66f1216d93e621e284db8d9394a2d6fc3a3558",
+  "model_preparation_ms": 241,
+  "objective_sense": "minimize",
+  "proof_hash": "ba65317e579078f690b6195204338da7701e974cf9cff028524e8ebace0274f6",
+  "rows": 1,
+  "semantics": "exact_mps",
+  "session_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfc",
+  "status": "unknown",
+  "target_hash": "5245400f0220feaf2f32372ee43b524bda793273d6f74cdd692ef025bdeed716",
+  "task_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfd",
+  "task_ms": 3079,
+  "verification_ms": 2823,
+  "wall_ms": 3079
+}

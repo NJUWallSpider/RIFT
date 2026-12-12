@@ -1,0 +1,152 @@
+   Compiling rift v0.1.0 (<workspace>/crates/rift)
+   Compiling rift-workers v0.1.0 (<workspace>/crates/rift-workers)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.39s
+     Running unittests src/main.rs (<experiment-toolchain>/target/debug/deps/rift-6ab21669143f843e)
+
+running 42 tests
+test agent::observer::tests::real_observer_reads_session_logs_and_workspace ... ignored, requires the pinned real Codex binary and OS sandbox support
+test agent::proof::tests::real_codex_proof_sandbox_reads_adaptive_without_writing ... ignored, requires the pinned Codex CLI, a Lean binary, and Bubblewrap
+test bootstrap::tests::missing_commercial_solvers_require_a_vendor_installation ... ok
+test agent::proof::tests::candidate_snapshot_refuses_links_and_oversized_files ... ok
+test cli::tests::internal_commands_still_parse ... ok
+test cli::tests::public_help_omits_internal_commands ... ok
+test agent::environment::tests::highs_source_follows_allowed_backends_and_is_writable_in_workspace ... ok
+test package::tests::freeze_ignores_stale_wheels_and_checks_selected_bytes ... ok
+test package::tests::release_wheels_match_uv_lock_on_both_platforms ... ok
+test proof::exact::tests::claim_bound_preserves_binary64_value ... ok
+test proof::exact::tests::rational_literals_admit_only_checker_number_syntax ... ok
+test proof::gfd::tests::interval_slice_rejects_multiple_nonzero_objective_terms ... ok
+test proof::verifier::tests::candidate_has_a_polarity_and_a_bounded_utf8_body ... ok
+test proof::verifier::tests::kernel_rechecks_proof_dependency_packages ... ignored, requires the pinned Lean project and working Linux Bubblewrap
+test proof::verifier::tests::kernel_rejects_forged_elaborator_output ... ignored, requires the pinned Lean project and working Linux Bubblewrap
+test proof::verifier::tests::kernel_verifies_dual_bounds_and_rejects_invalid_candidates ... ignored, requires the pinned Lean project and working Linux Bubblewrap
+test proof::verifier::tests::verification_artifacts_obey_the_byte_limit ... ok
+test runtime::linux::tests::job_cgroup_caps_cpu_and_is_removed ... ignored, requires RIFT_CGROUP_ROOT to name a writable delegated cgroup v2 subtree
+test ipc_relay::tests::relay_transfers_artifacts_and_skips_symlinks ... ok
+test runtime::sandbox_tests::real_codex_adaptive_cannot_open_proof_files ... ignored, requires the pinned Codex binary and Bubblewrap
+test runtime::sandbox_tests::real_codex_builds_a_writable_copy_of_the_frozen_highs_source ... ignored, requires the pinned Codex binary, C/C++ toolchain, CMake and the locked HiGHS source
+test runtime::sandbox_tests::real_codex_enforces_filesystem_network_and_report_socket ... ignored, requires the pinned real Codex binary and OS sandbox support
+test runtime::sandbox_tests::real_codex_installs_only_approved_offline_wheels ... ignored, requires the pinned Codex binary, platform sandbox and the locked wheel cache
+test runtime::linux::tests::lanes_are_pinned_to_separate_cores ... ok
+test runtime::sandbox_tests::real_codex_starts_online_sessions_with_live_search ... ignored, requires the pinned Codex binary and platform sandbox
+test runtime::sandbox_tests::real_codex_uses_only_granted_linux_tools ... ignored, requires Codex, Linux tools, the locked wheel cache and a harmless unapproved executable fixture
+test proof::compact::tests::witness_model_modules_keep_row_and_entry_block_order ... ok
+test tui::feed::coalescing::timeline_folds_bound_updates ... ok
+test tui::feed::tests::journal_lines_become_typed_entries ... ok
+test runtime::driver::tests::adaptive_socket_copies_artifacts_and_acknowledges_verified_claims ... ok
+test tui::feed::tests::transcript_keeps_only_the_latest_agent_message ... ok
+test tui::render::chart::tests::revoked_bound_draws_a_step_and_unknown_breaks_the_series ... ok
+test tui::render::format::tests::values_are_grouped_and_trimmed ... ok
+test tui::render::rift::tests::openness_is_log_scaled_between_full_gap_and_target ... ok
+test tui::render::streams::tests::wrapping_keeps_latin_words_whole_and_breaks_cjk_anywhere ... ok
+test tui::render::tests::ansi_frames ... ignored, writes an ANSI frame: RIFT_TUI_DUMP=dir cargo test -- --ignored ansi
+test tui::render::tests::dump_frames ... ignored, writes frames for visual review: RIFT_TUI_DUMP=dir cargo test -- --ignored dump
+test tui::tests::quitting_cancels_a_running_solve_and_closes_a_finished_one ... ok
+test tui::theme::tests::text_colors_meet_wcag_contrast_on_both_backgrounds ... ok
+test proof::verifier::tests::proof_package_json_has_bounded_shape ... ok
+test tui::render::tests::every_layout_renders_in_both_themes_and_languages ... ok
+test agent::observer::tests::observer_sandbox_is_strictly_readonly_across_session_paths ... ok
+
+test result: ok. 28 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/native.rs (<experiment-toolchain>/target/debug/deps/native-c54e4e6eb1efc397)
+
+running 1 test
+test installed_backends_agree_in_original_model_space ... ignored, requires compiled native workers and installed SDK libraries
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/runtime.rs (<experiment-toolchain>/target/debug/deps/runtime-145e509e60331b45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (<experiment-toolchain>/target/debug/deps/rift_core-34ea7515298fb1d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/controller.rs (<experiment-toolchain>/target/debug/deps/controller-0f293c238baff61e)
+
+running 19 tests
+test adaptive_mathematical_claims_require_evidence_and_leave_optimality_to_the_controller ... ok
+test baseline_channel_cannot_use_adaptive_solution_or_be_retracted_by_agent ... ok
+test baseline_claims_refute_agent_unboundedness_in_either_arrival_order ... ok
+test an_agent_report_can_support_unbounded_termination ... ok
+test better_queued_solution_refutes_the_bound_underlying_adaptive_optimality ... ok
+test cancellation_closes_math_and_preserves_prior_artifacts ... ok
+test conflicting_agent_bounds_are_revoked_and_verified_solutions_remain ... ok
+test combines_claims_in_both_directions ... ok
+test conflicts_with_verified_solutions_are_explicit_even_for_baseline ... ok
+test crash_of_one_lane_allows_the_other_to_solve_or_both_to_exhaust ... ok
+test deadline_discards_unfinished_verifications_and_late_claims ... ok
+test either_lane_can_complete_first_with_correct_provenance ... ok
+test gap_handles_unknown_zero_and_opposite_signs ... ok
+test objective_direction_and_central_gap_are_consistent ... ok
+test pending_optimal_only_becomes_accepted_after_its_solution ... ok
+test pending_solution_can_refute_infeasible_before_commit ... ok
+test retraction_restores_older_bounds_and_recomputes_the_result ... ok
+test small_crossings_are_clamped_and_audited ... ok
+test replay_and_accepted_claim_invariants ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/miplib/main.rs (<experiment-toolchain>/target/debug/deps/miplib-d42bf6475d41daf3)
+
+running 13 tests
+test miplib_2017_benchmark_v2 ... ignored, requires RIFT_MIPLIB_DIR and RIFT_MIPLIB_SET with the official 240 instances
+test reader::parsing_can_be_interrupted ... ok
+test reader::integer_defaults_and_explicit_bound_types ... ok
+test reader::exact_export_preserves_original_numbers_and_domains ... ok
+test reader::handles_zero_variables_and_cancelling_duplicates ... ok
+test reader::parses_fixed_cards_with_spaces_and_empty_group_field ... ok
+test reader::parses_original_matrix_and_named_maximization_objective ... ok
+test reader::exact_export_reports_unsupported_extensions_and_ambiguous_vectors ... ok
+test solution::checker_uses_gzipped_original_maximization_model_and_offset ... ok
+test solution::applies_checker_tolerances_to_the_submitted_values ... ok
+test solution::rejects_malformed_or_non_sol_data ... ok
+test reader::rejects_unsupported_and_ambiguous_models ... ok
+test reader::rejects_invalid_references_syntax_and_numbers ... ok
+
+test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/proof.rs (<experiment-toolchain>/target/debug/deps/proof-50d943275222a15d)
+
+running 7 tests
+test exiting_lanes_wait_for_pending_proof_until_a_terminal_verdict ... ok
+test global_deadline_and_user_cancellation_end_pending_proofs ... ok
+test numerical_incumbent_requires_baseline_bound_for_gap_termination ... ok
+test retraction_cancels_pending_proof_and_late_result_cannot_restore_claim ... ok
+test strict_admits_only_matching_verified_bounds_and_aggregates_in_original_units ... ok
+test strict_rejects_disproved_late_unarchived_and_unsupported_claims ... ok
+test shadow_preserves_adaptive_trust_for_all_proof_verdicts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (<experiment-toolchain>/target/debug/deps/rift_workers-6c72c6e3b8dc95fd)
+
+running 1 test
+test differential::highs_mps ... ignored, requires the installed HiGHS SDK library
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/rift-worker-highs.rs (<experiment-toolchain>/target/debug/deps/rift_worker_highs-ffb530b1fc1c8e79)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rift_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rift_workers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

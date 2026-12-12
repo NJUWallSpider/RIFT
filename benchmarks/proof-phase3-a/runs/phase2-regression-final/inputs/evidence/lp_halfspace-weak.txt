@@ -1,0 +1,1 @@
+The continuous variable X is free before rows are imposed. Read the demand row together with the objective; check whether the reported threshold is supported.

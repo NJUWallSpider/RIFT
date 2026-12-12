@@ -1,0 +1,27 @@
+{
+  "recorded_at": "2026-12-12T04:54:46.612034+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/baseline/rift",
+    "--project",
+    "<experiment-toolchain>/baseline/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/paired-before",
+    "paired",
+    "--agent-run",
+    "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final",
+    "--jobs",
+    "2"
+  ],
+  "run_kind": "paired",
+  "variant": "before",
+  "rift_binary": "<experiment-toolchain>/baseline/rift",
+  "rift_binary_sha256": "894b68dd07e7f8e6698665e6c17e8571b13f1415005e74f5e860c8de010e4453",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/baseline/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 2,
+  "agent_run": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final"
+}

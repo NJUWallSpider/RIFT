@@ -1,0 +1,1 @@
+{"type":"benchmark_fixture","source":"synthetic evidence","content":"Integer X is an activation switch, and Y is a bounded continuous residual. With X=0, the upper bound on Y prevents satisfying demand. Check the remaining branch and the proposed bound.\n"}

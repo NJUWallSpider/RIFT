@@ -1,0 +1,19 @@
+{
+  "record_count": 16,
+  "outcomes_by_phase": {
+    "small_setup": {
+      "prepared": 3
+    },
+    "small": {
+      "disproved": 1,
+      "feasible": 1,
+      "lean_rejected": 5,
+      "input_rejected": 5,
+      "cli_error": 1
+    }
+  },
+  "failed_controls": [],
+  "identity_mismatches": [],
+  "rift_binary_unchanged": true,
+  "results": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/results.jsonl"
+}

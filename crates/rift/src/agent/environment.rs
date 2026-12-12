@@ -1,6 +1,8 @@
-use super::auth::Installation;
-#[cfg(test)]
-use super::codex::{Client, REQUEST_TIMEOUT};
+use super::{
+    auth::Installation,
+    codex::{Client, REQUEST_TIMEOUT},
+    proof::ISOLATION_MARKER,
+};
 use crate::{
     backend::executable_candidates,
     config::{NetworkPolicy, PYTHON_BACKENDS, SolveConfig},
@@ -25,7 +27,6 @@ pub(super) mod linux;
 
 pub const PROFILE: &str = "rift-session";
 pub(super) const HIGHS_SOURCE_INTERFACE: &str = "c_cpp_source:workspace/highs-source";
-#[cfg(test)]
 const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
     8_000
 } else {
@@ -42,7 +43,6 @@ const SOLVERS: [(&str, &str, &str, &str); 6] = [
 
 pub struct Environment {
     cwd: PathBuf,
-    #[cfg(test)]
     pub report: PathBuf,
     pub tools_root: PathBuf,
     pub allowed_backends: Vec<AllowedBackend>,
@@ -210,7 +210,6 @@ impl Environment {
         }
         Ok(Self {
             cwd: paths.workspace.clone(),
-            #[cfg(test)]
             report,
             tools_root: root,
             allowed_backends,
@@ -333,15 +332,22 @@ impl Environment {
         };
         #[cfg(target_os = "linux")]
         let filesystem = {
-            let readable = readable_paths(&self.access);
-            anyhow::ensure!(
-                !is_visible(&install.home, &readable) && !is_visible(&self.root, &readable),
-                "RIFT data and Codex credentials must be outside readable system tool directories"
-            );
             let mut access = self.access.clone();
             // Bubblewrap re-enters Codex inside the namespace to finish
             // setting up the sandbox before starting the requested command.
             access.insert(string(install.executable())?, "read");
+            let readable = readable_paths(&access);
+            anyhow::ensure!(
+                !is_visible(&install.home, &readable) && !is_visible(&self.root, &readable),
+                "RIFT data and Codex credentials must be outside readable system tool directories"
+            );
+            let proof = self.root.join("proof");
+            if proof.join(ISOLATION_MARKER).is_file() {
+                anyhow::ensure!(
+                    readable.iter().all(|path| !path.starts_with(&proof)),
+                    "Adaptive filesystem grants overlap the protected proof directory"
+                );
+            }
             inline(&access)?
         };
         let env = inline(&self.environment)?;
@@ -379,8 +385,36 @@ impl Environment {
         ] {
             command.arg("-c").arg(override_);
         }
+        #[cfg(target_os = "linux")]
+        if self.root.join("proof").join(ISOLATION_MARKER).is_file() {
+            // Preserve the restricted shell as the only route for agent code
+            // while a separate proof session shares the installation.
+            for feature in ["plugins", "multi_agent_v2", "code_mode", "js_repl"] {
+                command.arg("-c").arg(format!("features.{feature}=false"));
+            }
+        }
         command.arg("app-server").current_dir(&self.cwd);
         Ok(command)
+    }
+
+    pub(crate) async fn check_proof_isolation(
+        &self,
+        client: &Client,
+        paths: &SessionPaths,
+    ) -> Result<()> {
+        let marker = paths.root.join("proof").join(ISOLATION_MARKER);
+        if !marker.is_file() {
+            return Ok(());
+        }
+        let model_path = string(&paths.model())?;
+        let marker_path = string(&marker)?;
+        self.probe(client, &["sandbox-probe", "read", &model_path], true)
+            .await?;
+        self.probe(client, &["sandbox-probe", "read", &marker_path], false)
+            .await?;
+        self.probe(client, &["sandbox-probe", "write", &marker_path], false)
+            .await?;
+        Ok(())
     }
 
     /// Run OS probes before entering the adaptive conversation.
@@ -454,13 +488,11 @@ impl Environment {
         check
     }
 
-    #[cfg(test)]
     pub(crate) async fn probe(&self, client: &Client, args: &[&str], allowed: bool) -> Result<()> {
         self.probe_command(client, &self.report, args, allowed)
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn probe_command(
         &self,
         client: &Client,
@@ -472,7 +504,6 @@ impl Environment {
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn probe_command_until(
         &self,
         client: &Client,

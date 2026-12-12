@@ -1,0 +1,11 @@
+{
+  "task_id": "cda38dc5-47d7-47c3-99b7-bbe45124f6fb",
+  "session_id": "cda38dc5-47d7-47c3-99b7-bbe45124f6fa",
+  "claim_id": 1,
+  "model_hash": "96a1ac9856c5eb806ba17d3fd80ac779fd0807981a3d00d602d2c954ad09d548",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 160000
+}

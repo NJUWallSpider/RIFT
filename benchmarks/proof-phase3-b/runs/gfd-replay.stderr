@@ -1,0 +1,24 @@
+Command exited with non-zero status 3
+	Command being timed: "<experiment-toolchain>/target/debug/rift proof --task-seconds 210 compact benchmarks/proof-phase3-b/runs/inputs/gfd-task-baseline.json --output benchmarks/proof-phase3-b/runs/gfd-replay"
+	User time (seconds): 31.50
+	System time (seconds): 8.69
+	Percent of CPU this job got: 19%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:30.28
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1571844
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 15
+	Minor (reclaiming a frame) page faults: 590679
+	Voluntary context switches: 103244
+	Involuntary context switches: 17348
+	Swaps: 0
+	File system inputs: 213845
+	File system outputs: 180488
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 3

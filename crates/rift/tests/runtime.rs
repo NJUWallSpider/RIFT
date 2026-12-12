@@ -98,6 +98,107 @@ fn checked(output: Output, exit_code: i32) -> SolveResult {
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the pinned Lean project, built Mathlib imports, and Bubblewrap"]
+fn strict_proof_survives_adaptive_exit_and_updates_the_bound() {
+    let fixture = Fixture::new();
+    let project = std::env::var_os("RIFT_TEST_PROOF_PROJECT").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../proof-lean"),
+        PathBuf::from,
+    );
+    let output = fixture
+        .solve("proof", 45.0, true, "json")
+        .args([
+            "--proof-mode",
+            "strict",
+            "--proof-task-seconds",
+            "35",
+            "--proof-project",
+        ])
+        .arg(project)
+        .env("RIFT_TEST_CODEX_SCENARIO", "proof")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let result = checked(output, 0);
+    assert_eq!(result.status, TerminationReason::Exhausted, "{stderr}");
+
+    let root = fixture.root();
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let journal: Vec<serde_json::Value> = events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let event = |name: &str| {
+        journal
+            .iter()
+            .position(|entry| entry["type"] == name)
+            .unwrap_or_else(|| panic!("missing {name}\n{stderr}\n{events}"))
+    };
+    let receipt: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.join("adaptive/workspace/proof-receipt.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["proof_status"], "pending");
+    assert_eq!(receipt["accepted"], false);
+
+    let claim = journal
+        .iter()
+        .position(|entry| entry["type"] == "claim_received" && entry["lane"] == "adaptive")
+        .expect("Adaptive claim must be journaled");
+    let created = journal[claim]["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["type"] == "create_proof_task")
+        .unwrap();
+    let task_id = created["binding"]["task_id"].as_str().unwrap();
+    assert_eq!(created["binding"]["claim_id"], receipt["claim_id"]);
+    assert_eq!(created["binding"]["canonical_bound"], 3.0);
+
+    let started = event("proof_agent_started");
+    let archived = event("proof_candidate_archived");
+    let finished = event("proof_finished");
+    let finalized = event("finalization_completed");
+    assert!(claim < started && started < archived && archived < finished && finished < finalized);
+    assert!(
+        journal[..finished]
+            .iter()
+            .any(|entry| entry["type"] == "lane_exited" && entry["lane"] == "adaptive")
+    );
+    assert_eq!(journal[started]["task_id"], task_id);
+    assert_eq!(journal[archived]["task_id"], task_id);
+    assert_eq!(journal[finished]["result"]["task_id"], task_id);
+    assert_eq!(
+        journal[finished]["result"]["status"], "verified",
+        "{stderr}\n{events}"
+    );
+    assert_eq!(
+        journal[finished]["result"]["proof_hash"],
+        journal[archived]["proof_hash"]
+    );
+    assert_eq!(result.dual_bound.unwrap().get(), 3.0);
+    assert_eq!(
+        result.dual_trust,
+        Some(rift_core::claim::TrustLevel::LeanVerified)
+    );
+
+    let proof = root.join("proof");
+    let task = proof.join("tasks").join(task_id);
+    for filename in [
+        "task.json",
+        "RIFTTarget.lean",
+        "exact-model.json",
+        "Candidate.lean",
+        "result.json",
+    ] {
+        assert!(task.join(filename).is_file(), "missing archived {filename}");
+    }
+    let transcript = fs::read_to_string(proof.join("transcript.jsonl")).unwrap();
+    assert!(transcript.contains("Read Adaptive evidence and wrote candidate."));
+}
+
 #[test]
 fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let fixture = Fixture::new();

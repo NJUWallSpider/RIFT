@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "proof",
+    "--task-seconds",
+    "150",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/prepare/task/tasks/a7b19234-5082-48fc-b10d-e74c975b8178/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/dense_row_violated/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/dense_row_violated/proof-archive"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/dense_row_violated/time.log",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "proof",
+    "--task-seconds",
+    "150",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/prepare/task/tasks/a7b19234-5082-48fc-b10d-e74c975b8178/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/dense_row_violated/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/dense_row_violated/proof-archive"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 185,
+  "started_at": "2026-12-12T07:56:24.922603+00:00"
+}

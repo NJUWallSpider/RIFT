@@ -91,6 +91,8 @@ pub struct Manifest {
     pub adaptive: Option<AdaptiveManifest>,
     #[serde(default)]
     pub observer: Option<ObserverManifest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<crate::config::ProofSettings>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,6 +159,7 @@ impl Manifest {
             },
             adaptive: None,
             observer: None,
+            proof: (!config.settings.proof.mode.is_off()).then(|| config.settings.proof.clone()),
         }
     }
 }

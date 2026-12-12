@@ -224,8 +224,10 @@ void Rational::fromString(const char* num)
    {
       char* end;
       long adjustment = strtol(cursor + 1, &end, 10);
-      if (end == cursor + 1 || adjustment < -4096 || adjustment > 4096)
+      if (end == cursor + 1)
          throw std::invalid_argument(std::string("invalid exponent: ") + num);
+      if (adjustment < -4096 || adjustment > 4096)
+         throw std::range_error(std::string("unsupported exponent magnitude: ") + num);
       exponent += adjustment;
       cursor = end;
    }

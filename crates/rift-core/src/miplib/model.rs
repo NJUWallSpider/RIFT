@@ -65,18 +65,18 @@ pub struct Row {
     pub upper: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VariableKind {
     Continuous,
     Integer,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct CsrMatrix {
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct CsrMatrix<T = f64> {
     pub offsets: Vec<usize>,
     pub indices: Vec<usize>,
-    pub values: Vec<f64>,
+    pub values: Vec<T>,
 }
 
 impl CsrMatrix {
@@ -87,6 +87,36 @@ impl CsrMatrix {
             .copied()
             .zip(self.values[range].iter().copied())
     }
+}
+
+/// Linear MPS model exported directly from the checker's GMP rationals.
+/// Scalars are base-10 integers or reduced `numerator/denominator` strings.
+/// Absent lower and upper bounds represent negative and positive infinity, respectively.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExactModel {
+    pub sense: ObjectiveSense,
+    pub objective_offset: Box<str>,
+    pub objective: Vec<Box<str>>,
+    pub columns: Vec<ExactColumn>,
+    pub rows: Vec<ExactRow>,
+    pub matrix: CsrMatrix<Box<str>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExactColumn {
+    pub name: Box<str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sol_name: Option<Box<str>>,
+    pub lower: Option<Box<str>>,
+    pub upper: Option<Box<str>>,
+    pub kind: VariableKind,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExactRow {
+    pub name: Box<str>,
+    pub lower: Option<Box<str>>,
+    pub upper: Option<Box<str>>,
 }
 
 fn lower_bound<'de, D: serde::Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
@@ -105,6 +135,29 @@ pub fn read_model(
         Command::new(process::executable()?)
             .arg("--model")
             .arg(model),
+        &mut interrupted,
+    )?;
+    let model = process::read_json(stdout)?;
+    if interrupted() {
+        return Err(VerificationError::Interrupted);
+    }
+    Ok(model)
+}
+
+pub fn read_exact_model(
+    model: &Path,
+    interrupted: impl FnMut() -> bool,
+) -> Result<ExactModel, VerificationError> {
+    exact_model(&process::executable()?, model, interrupted)
+}
+
+pub(super) fn exact_model(
+    checker: &Path,
+    model: &Path,
+    mut interrupted: impl FnMut() -> bool,
+) -> Result<ExactModel, VerificationError> {
+    let stdout = process::invoke(
+        Command::new(checker).arg("--exact-model").arg(model),
         &mut interrupted,
     )?;
     let model = process::read_json(stdout)?;

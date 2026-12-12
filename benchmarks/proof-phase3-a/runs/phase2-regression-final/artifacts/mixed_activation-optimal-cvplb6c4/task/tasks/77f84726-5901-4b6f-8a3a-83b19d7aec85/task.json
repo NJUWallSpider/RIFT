@@ -1,0 +1,19 @@
+{
+  "task_id": "77f84726-5901-4b6f-8a3a-83b19d7aec85",
+  "session_id": "77f84726-5901-4b6f-8a3a-83b19d7aec84",
+  "claim_id": 1,
+  "model_hash": "96a1ac9856c5eb806ba17d3fd80ac779fd0807981a3d00d602d2c954ad09d548",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/tasks/77f84726-5901-4b6f-8a3a-83b19d7aec85/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/tasks/77f84726-5901-4b6f-8a3a-83b19d7aec85/RIFTTarget.lean",
+  "target_hash": "937b4788754148eaa752ec8a1aacf5919ec3d3d29c88cd9b2669f2e06046fc84",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/mixed_activation-optimal-cvplb6c4/task/empty-transcript.jsonl"
+}

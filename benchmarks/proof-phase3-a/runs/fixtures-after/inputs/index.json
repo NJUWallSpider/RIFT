@@ -1,0 +1,67 @@
+[
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "omega_private",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-omega_private.lean",
+      "sha256": "5419ffbddc25577ae08dc516d13f7ef190538cb076ca0064c40228a332b221d2"
+    }
+  },
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "simp_private",
+    "bound": 1.5,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-simp_private.lean",
+      "sha256": "d2af2d4d534e66efc215b6308cfacd2177aacfc9e682fb7e7797f84ff0627d57"
+    }
+  },
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "match_private",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-match_private.lean",
+      "sha256": "06d32232c66a1b99efa074b578702a42fb4923dea1ed4197c689d2141b82e846"
+    }
+  },
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "transitive_private",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-transitive_private.lean",
+      "sha256": "97be48c8c58b438ab0f0b7c55f69abfe78184b4c41286463a96caa972698e8c0"
+    }
+  },
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "control",
+    "bound": 1.5,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-control.lean",
+      "sha256": "8ce293e4fae7893a442b5365c8775269a63671aa015b58e0a7c7bfb0872282c5"
+    }
+  }
+]

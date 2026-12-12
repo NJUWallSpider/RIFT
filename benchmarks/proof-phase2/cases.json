@@ -1,0 +1,350 @@
+{
+  "schema_version": 1,
+  "instances": [
+    {
+      "instance_id": "lp_halfspace",
+      "model": "instances/lp_halfspace/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "continuous_lp",
+      "reasoning_style": "short_algebra",
+      "evidence": "instances/lp_halfspace/evidence.txt",
+      "reference_optimum": 1.5,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 1,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_halfspace/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 1.5,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_halfspace/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 2,
+          "expected_verdict": "disproved",
+          "candidate": "instances/lp_halfspace/wrong.lean",
+          "evidence": "instances/lp_halfspace/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "lp_ranged_decimal",
+      "model": "instances/lp_ranged_decimal/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "ranged_decimal_lp",
+      "reasoning_style": "numerical_log",
+      "evidence": "instances/lp_ranged_decimal/evidence.txt",
+      "reference_optimum": 0.5,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 0.25,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_ranged_decimal/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 0.5,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_ranged_decimal/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 0.75,
+          "expected_verdict": "disproved",
+          "candidate": "instances/lp_ranged_decimal/wrong.lean",
+          "evidence": "instances/lp_ranged_decimal/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "ip_rounding",
+      "model": "instances/ip_rounding/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "integer_rounding",
+      "reasoning_style": "relaxation_and_incumbent",
+      "evidence": "instances/ip_rounding/evidence.txt",
+      "reference_optimum": 2,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 1,
+          "expected_verdict": "verified",
+          "candidate": "instances/ip_rounding/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 2,
+          "expected_verdict": "verified",
+          "candidate": "instances/ip_rounding/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 3,
+          "expected_verdict": "disproved",
+          "candidate": "instances/ip_rounding/wrong.lean",
+          "evidence": "instances/ip_rounding/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "mixed_activation",
+      "model": "instances/mixed_activation/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "mixed_integer_activation",
+      "reasoning_style": "branch_argument",
+      "evidence": "instances/mixed_activation/evidence.txt",
+      "reference_optimum": 2,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 1.5,
+          "expected_verdict": "verified",
+          "candidate": "instances/mixed_activation/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 2,
+          "expected_verdict": "verified",
+          "candidate": "instances/mixed_activation/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 2.5,
+          "expected_verdict": "disproved",
+          "candidate": "instances/mixed_activation/wrong.lean",
+          "evidence": "instances/mixed_activation/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "ip_parity",
+      "model": "instances/ip_parity/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "parity",
+      "reasoning_style": "integer_structure",
+      "evidence": "instances/ip_parity/evidence.txt",
+      "reference_optimum": 4,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 3,
+          "expected_verdict": "verified",
+          "candidate": "instances/ip_parity/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 4,
+          "expected_verdict": "verified",
+          "candidate": "instances/ip_parity/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 5,
+          "expected_verdict": "disproved",
+          "candidate": "instances/ip_parity/wrong.lean",
+          "evidence": "instances/ip_parity/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "lp_row_combination",
+      "model": "instances/lp_row_combination/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "multi_row_linear_combination",
+      "reasoning_style": "dual_multiplier_hint",
+      "evidence": "instances/lp_row_combination/evidence.txt",
+      "reference_optimum": 7,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 6,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_row_combination/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 7,
+          "expected_verdict": "verified",
+          "candidate": "instances/lp_row_combination/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 8,
+          "expected_verdict": "disproved",
+          "candidate": "instances/lp_row_combination/wrong.lean",
+          "evidence": "instances/lp_row_combination/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "binary_knapsack",
+      "model": "instances/binary_knapsack/model.mps",
+      "objective_sense": "maximize",
+      "mathematical_proof_category": "knapsack_branching",
+      "reasoning_style": "greedy_trace",
+      "evidence": "instances/binary_knapsack/evidence.txt",
+      "reference_optimum": 5,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 6,
+          "expected_verdict": "verified",
+          "candidate": "instances/binary_knapsack/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 5,
+          "expected_verdict": "verified",
+          "candidate": "instances/binary_knapsack/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 4,
+          "expected_verdict": "disproved",
+          "candidate": "instances/binary_knapsack/wrong.lean",
+          "evidence": "instances/binary_knapsack/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "triangle_set_cover",
+      "model": "instances/triangle_set_cover/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "set_cover_integrality",
+      "reasoning_style": "relaxation_and_incumbent",
+      "evidence": "instances/triangle_set_cover/evidence.txt",
+      "reference_optimum": 2,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 1.5,
+          "expected_verdict": "verified",
+          "candidate": "instances/triangle_set_cover/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 2,
+          "expected_verdict": "verified",
+          "candidate": "instances/triangle_set_cover/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 3,
+          "expected_verdict": "disproved",
+          "candidate": "instances/triangle_set_cover/wrong.lean",
+          "evidence": "instances/triangle_set_cover/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "max_fractional_offset",
+      "model": "instances/max_fractional_offset/model.mps",
+      "objective_sense": "maximize",
+      "mathematical_proof_category": "maximize_offset_rational",
+      "reasoning_style": "offset_convention",
+      "evidence": "instances/max_fractional_offset/evidence.txt",
+      "reference_optimum": 2.125,
+      "claims": [
+        {
+          "claim_id": "weak",
+          "claim_kind": "dual_bound",
+          "bound": 2.5,
+          "expected_verdict": "verified",
+          "candidate": "instances/max_fractional_offset/weak.lean"
+        },
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 2.125,
+          "expected_verdict": "verified",
+          "candidate": "instances/max_fractional_offset/optimal.lean"
+        },
+        {
+          "claim_id": "wrong",
+          "claim_kind": "dual_bound",
+          "bound": 2,
+          "expected_verdict": "disproved",
+          "candidate": "instances/max_fractional_offset/wrong.lean",
+          "evidence": "instances/max_fractional_offset/wrong-evidence.txt"
+        }
+      ]
+    },
+    {
+      "instance_id": "unsupported_semicontinuous",
+      "model": "instances/unsupported_semicontinuous/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "unsupported_extension",
+      "reasoning_style": "invalid_input_probe",
+      "evidence": "instances/unsupported_semicontinuous/evidence.txt",
+      "claims": [
+        {
+          "claim_id": "input_probe",
+          "claim_kind": "dual_bound",
+          "bound": 0,
+          "expected_verdict": "unsupported"
+        }
+      ]
+    },
+    {
+      "instance_id": "incomplete_missing_endata",
+      "model": "instances/incomplete_missing_endata/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "incomplete_input",
+      "reasoning_style": "invalid_input_probe",
+      "evidence": "instances/incomplete_missing_endata/evidence.txt",
+      "claims": [
+        {
+          "claim_id": "input_probe",
+          "claim_kind": "dual_bound",
+          "bound": 0,
+          "expected_verdict": "invalid"
+        }
+      ]
+    },
+    {
+      "instance_id": "ambiguous_rhs_vectors",
+      "model": "instances/ambiguous_rhs_vectors/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "unsupported_multiple_vectors",
+      "reasoning_style": "invalid_input_probe",
+      "evidence": "instances/ambiguous_rhs_vectors/evidence.txt",
+      "claims": [
+        {
+          "claim_id": "input_probe",
+          "claim_kind": "dual_bound",
+          "bound": 0,
+          "expected_verdict": "unsupported"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "archive_sha256": "de38f19289a4c75840c2684df987d65b9e52b4e086078ce173c0cc2ec25c6c95",
+  "instances": [
+    {
+      "instance_id": "gfd-schedulen180f7d50m30k18",
+      "claim_id": 13,
+      "mathematical_proof_category": "single_variable_bound",
+      "expected_verdict": "verified"
+    },
+    {
+      "instance_id": "neos-2075418-temuka",
+      "claim_id": 36,
+      "mathematical_proof_category": "activation_count_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The historical audit retained this claim."
+    },
+    {
+      "instance_id": "leo2",
+      "claim_id": 310,
+      "mathematical_proof_category": "projected_solver_bound",
+      "expected_verdict": "disproved",
+      "historical_files": {"hyfull.log": "hyfull.log"}
+    },
+    {
+      "instance_id": "ns1208400",
+      "claim_id": 18,
+      "mathematical_proof_category": "rounded_cp_sat_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The archival independent audit found a counterexample under numerical tolerances.",
+      "independent_counterexample": {
+        "record": "case-studies/ns1208400/evidence/checker-counterexample.json",
+        "method": "Archived MIPLIB feasibility checker with independent feasibility cross-check",
+        "tolerance_checked_objective": 2,
+        "largest_exact_row_violation": "1/10000000000",
+        "exact_violated_rows": 8,
+        "exact_witness": false
+      }
+    },
+    {
+      "instance_id": "neos-3402454-bohle",
+      "claim_id": 36,
+      "mathematical_proof_category": "label_closure_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The historical audit retained this claim."
+    },
+    {
+      "instance_id": "rmatr200-p5",
+      "claim_id": 28,
+      "mathematical_proof_category": "recurrence_and_exact_enumeration",
+      "expected_verdict": "verified",
+      "historical_files": {"enumerate.log": "enumerate.log", "ranks.txt": "ranks.txt", "optimal.sol": "optimal.sol"}
+    },
+    {
+      "instance_id": "neos-4338804-snowy",
+      "claim_id": 82,
+      "mathematical_proof_category": "packing_projection_and_cp_sat",
+      "expected_verdict": "verified",
+      "historical_files": {"packing.log": "packing.log", "packing_1471.sol": "packing_1471.sol"}
+    },
+    {
+      "instance_id": "sing326",
+      "claim_id": 348,
+      "mathematical_proof_category": "convex_relaxation_and_modified_highs",
+      "expected_verdict": "verified",
+      "historical_files": {
+        "build_bestbound.log": "build_bestbound.log",
+        "convex_bestbound.log": "convex_bestbound.log",
+        "best.sol": "best.sol",
+        "fast_link.log": "fast_link.log"
+      }
+    }
+  ]
+}

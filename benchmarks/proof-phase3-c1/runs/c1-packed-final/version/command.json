@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "--version"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/version/time.log",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "--version"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 15,
+  "started_at": "2026-12-12T07:55:34.422499+00:00"
+}

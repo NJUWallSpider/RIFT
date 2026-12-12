@@ -9,6 +9,7 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | `miplib_verified` | The MIPLIB Checker accepted the assignments on the input model within its feasibility and integrality tolerances and recomputed the objective. This supports a feasible solution and its objective value. |
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
 | `agent_reported` | Adaptive supplied the bound or mathematical conclusion. The Controller requires evidence and checks for conflicts with known results. Independent verification of a global claim is a separate step for the user or experiment reviewer. |
+| `lean_verified` | In strict mode, Lean verified an Adaptive finite dual bound against the exact original MPS. Its exact gap with a tolerance-checked incumbent is unknown. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
@@ -47,7 +48,7 @@ For example, the first example model ends with the following fields.
 }
 ```
 
-If Adaptive supplies the bound that closes the gap, `dual_source` is `"adaptive"` and `dual_trust` and `termination.trust` are `"agent_reported"`. A checked solution in the same result still has `"miplib_verified"` primal trust.
+In proof-off and shadow modes, an Adaptive bound that closes the gap has `"adaptive"` source and `"agent_reported"` dual and termination trust. In strict mode, a Lean-verified Adaptive bound can appear as the effective dual while a separate numerical Baseline claim supports termination. Trace `termination.supporting_claims` for the bounds that supported that decision. [Proof Agent semantics](proof-agent.md#exact-model-and-result-semantics)
 
 ## Verify a feasible solution
 

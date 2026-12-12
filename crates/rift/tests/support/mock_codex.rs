@@ -8,6 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+const PROOF_CANDIDATE: &str = "-- verified
+by
+  intro x hx
+  have bounds := hx.2 { lower := some 4, upper := none, entries := [(0, 1)] } (by simp [Rift.Target.model])
+  have h : (4 : ℝ) ≤ x 0 := by
+    simpa [Rift.InBounds, Rift.Activity] using bounds.1
+  change ((Rift.Target.bound : ℚ) : ℝ) ≤ Rift.Target.model.CanonicalObjective x
+  norm_num [Rift.Target.bound, Rift.Target.model, Rift.Mip.CanonicalObjective, Rift.Mip.Objective, Rift.Activity] <;> linarith
+";
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let scenario = std::env::var("RIFT_TEST_CODEX_SCENARIO").unwrap_or_default();
@@ -52,7 +62,9 @@ fn serve(
     let mut output = io::stdout().lock();
     let mut turns = 0;
     let cwd = std::env::current_dir()?;
-    let observer = !environment.contains_key("RIFT_REPORT_SOCKET")
+    let proof = environment.contains_key("RIFT_PROOF_SESSION");
+    let observer = !proof
+        && !environment.contains_key("RIFT_REPORT_SOCKET")
         && !environment.contains_key("RIFT_REPORT_MAILBOX");
     let mut report: Option<PathBuf> = None;
     let mut adaptive_instructions = None;
@@ -73,6 +85,26 @@ fn serve(
                 json!({"id":id,"result":{"userAgent":"rift-test"}}),
             )?,
             "initialized" => {}
+            "command/exec" if proof => {
+                let args = &params["command"];
+                ensure!(
+                    params["permissionProfile"] == "rift-proof"
+                        && args[3] == "rift-proof-probe"
+                        && !environment.contains_key("RIFT_REPORT_MAILBOX")
+                        && !environment.contains_key("RIFT_REPORT_SOCKET"),
+                    "proof commands need their own restricted sandbox"
+                );
+                let canary = Path::new(args[9].as_str().context("proof canary")?);
+                ensure!(
+                    canary.parent() == Some(cwd.as_path()),
+                    "canary escaped proof workspace"
+                );
+                std::fs::write(canary, b"proof-sandbox\n")?;
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"exitCode":0,"stdout":"","stderr":""}}),
+                )?;
+            }
             "command/exec" if observer => {
                 ensure!(
                     params["permissionProfile"] == "rift-observer"
@@ -92,10 +124,18 @@ fn serve(
                     json!({"id":id,"result":{"exitCode":0,"stdout":text,"stderr":""}}),
                 )?;
             }
-            "command/exec" => send(
-                &mut output,
-                json!({"id":id,"result":{"exitCode":0,"stdout":"","stderr":""}}),
-            )?,
+            "command/exec" => {
+                let args = &params["command"];
+                let denied = scenario == "proof"
+                    && args[1] == "sandbox-probe"
+                    && args[3]
+                        .as_str()
+                        .is_some_and(|path| path.ends_with("/proof/.isolation"));
+                send(
+                    &mut output,
+                    json!({"id":id,"result":{"exitCode":i32::from(denied),"stdout":"","stderr":""}}),
+                )?;
+            }
             "model/list" if observer => {
                 send(
                     &mut output,
@@ -104,7 +144,7 @@ fn serve(
                     ]}}),
                 )?;
             }
-            "experimentalFeature/list" if observer => {
+            "experimentalFeature/list" if observer || proof => {
                 let data: Vec<_> = [
                     "apps",
                     "plugins",
@@ -133,7 +173,17 @@ fn serve(
                 if observer && scenario == "observer_error" {
                     std::process::exit(9);
                 }
-                if observer {
+                if proof {
+                    ensure!(
+                        params["permissions"] == "rift-proof"
+                            && params["dynamicTools"] == json!([])
+                            && params["ephemeral"] == true
+                            && params["developerInstructions"]
+                                .as_str()
+                                .is_some_and(|text| text.contains("independent RIFT Proof Agent")),
+                        "Proof needs its own instructions and restricted thread"
+                    );
+                } else if observer {
                     ensure!(
                         params["dynamicTools"] == json!([]),
                         "observer thread has dynamic tools"
@@ -154,7 +204,9 @@ fn serve(
                         "Adaptive effort"
                     );
                 }
-                let model = if observer {
+                let model = if proof {
+                    "fixture-proof"
+                } else if observer {
                     "fixture-observer-mini"
                 } else {
                     "fixture-model"
@@ -163,6 +215,59 @@ fn serve(
                     &mut output,
                     json!({"id":id,"result":{"thread":{"id":"test-thread"},"model":model}}),
                 )?;
+            }
+            "turn/start" if proof => {
+                ensure!(params["permissions"] == "rift-proof", "proof turn profile");
+                turns += 1;
+                let turn = format!("turn-{turns}");
+                send(&mut output, json!({"id":id,"result":{"turn":{"id":turn}}}))?;
+                let task = extract_fenced_json(
+                    params["input"][0]["text"]
+                        .as_str()
+                        .context("proof prompt")?,
+                )?;
+                let evidence = std::fs::read_to_string(
+                    task["archived_evidence_path"]
+                        .as_str()
+                        .context("archived proof evidence")?,
+                )?;
+                ensure!(
+                    evidence == "x >= 4 permits the weaker dual bound 3\n",
+                    "wrong archived proof evidence"
+                );
+                let target = Path::new(
+                    task["target_path"]
+                        .as_str()
+                        .context("protected proof target")?,
+                );
+                ensure!(target.is_file(), "proof turn missing its generated target");
+                let transcript = Path::new(
+                    task["adaptive_transcript"]
+                        .as_str()
+                        .context("Adaptive transcript")?,
+                );
+                ensure!(
+                    std::fs::read_to_string(transcript)?.contains("turn/started"),
+                    "proof turn missing Adaptive history"
+                );
+                let workspace = Path::new(
+                    task["adaptive_workspace"]
+                        .as_str()
+                        .context("Adaptive workspace")?,
+                );
+                ensure!(
+                    std::fs::read_to_string(workspace.join("bound.txt"))? == evidence,
+                    "proof turn missing Adaptive workspace evidence"
+                );
+                let directory = cwd.join(task["task_id"].as_str().context("proof task ID")?);
+                std::fs::write(directory.join("Candidate.lean"), PROOF_CANDIDATE)?;
+                send(
+                    &mut output,
+                    json!({"method":"item/completed","params":{
+                        "threadId":"test-thread","item":{"type":"agentMessage","text":"Read Adaptive evidence and wrote candidate."}
+                    }}),
+                )?;
+                goal_turn(&mut output, &turn, "completed")?;
             }
             "turn/start" => {
                 ensure!(observer, "Adaptive turns must be started by Codex Goal");
@@ -258,7 +363,10 @@ fn serve(
                 }
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
-                if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
+                if matches!(
+                    scenario.as_str(),
+                    "cooperate" | "steer" | "unbounded" | "proof"
+                ) {
                     let prompt = adaptive_instructions.as_deref().context("initial prompt")?;
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
@@ -343,6 +451,25 @@ fn serve(
                             &["report", "solution", "agent-solution.sol"],
                             true,
                         )?;
+                    } else if scenario == "proof" {
+                        std::fs::write("bound.txt", b"x >= 4 permits the weaker dual bound 3\n")?;
+                        let pending = command(&path, &environment)
+                            .args(["report", "bound", "--value", "3", "--evidence", "bound.txt"])
+                            .output()?;
+                        let reply: Value =
+                            serde_json::from_slice(&pending.stdout).with_context(|| {
+                                String::from_utf8_lossy(&pending.stderr).into_owned()
+                            })?;
+                        ensure!(
+                            pending.status.success()
+                                && reply["accepted"] == false
+                                && reply["proof_status"] == "pending"
+                                && reply["claim_id"].is_u64(),
+                            "strict bound report did not return a pending receipt: {reply}"
+                        );
+                        std::fs::write(cwd.join("proof-receipt.json"), pending.stdout)?;
+                        goal_turn(&mut output, turn, "completed")?;
+                        return Ok(());
                     } else if scenario == "unbounded" {
                         std::fs::write("evidence.txt", b"x = 4 + t, t >= 0; objective = -4 - t\n")?;
                         run_report(

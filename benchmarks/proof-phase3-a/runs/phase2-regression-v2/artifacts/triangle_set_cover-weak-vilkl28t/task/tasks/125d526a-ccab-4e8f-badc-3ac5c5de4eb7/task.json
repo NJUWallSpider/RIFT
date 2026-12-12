@@ -1,0 +1,19 @@
+{
+  "task_id": "125d526a-ccab-4e8f-badc-3ac5c5de4eb7",
+  "session_id": "125d526a-ccab-4e8f-badc-3ac5c5de4eb6",
+  "claim_id": 1,
+  "model_hash": "d954ebd915727f520089a55e1a955c8002dd1fb1244a952a42ae90bd16339ac0",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 1.5,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/tasks/125d526a-ccab-4e8f-badc-3ac5c5de4eb7/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/tasks/125d526a-ccab-4e8f-badc-3ac5c5de4eb7/RIFTTarget.lean",
+  "target_hash": "cf7626124d65c0dbad282951cd0a886b212928e1cd873fe944d798dbde831059",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-weak-vilkl28t/task/empty-transcript.jsonl"
+}

@@ -1,0 +1,32 @@
+{
+  "instance_id": "gfd-schedulen180f7d50m30k18",
+  "archived_claim_id": 13,
+  "archived_session_id": "0744ad93-9070-420a-b9c8-834be73efd82",
+  "historical_task_id": "0744ad93-9070-420a-b9c8-834be73efd8f",
+  "phase3_a_prepare_task_id": "be4eb390-f29f-492c-8b59-5ff7600a6c74",
+  "bound": 1.0,
+  "full_model_bytes": 13797030,
+  "exact_model_json_bytes": 100070007,
+  "full_target_bytes": 64154052,
+  "model_hash_blake3": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+  "target_hash_blake3": "d22aa7422e30bc9a054dca7e88fa1ebe9feb14a9eaf8803f036fd9add0bdff41",
+  "objective_sense": "minimize",
+  "objective_offset": "0",
+  "objective_support": [
+    {
+      "index": 188053,
+      "coefficient": "1",
+      "name": "X00203803",
+      "lower": "1",
+      "upper": "126080",
+      "kind": "integer"
+    }
+  ],
+  "model_dimensions": {
+    "rows": 457985,
+    "columns": 227535,
+    "nonzeros": 1233372
+  },
+  "historical_evidence_sha256": "eb7e73abac2185b650cdff1e3dfd95203d38a79af6a13c0ccb99e5cb40f5626c",
+  "baseline_lean_verdict": null
+}

@@ -1,0 +1,43 @@
+{
+  "sense": "minimize",
+  "objective_offset": "0",
+  "objective": [
+    "1",
+    "2"
+  ],
+  "columns": [
+    {
+      "name": "X",
+      "lower": "0",
+      "upper": "2",
+      "kind": "integer"
+    },
+    {
+      "name": "Y",
+      "lower": "0",
+      "upper": "1",
+      "kind": "integer"
+    }
+  ],
+  "rows": [
+    {
+      "name": "DEMAND",
+      "lower": "3",
+      "upper": null
+    }
+  ],
+  "matrix": {
+    "offsets": [
+      0,
+      2
+    ],
+    "indices": [
+      0,
+      1
+    ],
+    "values": [
+      "1",
+      "1"
+    ]
+  }
+}

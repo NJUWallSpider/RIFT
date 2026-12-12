@@ -1,0 +1,6 @@
+candidate tactic and elaboration: 902 ms
+encode closure: 95 ms
+encode expression records: 323 ms
+encode JSON: 1961 ms
+encode checkShape: 45621 ms
+stage wall 45.453 sec

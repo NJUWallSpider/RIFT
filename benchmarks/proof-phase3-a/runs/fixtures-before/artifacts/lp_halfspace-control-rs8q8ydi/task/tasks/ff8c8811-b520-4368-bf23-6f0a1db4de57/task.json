@@ -1,0 +1,19 @@
+{
+  "task_id": "ff8c8811-b520-4368-bf23-6f0a1db4de57",
+  "session_id": "ff8c8811-b520-4368-bf23-6f0a1db4de56",
+  "claim_id": 1,
+  "model_hash": "9d40f3fc42bf9b7cc01529cc97c4a477c95ecd4655e41fd8852532102d42afba",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 1.5,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/tasks/ff8c8811-b520-4368-bf23-6f0a1db4de57/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/tasks/ff8c8811-b520-4368-bf23-6f0a1db4de57/RIFTTarget.lean",
+  "target_hash": "07907451504862dfb6141a4a110c50fa7b64faafe716354ad3d498551b81ff8c",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-before/artifacts/lp_halfspace-control-rs8q8ydi/task/empty-transcript.jsonl"
+}

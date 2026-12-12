@@ -1,0 +1,51 @@
+{
+  "claim_id": 13,
+  "lean": {
+    "elaboration_ms": 1956,
+    "kernel_replay_ms": 5726,
+    "target_compile_ms": 1757
+  },
+  "legacy_target_hash": "d22aa7422e30bc9a054dca7e88fa1ebe9feb14a9eaf8803f036fd9add0bdff41",
+  "model_hash": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+  "model_preparation_ms": 30809,
+  "model_summary": {
+    "model": {
+      "columns": 227535,
+      "nonzeros": 1233372,
+      "rows": 457985
+    },
+    "model_hash": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+    "objective_offset": "0",
+    "objective_sense": "minimize",
+    "objective_support": [
+      {
+        "coefficient": "1",
+        "index": 188053
+      }
+    ],
+    "slice": {
+      "index": 188053,
+      "integer": true,
+      "lower": "1",
+      "name": "X00203803",
+      "retained_rows": 0,
+      "upper": "126080"
+    }
+  },
+  "proof_hash": "30181be587ca7a7aa901d42ac1e4aea2765c4002d95a92d84c5edb90ee1524ae",
+  "session_id": "0744ad93-9070-420a-b9c8-834be73efd82",
+  "shared_model": {
+    "cache_hit": false,
+    "olean_bytes": 18417904,
+    "source_bytes": 15898541,
+    "source_hash": "c278acd2c265ed5d4235a9ed0ca39d1cf439916a91988dfe34759883416e3221",
+    "wall_ms": 9673
+  },
+  "slice_bytes": 356,
+  "status": "verified",
+  "target_bytes": 986,
+  "target_hash": "7915e983ff0386db42fc0f75e5dcc5089e5372e3f7bf98590c3baffce33ba902",
+  "task_id": "0744ad93-9070-420a-b9c8-834be73efd8f",
+  "task_ms": 50529,
+  "verification_ms": 9441
+}

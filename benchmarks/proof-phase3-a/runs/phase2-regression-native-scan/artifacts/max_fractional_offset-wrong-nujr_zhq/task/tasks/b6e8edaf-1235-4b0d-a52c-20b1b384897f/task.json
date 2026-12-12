@@ -1,0 +1,19 @@
+{
+  "task_id": "b6e8edaf-1235-4b0d-a52c-20b1b384897f",
+  "session_id": "b6e8edaf-1235-4b0d-a52c-20b1b384897e",
+  "claim_id": 1,
+  "model_hash": "ef036c139f4d1f4cafb82fcec77f57ae76aaf99cdc5e172a32e7a76edb131664",
+  "claim_kind": "dual_bound",
+  "canonical_bound": -2.0,
+  "objective_sense": "maximize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/tasks/b6e8edaf-1235-4b0d-a52c-20b1b384897f/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/tasks/b6e8edaf-1235-4b0d-a52c-20b1b384897f/RIFTTarget.lean",
+  "target_hash": "972756d930cd626326223500126d73de098b383efdd4eaac7ece094bb346b099",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-wrong-nujr_zhq/task/empty-transcript.jsonl"
+}

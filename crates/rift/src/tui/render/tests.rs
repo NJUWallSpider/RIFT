@@ -136,7 +136,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         miplib::{SolutionQuality, VerificationResult, VerifiedSolution},
     };
     enum Step {
-        Event(Event),
+        Event(Box<Event>),
         Primal(Lane, f64),
         Dual(f64),
     }
@@ -153,11 +153,11 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     )
     .unwrap();
     let steps = [
-        (0, Step::Event(Event::SessionStarted)),
-        (20, Step::Event(Event::LaneStarted { lane: Lane::Baseline })),
-        (800, Step::Event(Event::LaneStarted { lane: Lane::Adaptive })),
+        (0, Step::Event(Box::new(Event::SessionStarted))),
+        (20, Step::Event(Box::new(Event::LaneStarted { lane: Lane::Baseline }))),
+        (800, Step::Event(Box::new(Event::LaneStarted { lane: Lane::Adaptive }))),
         (2_000, Step::Dual(3_120.0)),
-        (3_400, Step::Event(Event::AdaptiveModelSelected { model: "gpt-6.2-sol".into() })),
+        (3_400, Step::Event(Box::new(Event::AdaptiveModelSelected { model: "gpt-6.2-sol".into() }))),
         (9_000, Step::Primal(Lane::Baseline, 5_210.0)),
         (31_000, Step::Primal(Lane::Baseline, 4_660.0)),
         (40_000, Step::Dual(3_640.0)),
@@ -166,11 +166,11 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         (96_000, Step::Primal(Lane::Adaptive, 4_102.0)),
         (141_000, Step::Primal(Lane::Adaptive, 4_015.25)),
         (150_000, Step::Dual(4_002.6)),
-        (152_000, Step::Event(Event::BaselineStatusReported { native_status: "branch-and-bound · 3,812 nodes".into() })),
-        (160_000, Step::Event(Event::ObserverReport {
+        (152_000, Step::Event(Box::new(Event::BaselineStatusReported { native_status: "branch-and-bound · 3,812 nodes".into() }))),
+        (160_000, Step::Event(Box::new(Event::ObserverReport {
             text: "The agent found a Lagrangian heuristic that beat the solver's incumbent by 8.5 %. The dual bound is moving slowly; the gap is 0.31 % against a 0.01 % target.".into(),
             source: "observer".into(),
-        })),
+        }))),
     ];
     let mut next = 0u64;
     let mut points = Vec::new();
@@ -192,7 +192,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     for (ms, step) in steps {
         match step {
             Step::Event(event) => {
-                apply(&mut controller, ms, event);
+                apply(&mut controller, ms, *event);
             }
             Step::Dual(value) => {
                 let claim = Claim::DualBound {

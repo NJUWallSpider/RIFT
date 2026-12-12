@@ -1,0 +1,1 @@
+LP relaxation gives X=1.5. The incumbent at X=2 has objective 2. The original instance gives X an integer domain. Check each threshold against that original domain.

@@ -1,0 +1,1 @@
+The report treats the row 2X >= 3 as X >= 3 and therefore asserts a lower bound of 3 for the objective.

@@ -1,0 +1,7 @@
+{
+  "exact_semantics_support": "supported",
+  "model_hash": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+  "status": "prepared",
+  "target_hash": "d22aa7422e30bc9a054dca7e88fa1ebe9feb14a9eaf8803f036fd9add0bdff41",
+  "task_path": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/baseline-gfd/tasks/be4eb390-f29f-492c-8b59-5ff7600a6c74/task.json"
+}

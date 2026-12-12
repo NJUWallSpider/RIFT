@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-scoped/rift",
+    "proof",
+    "--task-seconds",
+    "900",
+    "run-task",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/inputs/leo2-task-e2.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-live-e2-scoped/e2/proof-archive"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-live-e2-scoped/e2/time.log",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-scoped/rift",
+    "proof",
+    "--task-seconds",
+    "900",
+    "run-task",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/inputs/leo2-task-e2.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-live-e2-scoped/e2/proof-archive"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 960,
+  "started_at": "2026-12-12T07:51:35.335389+00:00"
+}

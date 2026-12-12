@@ -1,0 +1,26 @@
+{
+  "recorded_at": "2026-12-12T04:12:08.417943+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/target/debug/rift",
+    "--project",
+    "<experiment-toolchain>/tools/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/recovered-after",
+    "recovered",
+    "--variant",
+    "after",
+    "--jobs",
+    "2"
+  ],
+  "run_kind": "recovered",
+  "variant": "after",
+  "rift_binary": "<experiment-toolchain>/target/debug/rift",
+  "rift_binary_sha256": "37b2dd3bd8c027d663cf1e23983adbb1cedc068e6006565032f63df66e711dfa",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/tools/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 2
+}

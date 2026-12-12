@@ -1,6 +1,7 @@
 use crate::{cli::Report, framing, ipc};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
+    proof::ProofStatus,
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
     state::AdaptiveStatus,
 };
@@ -53,7 +54,7 @@ pub async fn submit(command: Report) -> Result<bool> {
         "report response ID does not match"
     );
     println!("{}", serde_json::to_string(&response)?);
-    Ok(response.accepted)
+    Ok(response.accepted || response.proof_status == Some(ProofStatus::Pending))
 }
 
 pub async fn status(json: bool) -> Result<()> {

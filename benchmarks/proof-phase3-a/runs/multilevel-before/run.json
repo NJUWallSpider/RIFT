@@ -1,0 +1,27 @@
+{
+  "recorded_at": "2026-12-12T04:25:47.810229+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/baseline/rift",
+    "--project",
+    "<experiment-toolchain>/baseline/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/multilevel-before",
+    "offline",
+    "--variant",
+    "before",
+    "--case",
+    "lp_halfspace:multilevel_private"
+  ],
+  "run_kind": "offline",
+  "variant": "before",
+  "rift_binary": "<experiment-toolchain>/baseline/rift",
+  "rift_binary_sha256": "894b68dd07e7f8e6698665e6c17e8571b13f1415005e74f5e860c8de010e4453",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/baseline/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 1,
+  "fixture_manifest_sha256": "386bb2c4476c7ddabf056baa2cdaa1975e2d671a402317381af1c0ab2a17b468"
+}

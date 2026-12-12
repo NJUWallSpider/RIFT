@@ -1,0 +1,19 @@
+{
+  "task_id": "c7cc53dc-9128-4f41-9f21-cb4105fb81d3",
+  "session_id": "c7cc53dc-9128-4f41-9f21-cb4105fb81d2",
+  "claim_id": 1,
+  "model_hash": "7b230ae220140ce87802a614aca263e4e2a76afc0125626aa32dd46c8ab32cbf",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 4.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 160000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/proof/tasks/c7cc53dc-9128-4f41-9f21-cb4105fb81d3/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/proof/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/proof/tasks/c7cc53dc-9128-4f41-9f21-cb4105fb81d3/RIFTTarget.lean",
+  "target_hash": "b37a7f0bd0510b991f869d6f173416d77232db7246f59406338963ec21e87497",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/proof/evidence/submitted",
+  "evidence_hash": "4248569f41d38b12761718c2c6a77ffabe1f2fcbd7f62365a18e7c900baf2344",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/adaptive-workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/ip_parity-optimal-w9n8cml4/adaptive-transcript.jsonl"
+}

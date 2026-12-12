@@ -9,6 +9,7 @@ pub enum Role {
     Baseline,
     Adaptive,
     Observer,
+    Proof(u32),
 }
 
 /// CPU placement on Linux. Baseline and Adaptive

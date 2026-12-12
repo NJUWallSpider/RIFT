@@ -1,0 +1,16 @@
+{
+  "task_id": "5ef62e14-b22b-4dac-bd09-336f892e12e1",
+  "session_id": "5ef62e14-b22b-4dac-bd09-336f892e12e0",
+  "claim_id": 1,
+  "model_hash": "b71eaba0b6852f301d83ec3688fc35715ef0b30453b44f989bc1505b0f2020d0",
+  "claim_kind": "dual_bound",
+  "canonical_bound": -6.0,
+  "objective_sense": "maximize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "status": "unknown",
+  "target_hash": "da7799616e2a744b9184707950cb4e80be4c3226615822f78d987bda31debf85",
+  "proof_hash": "10903a7280e3a2c932af30b9e66b4b2f78b820059901daa7d6887db48bca5956",
+  "verification_ms": 34423,
+  "detail": "candidate elaboration failed: exit status: 1 Elaborate.lean:30:0: error: proof package JSON complexity limit exceeded"
+}

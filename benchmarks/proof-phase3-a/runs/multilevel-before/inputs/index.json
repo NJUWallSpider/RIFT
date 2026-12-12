@@ -1,0 +1,15 @@
+[
+  {
+    "instance_id": "lp_halfspace",
+    "claim_id": "multilevel_private",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/lp_halfspace.mps",
+      "sha256": "e4e99980a2cdff876d7053b2e90af6226b4e17e512346eb3229aeca41ed33f3e"
+    },
+    "candidate": {
+      "path": "inputs/candidates/lp_halfspace-multilevel_private.lean",
+      "sha256": "100b87792d15af903b6e879b73f101dfcf04d4bb8a340a461a62fe5115922c71"
+    }
+  }
+]

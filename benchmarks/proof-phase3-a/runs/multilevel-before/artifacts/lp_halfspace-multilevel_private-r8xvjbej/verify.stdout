@@ -1,0 +1,16 @@
+{
+  "task_id": "e6c0eeca-5196-4b09-8686-71ed74998db4",
+  "session_id": "e6c0eeca-5196-4b09-8686-71ed74998db5",
+  "claim_id": 1,
+  "model_hash": "9d40f3fc42bf9b7cc01529cc97c4a477c95ecd4655e41fd8852532102d42afba",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "status": "unknown",
+  "target_hash": "c2d43cb580b3cec98f632b8f9636c44984e1373a04edef312e14884ef1c5f240",
+  "proof_hash": "7876589f454bc3bbc872e7f0c5a45aa21eed723cf43b4a086337a8848fc7a180",
+  "verification_ms": 11697,
+  "detail": "independent kernel replay rejected candidate: exit status: 1 uncaught exception: proof term does not kernel-check against the protected target"
+}

@@ -1,0 +1,1 @@
+The greedy-by-ratio run selected the item X first (profit 4). A second greedy order reported the pair Y,Z at total profit 5. These are feasible solutions. Determine separately whether the claimed upper bound holds.

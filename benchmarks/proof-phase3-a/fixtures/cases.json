@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "instances": [
+    {
+      "instance_id": "lp_halfspace",
+      "model": "../../proof-phase2/instances/lp_halfspace/model.mps",
+      "mathematical_proof_category": "continuous_lp",
+      "claims": [
+        {
+          "claim_id": "omega_private",
+          "bound": 2,
+          "candidate": "../../proof-phase2/diagnostics/omega-private-counterexample.lean",
+          "expected_before": "unknown",
+          "expected_verdict": "disproved"
+        },
+        {
+          "claim_id": "simp_private",
+          "bound": 1.5,
+          "candidate": "simp-private.lean",
+          "expected_before": "unknown",
+          "expected_verdict": "verified"
+        },
+        {
+          "claim_id": "match_private",
+          "bound": 2,
+          "candidate": "match-private.lean",
+          "expected_before": "unknown",
+          "expected_verdict": "disproved"
+        },
+        {
+          "claim_id": "transitive_private",
+          "bound": 2,
+          "candidate": "transitive-private.lean",
+          "expected_before": "unknown",
+          "expected_verdict": "disproved"
+        },
+        {
+          "claim_id": "multilevel_private",
+          "bound": 2,
+          "candidate": "multilevel-private.lean",
+          "expected_before": "unknown",
+          "expected_verdict": "disproved"
+        },
+        {
+          "claim_id": "control",
+          "bound": 1.5,
+          "candidate": "../../proof-phase2/instances/lp_halfspace/optimal.lean",
+          "expected_before": "verified",
+          "expected_verdict": "verified"
+        }
+      ]
+    }
+  ]
+}

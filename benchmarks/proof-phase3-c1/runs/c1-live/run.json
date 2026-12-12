@@ -1,0 +1,14 @@
+{
+  "started_at": "2026-12-12T07:00:42.267420+00:00",
+  "stages": [
+    "e2",
+    "e3"
+  ],
+  "task_seconds": 420,
+  "outer_seconds": 480,
+  "inputs": "<workspace>/benchmarks/proof-phase3-c1/runs/inputs",
+  "rift_binary": "<experiment-toolchain>/target/debug/rift",
+  "rift_version": "rift 0.1.0",
+  "rift_binary_sha256": "192c8f7e3d9254a4e1dee72ecb007ebe7d32ea0a751ac87f4b86c3ee85c76587",
+  "lean_project": "<experiment-toolchain>/tools/proof-lean"
+}

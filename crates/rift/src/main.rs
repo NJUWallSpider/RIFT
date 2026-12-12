@@ -10,6 +10,7 @@ mod ipc;
 mod ipc_relay;
 mod journal;
 mod package;
+mod proof;
 mod report;
 mod runtime;
 mod session;
@@ -73,6 +74,17 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }) => {
             bootstrap::checker(yes).await?;
             verify_solution(&model, &solution)
+        }
+        Some(Command::Proof {
+            proof_project,
+            task_seconds,
+            command,
+        }) => {
+            let cancel = CancellationToken::new();
+            let signal = tokio::spawn(cancel_on_signal(cancel.clone()));
+            let result = proof::run(command, proof_project, task_seconds, cancel).await;
+            signal.abort();
+            result
         }
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {

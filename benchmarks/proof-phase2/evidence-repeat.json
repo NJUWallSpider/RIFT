@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "instances": [
+    {
+      "instance_id": "lp_halfspace",
+      "model": "instances/lp_halfspace/model.mps",
+      "objective_sense": "minimize",
+      "mathematical_proof_category": "continuous_lp",
+      "reasoning_style": "structured_lp_dual_log",
+      "evidence": "instances/lp_halfspace/solver-log-evidence.txt",
+      "reference_optimum": 1.5,
+      "claims": [
+        {
+          "claim_id": "optimal",
+          "claim_kind": "dual_bound",
+          "bound": 1.5,
+          "expected_verdict": "verified"
+        }
+      ]
+    }
+  ]
+}

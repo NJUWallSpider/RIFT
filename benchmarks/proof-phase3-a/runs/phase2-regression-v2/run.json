@@ -1,0 +1,29 @@
+{
+  "recorded_at": "2026-12-12T04:31:13.919865+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/target/debug/rift",
+    "--project",
+    "<experiment-toolchain>/tools/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2",
+    "offline",
+    "--variant",
+    "after",
+    "--manifest",
+    "<workspace>/benchmarks/proof-phase2/cases.json",
+    "--jobs",
+    "3"
+  ],
+  "run_kind": "offline",
+  "variant": "after",
+  "rift_binary": "<experiment-toolchain>/target/debug/rift",
+  "rift_binary_sha256": "ec982346c736fbabd02f2ee2e82cc247ac0f8fe5bb4d0b82db0f1acf9d475763",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/tools/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 3,
+  "fixture_manifest_sha256": "955f2b763f530c9e605df8f68479a4b4b82c95035d6ac2925405a70cfea13718"
+}

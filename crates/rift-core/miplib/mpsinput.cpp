@@ -23,6 +23,15 @@
 #define BLANK             ' '
 #define INFBOUND          1e20
 
+namespace
+{
+class UnsupportedMps : public std::runtime_error
+{
+public:
+   using std::runtime_error::runtime_error;
+};
+}
+
 /* fill the line from \p pos up to column MPS_MIN_LINELEN with blanks. */
 static
 void clearFrom(
@@ -66,7 +75,7 @@ const char* SyntaxError::what() const throw()
    return msg.c_str();
 }
 
-MpsInput::MpsInput()
+MpsInput::MpsInput(bool exact)
 {
    section     = MPS_NAME;
    model       = NULL;
@@ -74,6 +83,8 @@ MpsInput::MpsInput()
    lineno      = 0;
    isInteger   = false;
    isNewFormat = false;
+   exactModel  = exact;
+   unsupportedFeature = false;
    buf[0]      = '\0';
    f0          = NULL;
    f1          = NULL;
@@ -135,6 +146,30 @@ bool MpsInput::readLine()
          assert(f0 != 0);
          f1 = strtok_r(NULL, " ", &nexttok);
          f2 = strtok_r(NULL, " ", &nexttok);
+         if (exactModel)
+         {
+            if (f1 != NULL && *f1 == '$')
+               f1 = f2 = NULL;
+            else if (f2 != NULL && *f2 == '$')
+               f2 = NULL;
+
+            const std::string header(f0);
+            const bool name = header == "NAME";
+            const bool objective = header == "OBJSENSE" || header == "OBJSEN" || header == "OBJNAME";
+            const bool structural = header == "ROWS" || header == "COLUMNS" || header == "RHS"
+                                 || header == "RANGES" || header == "BOUNDS" || header == "ENDATA";
+            if (!(name || objective || structural))
+               throw UnsupportedMps("unsupported MPS section: " + header);
+            if ((structural && f1 != NULL) || (objective && f2 != NULL)
+                || (name && f2 != NULL && strcmp(f2, "FREE")))
+               throw UnsupportedMps("unsupported MPS header form: " + header);
+            if (f2 != NULL)
+            {
+               const char* extra = strtok_r(NULL, " ", &nexttok);
+               if (extra != NULL && *extra != '$')
+                  throw UnsupportedMps("unsupported fields in MPS header: " + header);
+            }
+         }
          return true;
       }
 
@@ -231,6 +266,12 @@ bool MpsInput::readLine()
          }
          if( (NULL == (f5 = strtok_r(NULL, " ", &nexttok))) || (*f5 == '$') )
             f5 = 0;
+         else if (exactModel)
+         {
+            const char* extra = strtok_r(NULL, " ", &nexttok);
+            if (extra != NULL && *extra != '$')
+               throw UnsupportedMps("unsupported extra MPS card fields");
+         }
       }
       while( false );
 
@@ -239,6 +280,8 @@ bool MpsInput::readLine()
          const char* marker = f2 && !strcmp(f2, "'MARKER'") ? f3 : f4;
          if (section != MPS_COLUMNS || marker == NULL)
             throw SyntaxError(buf, lineno);
+         if (exactModel && strcmp(marker, "'INTORG'") && strcmp(marker, "'INTEND'"))
+            throw UnsupportedMps(std::string("unsupported MPS marker: ") + marker);
          if (!strcmp(marker, "'INTORG'") && !isInteger)
             isInteger = true;
          else if (!strcmp(marker, "'INTEND'") && isInteger)
@@ -470,7 +513,7 @@ void MpsInput::readRhs()
       if (rhsname.empty())
          rhsname = f1;
       if (rhsname != f1)
-         throw std::invalid_argument("multiple RHS vectors");
+         throw UnsupportedMps("multiple RHS vectors");
 
       const auto assign = [&](const char* row, const char* text)
       {
@@ -527,7 +570,7 @@ void MpsInput::readRanges()
       if (rngname.empty())
          rngname = f1;
       if (rngname != f1)
-         throw std::invalid_argument("multiple RANGES vectors");
+         throw UnsupportedMps("multiple RANGES vectors");
 
       /* The rules are:
        * Row Sign   LHS             RHS
@@ -614,7 +657,7 @@ void MpsInput::readBounds()
       bool needsValue = type == "LO" || type == "UP" || type == "FX"
                      || type == "LI" || type == "UI";
       if (!needsValue && type != "FR" && type != "MI" && type != "PL" && type != "BV")
-         throw std::invalid_argument("unsupported bound type: " + type);
+         throw UnsupportedMps("unsupported bound type: " + type);
       if ((needsValue && f3 != NULL && f4 == NULL)
           || (!needsValue && f2 != NULL && f3 == NULL))
          insertName("_BND_", true);
@@ -623,7 +666,7 @@ void MpsInput::readBounds()
       if (bndname.empty())
          bndname = f2;
       if (bndname != f2)
-         throw std::invalid_argument("multiple BOUNDS vectors");
+         throw UnsupportedMps("multiple BOUNDS vectors");
 
       Var* var = model->getVar(f3);
       if (var == NULL)
@@ -848,6 +891,8 @@ bool MpsInput::readMps(const char* filename, Model* destination)
    catch (const std::exception& error)
    {
       std::cerr << "MPS line " << lineno << ": " << error.what() << '\n';
+      unsupportedFeature = dynamic_cast<const UnsupportedMps*>(&error) != NULL
+                        || dynamic_cast<const std::range_error*>(&error) != NULL;
    }
    if (gzclose(gzfp) != Z_OK && success)
    {

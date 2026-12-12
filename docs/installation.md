@@ -80,6 +80,8 @@ bash scripts/package.sh
 
 The script builds the CLI and native Workers, verifies the Checker's shared-library dependencies, generates the Codex protocol schemas, and writes the archive to `dist/`. Install the resulting archive using the same steps above.
 
+Linux users can enable independent Lean verification of Adaptive dual bounds after building the pinned Lean project and checking Bubblewrap support. [Proof Agent installation](proof-agent.md#install-and-check)
+
 ## Troubleshooting
 
 | Symptom | What to check |

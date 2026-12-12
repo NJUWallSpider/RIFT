@@ -30,6 +30,8 @@ The Controller sends candidate solutions from both tracks to a separate process 
 
 The Controller keeps the best active primal and dual information, checks for conflicts, records the source and trust of accepted claims, and applies the gap and termination rules. It coordinates shutdown on time limits, cancellation, or a mathematical conclusion. The result and journal preserve the inputs to that decision. [Result semantics](result-semantics.md)
 
+Proof-enabled solves queue Adaptive finite dual claims for a separate Codex session and an independent Lean verifier. The Checker exports the original model as exact rationals. The Controller binds each Lean verdict to its claim before applying the configured proof policy. [Proof Agent](proof-agent.md)
+
 ## Observer and terminal UI
 
 Observer reads solving progress and reports it to the user. The Controller owns the mathematical state and termination decisions. The TUI displays both tracks, the active bounds, the gap, convergence history, and major events. JSON and JSON Lines provide the same result provenance for automation.

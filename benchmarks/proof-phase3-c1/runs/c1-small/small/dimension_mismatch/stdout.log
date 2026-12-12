@@ -1,0 +1,31 @@
+{
+  "canonical_bound": 5.0,
+  "certificate_bytes": 272,
+  "certificate_target_hash": null,
+  "certified_objective": null,
+  "check_kind": "disproof",
+  "claim_id": 1,
+  "claim_kind": "dual_bound",
+  "columns": 2,
+  "deadline": 100000,
+  "detail": "witness dimension mismatch: expected 2 original columns",
+  "failure_stage": "certificate_input",
+  "lean": {
+    "elaboration_ms": null,
+    "kernel_replay_ms": null,
+    "target_compile_ms": null
+  },
+  "model_hash": "73df64cf95f85cf48e5ac3c55f66f1216d93e621e284db8d9394a2d6fc3a3558",
+  "model_preparation_ms": 267,
+  "objective_sense": "minimize",
+  "proof_hash": "e14ac939eb508f68d4d89f158ab7a04bce170cafe4c15ebbe12a24aa204a5feb",
+  "rows": 1,
+  "semantics": "exact_mps",
+  "session_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfc",
+  "status": "error",
+  "target_hash": "5245400f0220feaf2f32372ee43b524bda793273d6f74cdd692ef025bdeed716",
+  "task_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfd",
+  "task_ms": 268,
+  "verification_ms": 0,
+  "wall_ms": 268
+}

@@ -1,0 +1,80 @@
+[
+  {
+    "instance_id": "lp_ranged_decimal",
+    "claim_id": "optimal",
+    "bound": 0.5,
+    "model": {
+      "path": "inputs/models/lp_ranged_decimal.mps",
+      "sha256": "8ae6a698dd16ee60a0d7b6bfa40223e4890f60576b49bed2150406d108c1c6bb"
+    },
+    "evidence": {
+      "path": "inputs/evidence/lp_ranged_decimal-optimal.txt",
+      "sha256": "c17f7a1feb7ecc0395a0896bebcbfc7cca8b5344447eabcd4f5b968f2a5b7f88"
+    }
+  },
+  {
+    "instance_id": "ip_rounding",
+    "claim_id": "optimal",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/ip_rounding.mps",
+      "sha256": "4726db27cba674ca1a480eab5d00fa4f41c23878ce8d10c686073192f79d82e9"
+    },
+    "evidence": {
+      "path": "inputs/evidence/ip_rounding-optimal.txt",
+      "sha256": "c41fac01776b14d40081ac228310eee45ef6c207ce5859d418221e75087ac1d5"
+    }
+  },
+  {
+    "instance_id": "mixed_activation",
+    "claim_id": "optimal",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/mixed_activation.mps",
+      "sha256": "a20a8dbde10ddf39797b26fe7b5fa57016bca2392f550b17ec2b8424e43f1a61"
+    },
+    "evidence": {
+      "path": "inputs/evidence/mixed_activation-optimal.txt",
+      "sha256": "ef7a7a04dfd11a73cd994e5719c20a0d1c181cf147627e4f83f2a5d1adc7cffa"
+    }
+  },
+  {
+    "instance_id": "ip_parity",
+    "claim_id": "optimal",
+    "bound": 4,
+    "model": {
+      "path": "inputs/models/ip_parity.mps",
+      "sha256": "dab4f0b4cedcde4e3d46d6bd7355b1d05c5a80cf40930979ab5cb96a0f16f56e"
+    },
+    "evidence": {
+      "path": "inputs/evidence/ip_parity-optimal.txt",
+      "sha256": "0548f71c3fddeb3884550eda23f09008f6a2671cfca9bbce893f607c2e6c67e8"
+    }
+  },
+  {
+    "instance_id": "triangle_set_cover",
+    "claim_id": "optimal",
+    "bound": 2,
+    "model": {
+      "path": "inputs/models/triangle_set_cover.mps",
+      "sha256": "f74b8bc576096795c37b74fdff4c1909ab011cfd0dd52ee6ef833cddca8ee060"
+    },
+    "evidence": {
+      "path": "inputs/evidence/triangle_set_cover-optimal.txt",
+      "sha256": "b8ae1842513cb2b889917ddc6fef961bb6027f384f1f18f6df62df638bdfcd2a"
+    }
+  },
+  {
+    "instance_id": "triangle_set_cover",
+    "claim_id": "wrong",
+    "bound": 3,
+    "model": {
+      "path": "inputs/models/triangle_set_cover.mps",
+      "sha256": "f74b8bc576096795c37b74fdff4c1909ab011cfd0dd52ee6ef833cddca8ee060"
+    },
+    "evidence": {
+      "path": "inputs/evidence/triangle_set_cover-wrong.txt",
+      "sha256": "b4442275251d2d137f807ea8581026fe39be617d5f2c6d716f717619a9c8629d"
+    }
+  }
+]

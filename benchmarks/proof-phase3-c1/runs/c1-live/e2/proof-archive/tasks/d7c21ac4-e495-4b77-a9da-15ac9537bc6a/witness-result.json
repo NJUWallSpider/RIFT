@@ -1,0 +1,33 @@
+{
+  "canonical_bound": 404655210.0,
+  "certificate_bytes": 100189,
+  "certificate_target_hash": null,
+  "certified_objective": null,
+  "check_kind": "disproof",
+  "claim_id": 310,
+  "claim_kind": "dual_bound",
+  "columns": 11100,
+  "deadline": 420000,
+  "detail": "Detailed diagnostic retained in the local experiment archive.",
+  "failure_stage": "certificate_input",
+  "lean": {
+    "elaboration_ms": null,
+    "kernel_replay_ms": null,
+    "target_compile_ms": null
+  },
+  "model_hash": "3ee38ec5256a59e32236dd7fb7ee5ffc857a41918276bd29710e33a5ce94998c",
+  "model_preparation_ms": 1509899,
+  "objective_sense": "minimize",
+  "packed_render_ms": 253,
+  "proof_hash": "4ceeb9f4e65b8fa1bb496639b7055745dd63edc33e6d6adcaf0c3f5e85ed4c9b",
+  "rows": 593,
+  "semantics": "exact_mps",
+  "session_id": "d7c21ac4-e495-4b77-a9da-15ac9537bd5c",
+  "shared_builds": [],
+  "status": "cancelled",
+  "target_hash": "5e1977f9fca3f2620df27597e0af5ff38f805ed115e985b479d8bfd4abd4073f",
+  "task_id": "d7c21ac4-e495-4b77-a9da-15ac9537bc6a",
+  "task_ms": 1510185,
+  "verification_ms": 0,
+  "wall_ms": 1510185
+}

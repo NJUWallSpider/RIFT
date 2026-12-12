@@ -103,6 +103,9 @@ impl Adaptive {
         let cwd = &self.paths.workspace;
         let prepared = async {
             client.initialize().await?;
+            self.environment
+                .check_proof_isolation(client, &self.paths)
+                .await?;
             self.environment.prepare_python().await?;
             crate::session::write_json(
                 &self.paths.adaptive.join("environment.json"),

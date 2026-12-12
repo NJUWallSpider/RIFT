@@ -1,4 +1,7 @@
-use crate::{ArtifactId, ClaimId, EventId, SessionId, claim::Claim, miplib::VerificationResult};
+use crate::{
+    ArtifactId, ClaimId, EventId, SessionId, claim::Claim, miplib::VerificationResult,
+    proof::ProofResult,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,18 @@ pub enum Event {
         claim_id: ClaimId,
         submitted_artifact: ArtifactId,
         result: VerificationResult,
+    },
+    ProofAgentStarted {
+        task_id: uuid::Uuid,
+        claim_id: ClaimId,
+    },
+    ProofCandidateArchived {
+        task_id: uuid::Uuid,
+        claim_id: ClaimId,
+        proof_hash: ArtifactId,
+    },
+    ProofFinished {
+        result: ProofResult,
     },
     LaneExited {
         lane: Lane,

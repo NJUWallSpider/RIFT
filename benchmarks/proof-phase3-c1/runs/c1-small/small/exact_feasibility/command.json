@@ -1,0 +1,34 @@
+{
+  "argv": [
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-4/task/tasks/f64ce185-d97c-427e-9783-3a72ffd3b194/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/exact_feasibility/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/exact_feasibility/proof-archive",
+    "--feasible-only"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/exact_feasibility/time.log",
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-4/task/tasks/f64ce185-d97c-427e-9783-3a72ffd3b194/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/exact_feasibility/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/exact_feasibility/proof-archive",
+    "--feasible-only"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 130,
+  "started_at": "2026-12-12T06:39:18.940806+00:00"
+}

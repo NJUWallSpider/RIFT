@@ -1,0 +1,13 @@
+NAME mixed_activation FREE
+ROWS
+ N OBJ
+ G D
+COLUMNS
+ X OBJ 2 D 1
+ Y OBJ 1 D 1
+RHS
+ G D 1
+BOUNDS
+ BV B X
+ UP B Y 0.5
+ENDATA

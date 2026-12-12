@@ -1,0 +1,19 @@
+{
+  "task_id": "271235a0-4d0b-46ab-b45d-41521e600ee4",
+  "session_id": "271235a0-4d0b-46ab-b45d-41521e600ee5",
+  "claim_id": 1,
+  "model_hash": "8796642017bfaa6c65667cd58fe3ffd90a7c40a538618dde04b15f8c24fa2dd3",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/tasks/271235a0-4d0b-46ab-b45d-41521e600ee4/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/tasks/271235a0-4d0b-46ab-b45d-41521e600ee4/RIFTTarget.lean",
+  "target_hash": "35d34f4789741d31c41fe3db148ae50edf17d22beab4aaffdbb6fb3f75e86226",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-optimal-ftkxxr5x/task/empty-transcript.jsonl"
+}

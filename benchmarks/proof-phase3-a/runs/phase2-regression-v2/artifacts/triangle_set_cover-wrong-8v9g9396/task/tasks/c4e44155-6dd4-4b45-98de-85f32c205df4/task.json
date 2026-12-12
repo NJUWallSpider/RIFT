@@ -1,0 +1,19 @@
+{
+  "task_id": "c4e44155-6dd4-4b45-98de-85f32c205df4",
+  "session_id": "c4e44155-6dd4-4b45-98de-85f32c205df5",
+  "claim_id": 1,
+  "model_hash": "d954ebd915727f520089a55e1a955c8002dd1fb1244a952a42ae90bd16339ac0",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 3.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/tasks/c4e44155-6dd4-4b45-98de-85f32c205df4/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/tasks/c4e44155-6dd4-4b45-98de-85f32c205df4/RIFTTarget.lean",
+  "target_hash": "e06f3d4c90050377f2e275b324fc66c2b3699a49e9a741a5202a32f76c1d8a33",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-v2/artifacts/triangle_set_cover-wrong-8v9g9396/task/empty-transcript.jsonl"
+}

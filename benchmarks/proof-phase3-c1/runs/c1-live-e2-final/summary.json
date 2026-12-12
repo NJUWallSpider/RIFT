@@ -1,0 +1,12 @@
+{
+  "record_count": 1,
+  "outcomes_by_phase": {
+    "e2": {
+      "lean_rejected": 1
+    }
+  },
+  "failed_controls": [],
+  "identity_mismatches": [],
+  "rift_binary_unchanged": false,
+  "results": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-live-e2-final/results.jsonl"
+}

@@ -1,0 +1,31 @@
+{
+  "canonical_bound": 4.0,
+  "certificate_bytes": 281,
+  "certificate_target_hash": "94b3396ea636cfc310c8f49fc67a18392ddcc898460aed5af6333d948569ad37",
+  "certified_objective": null,
+  "check_kind": "disproof",
+  "claim_id": 1,
+  "claim_kind": "dual_bound",
+  "columns": 2,
+  "deadline": 100000,
+  "detail": "candidate elaboration failed: exit status: 1 Elaborate.lean:8:4: error: Tactic `decide` failed for proposition\n  Rift.PrimalWitness.disproves Rift.Target.model Rift.Target.witnessData Rift.Target.witnessObjective\n      Rift.Target.bound =\n    true\nbecause its `Decidable` instance\n  instDecidableEqBool\n    (Rift.PrimalWitness.disproves Rift.Target.model Rift.Target.witnessData Rift.Target.witnessObjective\n      Rift.Target.bound)\n    true\ndid not reduce to `isTrue` or `isFalse`.\n\nReduction got stuck at the `Decidable` instance\n  match\n    Rift.PrimalWitness.disproves Rift.Target.model Rift.Target.witnessData Rift.Target.witnessObjective\n      Rift.Target.bound,\n    true with\n  | false, false => isTrue ⋯\n  | false, true => isFalse ⋯\n  | true, false => isFalse ⋯\n  | true, true => isTrue ⋯",
+  "failure_stage": "lean",
+  "lean": {
+    "elaboration_ms": 1578,
+    "kernel_replay_ms": null,
+    "target_compile_ms": 1465
+  },
+  "model_hash": "73df64cf95f85cf48e5ac3c55f66f1216d93e621e284db8d9394a2d6fc3a3558",
+  "model_preparation_ms": 242,
+  "objective_sense": "minimize",
+  "proof_hash": "d3b30666eb1f6dbbf7db158c808ca943149ba9a130b3c1b857bc4c5633c038a8",
+  "rows": 1,
+  "semantics": "exact_mps",
+  "session_id": "f64ce185-d97c-427e-9783-3a72ffd3b195",
+  "status": "unknown",
+  "target_hash": "9dad7ffbc5d3738d049160d006c92e8c5519b8e9ff3a3bf9388f85b81b09a29a",
+  "task_id": "f64ce185-d97c-427e-9783-3a72ffd3b194",
+  "task_ms": 3302,
+  "verification_ms": 3044,
+  "wall_ms": 3302
+}

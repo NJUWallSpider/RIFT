@@ -1,0 +1,31 @@
+{
+  "canonical_bound": 404655210.0,
+  "certificate_bytes": 100189,
+  "certificate_target_hash": "5770baea36477c60b413080be17893a154b446a9edbc8e68fb225ced4fd65a52",
+  "certified_objective": null,
+  "check_kind": "disproof",
+  "claim_id": 310,
+  "claim_kind": "dual_bound",
+  "columns": 11100,
+  "deadline": 160000,
+  "detail": "The elaboration process exited with status 153 (SIGXFSZ).",
+  "failure_stage": "lean",
+  "lean": {
+    "elaboration_ms": null,
+    "kernel_replay_ms": null,
+    "target_compile_ms": 111328
+  },
+  "model_hash": "3ee38ec5256a59e32236dd7fb7ee5ffc857a41918276bd29710e33a5ce94998c",
+  "model_preparation_ms": 1233,
+  "objective_sense": "minimize",
+  "proof_hash": "4ceeb9f4e65b8fa1bb496639b7055745dd63edc33e6d6adcaf0c3f5e85ed4c9b",
+  "rows": 593,
+  "semantics": "exact_mps",
+  "session_id": "d7c21ac4-e495-4b77-a9da-15ac9537bd5c",
+  "status": "error",
+  "target_hash": "5e1977f9fca3f2620df27597e0af5ff38f805ed115e985b479d8bfd4abd4073f",
+  "task_id": "d7c21ac4-e495-4b77-a9da-15ac9537bc6a",
+  "task_ms": 112816,
+  "verification_ms": 0,
+  "wall_ms": 112816
+}

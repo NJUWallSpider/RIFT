@@ -1,0 +1,14 @@
+NAME lp_row_combination FREE
+ROWS
+ N OBJ
+ G R1
+ G R2
+COLUMNS
+ X OBJ 3 R1 1
+ X R2 2
+ Y OBJ 2 R1 1
+ Y R2 1
+RHS
+ G R1 3
+ G R2 4
+ENDATA

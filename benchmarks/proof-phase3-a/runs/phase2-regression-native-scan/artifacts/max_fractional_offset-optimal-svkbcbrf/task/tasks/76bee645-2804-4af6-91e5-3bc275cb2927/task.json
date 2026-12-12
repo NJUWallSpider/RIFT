@@ -1,0 +1,19 @@
+{
+  "task_id": "76bee645-2804-4af6-91e5-3bc275cb2927",
+  "session_id": "76bee645-2804-4af6-91e5-3bc275cb2926",
+  "claim_id": 1,
+  "model_hash": "ef036c139f4d1f4cafb82fcec77f57ae76aaf99cdc5e172a32e7a76edb131664",
+  "claim_kind": "dual_bound",
+  "canonical_bound": -2.125,
+  "objective_sense": "maximize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/tasks/76bee645-2804-4af6-91e5-3bc275cb2927/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/tasks/76bee645-2804-4af6-91e5-3bc275cb2927/RIFTTarget.lean",
+  "target_hash": "cb8d9e32aa337c37de533c05676516b773624f186016965e07f7e9177139a3bd",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/max_fractional_offset-optimal-svkbcbrf/task/empty-transcript.jsonl"
+}

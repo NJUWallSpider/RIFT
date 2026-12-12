@@ -2,7 +2,7 @@ use crate::cli::{Format, SolveArgs};
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
 use directories::ProjectDirs;
-use rift_core::bounds::Finite;
+use rift_core::{bounds::Finite, proof::ProofMode};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, env, fmt, fs, path::PathBuf, str::FromStr, time::Duration};
 
@@ -155,6 +155,8 @@ pub struct Settings {
     pub solver: SolverSettings,
     pub adaptive: AdaptiveSettings,
     pub observer: ObserverSettings,
+    #[serde(skip_serializing_if = "ProofSettings::is_off")]
+    pub proof: ProofSettings,
     pub resources: ResourceSettings,
     pub ui: UiSettings,
 }
@@ -218,6 +220,68 @@ impl Default for ObserverSettings {
             min_interval_seconds: 15,
             max_interval_seconds: 60,
         }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProofSettings {
+    pub mode: ProofMode,
+    pub task_seconds: u64,
+    pub cpus: u32,
+    pub queue_capacity: usize,
+    pub project: Option<PathBuf>,
+    pub model: Option<String>,
+    pub effort: String,
+}
+
+impl Default for ProofSettings {
+    fn default() -> Self {
+        Self {
+            mode: ProofMode::Off,
+            task_seconds: 300,
+            cpus: 1,
+            queue_capacity: 4,
+            project: None,
+            model: None,
+            effort: "high".into(),
+        }
+    }
+}
+
+impl ProofSettings {
+    fn is_off(&self) -> bool {
+        self.mode.is_off()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=86_400).contains(&self.task_seconds),
+            "proof task limit must be between 1 and 86400 seconds"
+        );
+        ensure!(
+            (1..=64).contains(&self.queue_capacity),
+            "proof queue capacity must be between 1 and 64"
+        );
+        ensure!(
+            self.cpus > 0 && i32::try_from(self.cpus).is_ok(),
+            "invalid proof CPU limit"
+        );
+        Ok(())
+    }
+
+    pub fn project(&self) -> Result<PathBuf> {
+        let path = self
+            .project
+            .clone()
+            .or_else(|| env::var_os("RIFT_PROOF_PROJECT").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("proof-lean"));
+        path.canonicalize().with_context(|| {
+            format!(
+                "locate the Lean project at {} (set --proof-project or RIFT_PROOF_PROJECT)",
+                path.display()
+            )
+        })
     }
 }
 
@@ -289,6 +353,13 @@ impl Settings {
         self.observer.model = args.observer_model.or(self.observer.model);
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
+        self.proof.mode = args.proof_mode.unwrap_or(self.proof.mode);
+        self.proof.task_seconds = args.proof_task_seconds.unwrap_or(self.proof.task_seconds);
+        self.proof.cpus = args.proof_cpus.unwrap_or(self.proof.cpus);
+        self.proof.project = args.proof_project.or(self.proof.project);
+        if !self.proof.mode.is_off() {
+            self.proof.validate()?;
+        }
         self.resources.threads = args.threads.or(self.resources.threads);
         self.ui.theme = args.theme.unwrap_or(self.ui.theme);
         self.ui.language = args.language.unwrap_or(self.ui.language);

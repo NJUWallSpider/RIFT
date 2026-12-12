@@ -1,0 +1,12 @@
+NAME lp_ranged_decimal FREE
+ROWS
+ N OBJ
+ L D
+COLUMNS
+ X OBJ 0.1 D 0.2
+RHS
+ G D 0.8
+ G OBJ -0.2
+RANGES
+ G D 0.2
+ENDATA

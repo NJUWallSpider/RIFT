@@ -1,0 +1,7 @@
+time: 798ms
+'direct' depends on axioms: [propext, Classical.choice, Quot.sound]
+time: 667ms
+'named' depends on axioms: [propext, Classical.choice, Quot.sound]
+direct proof value bytes = 28737510
+named proof value bytes = 379404
+elapsed_s=21.12 peak_rss_kib=1911724 status=0

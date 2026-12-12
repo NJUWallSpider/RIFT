@@ -1,0 +1,19 @@
+{
+  "task_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfd",
+  "session_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfc",
+  "claim_id": 1,
+  "model_hash": "73df64cf95f85cf48e5ac3c55f66f1216d93e621e284db8d9394a2d6fc3a3558",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 5.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/tasks/ae0e1fc2-7a41-4d2f-9348-cba514b74bfd/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/tasks/ae0e1fc2-7a41-4d2f-9348-cba514b74bfd/RIFTTarget.lean",
+  "target_hash": "5245400f0220feaf2f32372ee43b524bda793273d6f74cdd692ef025bdeed716",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/empty-transcript.jsonl"
+}

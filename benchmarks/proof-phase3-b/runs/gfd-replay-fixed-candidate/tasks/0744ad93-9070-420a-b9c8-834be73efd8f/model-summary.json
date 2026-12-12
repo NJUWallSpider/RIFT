@@ -1,0 +1,24 @@
+{
+  "model": {
+    "columns": 227535,
+    "nonzeros": 1233372,
+    "rows": 457985
+  },
+  "model_hash": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+  "objective_offset": "0",
+  "objective_sense": "minimize",
+  "objective_support": [
+    {
+      "coefficient": "1",
+      "index": 188053
+    }
+  ],
+  "slice": {
+    "index": 188053,
+    "integer": true,
+    "lower": "1",
+    "name": "X00203803",
+    "retained_rows": 0,
+    "upper": "126080"
+  }
+}

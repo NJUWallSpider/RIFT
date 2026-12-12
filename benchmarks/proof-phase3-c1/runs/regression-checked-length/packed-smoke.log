@@ -1,0 +1,4 @@
+packed_setup packed-2051: prepared (matched)
+packed dense_row_satisfied: disproved (matched)
+packed dense_row_violated: lean_rejected (matched)
+{"record_count": 3, "outcomes_by_phase": {"packed_setup": {"prepared": 1}, "packed": {"disproved": 1, "lean_rejected": 1}}, "failed_controls": [], "identity_mismatches": [], "rift_binary_unchanged": true, "results": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/results.jsonl"}

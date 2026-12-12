@@ -1,0 +1,13 @@
+{
+  "started_at": "2026-12-12T07:34:49.703063+00:00",
+  "stages": [
+    "small"
+  ],
+  "task_seconds": 100,
+  "outer_seconds": 130,
+  "inputs": "<workspace>/benchmarks/proof-phase3-c1/runs/inputs",
+  "rift_binary": "<workspace>/benchmarks/proof-phase3-c1/runs/regression-structured/rift",
+  "rift_version": "rift 0.1.0",
+  "rift_binary_sha256": "61d1d2209a0ace1dfbef03f3cd613041c964480045c6ce8cacd3cc4e73dc5eb3",
+  "lean_project": "<workspace>/proof-lean"
+}

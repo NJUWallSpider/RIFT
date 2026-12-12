@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/task-with-missing-model.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/proof-archive"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/time.log",
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/task-with-missing-model.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/absent_model/proof-archive"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 130,
+  "started_at": "2026-12-12T06:41:28.638394+00:00"
+}

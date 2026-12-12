@@ -1,0 +1,15 @@
+{
+  "record_count": 2,
+  "outcomes_by_phase": {
+    "e2": {
+      "outer_timeout": 1
+    },
+    "e3": {
+      "task_timeout": 1
+    }
+  },
+  "failed_controls": [],
+  "identity_mismatches": [],
+  "rift_binary_unchanged": true,
+  "results": "<workspace>/benchmarks/proof-phase3-c1/runs/c1-live/results.jsonl"
+}

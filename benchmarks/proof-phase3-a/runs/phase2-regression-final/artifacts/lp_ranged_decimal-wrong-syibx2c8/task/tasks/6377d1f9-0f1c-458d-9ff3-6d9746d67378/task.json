@@ -1,0 +1,19 @@
+{
+  "task_id": "6377d1f9-0f1c-458d-9ff3-6d9746d67378",
+  "session_id": "6377d1f9-0f1c-458d-9ff3-6d9746d67379",
+  "claim_id": 1,
+  "model_hash": "752f5ddfe3e891771b5d1bdb01d7742f6b3ebda3d0847d66dbb94d0c9787b0d2",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 0.75,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/tasks/6377d1f9-0f1c-458d-9ff3-6d9746d67378/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/tasks/6377d1f9-0f1c-458d-9ff3-6d9746d67378/RIFTTarget.lean",
+  "target_hash": "67c8377eb3ebca7655983628c56e2f9ce0f57a0095168aedf540f85d59202307",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/lp_ranged_decimal-wrong-syibx2c8/task/empty-transcript.jsonl"
+}

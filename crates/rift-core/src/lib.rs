@@ -6,6 +6,7 @@ pub mod controller;
 pub mod dependencies;
 pub mod event;
 pub mod miplib;
+pub mod proof;
 pub mod protocol;
 pub mod result;
 pub mod state;

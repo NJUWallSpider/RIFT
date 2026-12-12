@@ -1,0 +1,19 @@
+{
+  "task_id": "3d56c93e-714a-4d1a-8b69-2c3d8be589c8",
+  "session_id": "3d56c93e-714a-4d1a-8b69-2c3d8be589c9",
+  "claim_id": 1,
+  "model_hash": "b71eaba0b6852f301d83ec3688fc35715ef0b30453b44f989bc1505b0f2020d0",
+  "claim_kind": "dual_bound",
+  "canonical_bound": -5.0,
+  "objective_sense": "maximize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/tasks/3d56c93e-714a-4d1a-8b69-2c3d8be589c8/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/tasks/3d56c93e-714a-4d1a-8b69-2c3d8be589c8/RIFTTarget.lean",
+  "target_hash": "52e8abc2a800c4ba78320d702d412faa107a726edd3a91cc006c2371a3a466d9",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/binary_knapsack-optimal-gfi5eful/task/empty-transcript.jsonl"
+}

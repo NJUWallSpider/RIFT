@@ -1,0 +1,11 @@
+NAME lp_halfspace FREE
+ROWS
+ N OBJ
+ G D
+COLUMNS
+ X OBJ 1 D 1
+RHS
+ G D 1.5
+BOUNDS
+ FR B X
+ENDATA

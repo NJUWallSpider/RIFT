@@ -1,0 +1,17 @@
+{
+  "task_id": "d7c21ac4-e495-4b77-a9da-15ac9537bc6a",
+  "session_id": "d7c21ac4-e495-4b77-a9da-15ac9537bd5c",
+  "claim_id": 310,
+  "model_hash": "3ee38ec5256a59e32236dd7fb7ee5ffc857a41918276bd29710e33a5ce94998c",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 404655210.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 420000,
+  "status": "unknown",
+  "target_hash": "5e1977f9fca3f2620df27597e0af5ff38f805ed115e985b479d8bfd4abd4073f",
+  "verification_ms": 0,
+  "generation_ms": 415715,
+  "task_ms": 420247,
+  "detail": "proof task timed out"
+}

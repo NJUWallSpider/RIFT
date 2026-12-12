@@ -1,0 +1,1 @@
+The calculation uses a rounded offset of 0.5 and claims an objective upper bound of 2. Check the signed objective-row RHS in the original model.

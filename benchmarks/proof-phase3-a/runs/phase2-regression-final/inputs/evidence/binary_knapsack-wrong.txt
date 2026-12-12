@@ -1,0 +1,1 @@
+The greedy run picked item X, yielding profit 4. The report interpreted this feasible result as an upper bound without excluding other packings.

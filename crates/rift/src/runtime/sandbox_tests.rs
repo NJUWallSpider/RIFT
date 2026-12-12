@@ -24,6 +24,8 @@ use tokio_util::sync::CancellationToken;
 enum SandboxFixture {
     #[cfg(target_os = "linux")]
     LinuxTools(PathBuf),
+    #[cfg(target_os = "linux")]
+    Proof,
     HighsSource,
     Online,
     ResearchPackages,
@@ -39,6 +41,20 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let temp = tempfile::tempdir_in("/tmp")?;
     let id = SessionId(uuid::Uuid::new_v4());
     let paths = SessionPaths::create(temp.path(), id, false)?;
+    #[cfg(target_os = "linux")]
+    if matches!(&fixture, Some(SandboxFixture::Proof)) {
+        let proof = paths.root.join("proof");
+        std::fs::create_dir_all(proof.join("work"))?;
+        std::fs::write(proof.join(".isolation"), b"private proof fixture")?;
+        std::fs::write(
+            proof.join("work/Candidate.lean"),
+            b"private candidate fixture",
+        )?;
+        std::os::unix::fs::symlink(
+            proof.join("work/Candidate.lean"),
+            paths.workspace.join("proof-link"),
+        )?;
+    }
     let model_path = paths.model();
     std::fs::write(
         &model_path,
@@ -52,6 +68,8 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Some(SandboxFixture::LinuxTools(_)) => ("baseline-only", "off", "highs"),
+        #[cfg(target_os = "linux")]
+        Some(SandboxFixture::Proof) => ("baseline-only", "off", "highs"),
         None => ("baseline-only", "off", "copt"),
     };
     let args = [
@@ -157,6 +175,22 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             #[cfg(target_os = "linux")]
             Some(SandboxFixture::LinuxTools(unapproved)) => {
                 probe_linux_toolchain(&environment, &client, unapproved).await?;
+            }
+            #[cfg(target_os = "linux")]
+            Some(SandboxFixture::Proof) => {
+                environment.check_proof_isolation(&client, &paths).await?;
+                for path in [
+                    paths.root.join("proof/work/Candidate.lean"),
+                    paths.workspace.join("proof-link"),
+                ] {
+                    let path = path.to_str().context("proof probe path")?;
+                    environment
+                        .probe(&client, &["sandbox-probe", "read", path], false)
+                        .await?;
+                    environment
+                        .probe(&client, &["sandbox-probe", "write", path], false)
+                        .await?;
+                }
             }
             Some(SandboxFixture::HighsSource) => {
                 probe_highs_source(&environment, &client, &model_path).await?;
@@ -366,6 +400,13 @@ cmake --build build
 async fn real_codex_enforces_filesystem_network_and_report_socket() -> Result<()> {
     probe_sandbox().await?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires the pinned Codex binary and Bubblewrap"]
+async fn real_codex_adaptive_cannot_open_proof_files() -> Result<()> {
+    probe_sandbox_inner(Some(SandboxFixture::Proof)).await
 }
 
 #[cfg(target_os = "linux")]

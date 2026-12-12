@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/tasks/ae0e1fc2-7a41-4d2f-9348-cba514b74bfd/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/wrong_task/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/wrong_task/proof-archive"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/wrong_task/time.log",
+    "<experiment-toolchain>/target/debug/rift",
+    "proof",
+    "--task-seconds",
+    "100",
+    "witness",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/prepare-5/task/tasks/ae0e1fc2-7a41-4d2f-9348-cba514b74bfd/task.json",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/wrong_task/candidate.json",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-small/small/wrong_task/proof-archive"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 130,
+  "started_at": "2026-12-12T06:40:57.886327+00:00"
+}

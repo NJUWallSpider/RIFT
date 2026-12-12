@@ -1,0 +1,1 @@
+With the binary switch on, the report claims the continuous residual still has to be at least its bound 0.5. It reports an overall lower bound of 2.5.

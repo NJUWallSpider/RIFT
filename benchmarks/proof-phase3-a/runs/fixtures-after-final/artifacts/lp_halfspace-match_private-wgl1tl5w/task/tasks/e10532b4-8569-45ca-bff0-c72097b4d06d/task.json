@@ -1,0 +1,19 @@
+{
+  "task_id": "e10532b4-8569-45ca-bff0-c72097b4d06d",
+  "session_id": "e10532b4-8569-45ca-bff0-c72097b4d06c",
+  "claim_id": 1,
+  "model_hash": "9d40f3fc42bf9b7cc01529cc97c4a477c95ecd4655e41fd8852532102d42afba",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/tasks/e10532b4-8569-45ca-bff0-c72097b4d06d/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/tasks/e10532b4-8569-45ca-bff0-c72097b4d06d/RIFTTarget.lean",
+  "target_hash": "c2d43cb580b3cec98f632b8f9636c44984e1373a04edef312e14884ef1c5f240",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-final/artifacts/lp_halfspace-match_private-wgl1tl5w/task/empty-transcript.jsonl"
+}

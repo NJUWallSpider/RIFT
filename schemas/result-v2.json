@@ -59,7 +59,7 @@
     "unsigned": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
     "hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
     "source": { "enum": ["adaptive", "baseline", null] },
-    "trust": { "enum": ["miplib_verified", "solver_reported", "agent_reported", null] },
+    "trust": { "enum": ["miplib_verified", "solver_reported", "agent_reported", "lean_verified", null] },
     "status": { "enum": ["optimal", "gap_limit", "infeasible", "unbounded", "time_limit", "resource_limit", "inconsistent", "cancelled", "exhausted", "error"] },
     "lane": {
       "type": "object",

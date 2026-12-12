@@ -1,0 +1,7 @@
+Synthetic LP dual-certificate excerpt
+Objective sense: MIN
+Column X: free
+Objective coefficient on X: 1
+Row D: 1 X >= 1.5
+Candidate row multiplier D: 1
+Claimed dual objective: 1.5

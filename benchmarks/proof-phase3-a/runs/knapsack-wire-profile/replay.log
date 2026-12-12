@@ -1,0 +1,9 @@
+replay import: 3033 ms
+replay checkShape: 48390 ms
+replay JSON parse: 487 ms
+replay record decode: 6805 ms
+replay expression decode: 590 ms
+replay dependency closure: 172 ms
+replay root kernel check: 235 ms
+replay axiom audit: 1056 ms
+stage wall 59.655 sec

@@ -1,0 +1,8 @@
+{
+  "requested_model": null,
+  "requested_reasoning_effort": "high",
+  "selected_model": "gpt-6.2-sol",
+  "selected_model_provider": "openai",
+  "selected_reasoning_effort": "high",
+  "thread_id": "01a26931-31d2-70a2-9f4b-a89248d6415f"
+}

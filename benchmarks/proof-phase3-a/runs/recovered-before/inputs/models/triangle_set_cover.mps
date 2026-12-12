@@ -1,0 +1,22 @@
+NAME triangle_set_cover FREE
+ROWS
+ N OBJ
+ G C1
+ G C2
+ G C3
+COLUMNS
+ X OBJ 1 C1 1
+ X C3 1
+ Y OBJ 1 C1 1
+ Y C2 1
+ Z OBJ 1 C2 1
+ Z C3 1
+RHS
+ G C1 1
+ G C2 1
+ G C3 1
+BOUNDS
+ BV B X
+ BV B Y
+ BV B Z
+ENDATA

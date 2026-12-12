@@ -49,10 +49,15 @@ impl Placement {
     }
 
     pub fn place(&self, command: &mut Command, role: Role) {
-        let cores = self.cores.map(|[baseline, agents]| match role {
-            Role::Baseline => baseline,
-            Role::Adaptive | Role::Observer => agents,
-        });
+        let cores = match role {
+            Role::Proof(cpus) => self
+                .cores
+                .map(|[_, agents]| agents)
+                .or_else(|| rustix::thread::sched_getaffinity(None).ok())
+                .map(|allowed| limited_cores(&allowed, cpus)),
+            Role::Baseline => self.cores.map(|[baseline, _]| baseline),
+            Role::Adaptive | Role::Observer => self.cores.map(|[_, agents]| agents),
+        };
         let parent = Pid::from_raw(std::process::id() as i32);
         // Only async-signal-safe system calls run between fork and exec. The
         // death signal fires when the spawning thread exits; RIFT spawns from
@@ -70,6 +75,17 @@ impl Placement {
             });
         }
     }
+}
+
+fn limited_cores(allowed: &CpuSet, limit: u32) -> CpuSet {
+    let mut result = CpuSet::new();
+    for cpu in (0..CpuSet::MAX_CPU)
+        .filter(|cpu| allowed.is_set(*cpu))
+        .take(limit as usize)
+    {
+        result.set(cpu);
+    }
+    result
 }
 
 /// Split the cores this process may use: Baseline takes the first

@@ -1,0 +1,33 @@
+{
+  "recorded_at": "2026-12-12T04:44:01.678303+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/target/debug/rift",
+    "--project",
+    "<experiment-toolchain>/tools/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/phase2-knapsack-native-scan",
+    "offline",
+    "--variant",
+    "after",
+    "--manifest",
+    "<workspace>/benchmarks/proof-phase2/cases.json",
+    "--case",
+    "binary_knapsack:weak",
+    "--case",
+    "binary_knapsack:optimal",
+    "--jobs",
+    "1"
+  ],
+  "run_kind": "offline",
+  "variant": "after",
+  "rift_binary": "<experiment-toolchain>/target/debug/rift",
+  "rift_binary_sha256": "96c4828496cf830e3a39c851833e116b99b3b5515980adeea055a473c2e1c490",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/tools/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 1,
+  "fixture_manifest_sha256": "955f2b763f530c9e605df8f68479a4b4b82c95035d6ac2925405a70cfea13718"
+}

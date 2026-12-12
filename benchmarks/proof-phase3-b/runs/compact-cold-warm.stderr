@@ -1,0 +1,23 @@
+	Command being timed: "<experiment-toolchain>/target/debug/rift proof --task-seconds 240 compact benchmarks/proof-phase3-b/runs/inputs/gfd-task-baseline.json --prepare-only --warm-bound 0 --output benchmarks/proof-phase3-b/runs/compact-cold-warm"
+	User time (seconds): 22.12
+	System time (seconds): 2.35
+	Percent of CPU this job got: 52%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:46.56
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 687976
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 235932
+	Voluntary context switches: 10488
+	Involuntary context switches: 95
+	Swaps: 0
+	File system inputs: 206212
+	File system outputs: 171304
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

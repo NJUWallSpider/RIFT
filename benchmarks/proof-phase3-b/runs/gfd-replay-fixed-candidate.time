@@ -1,0 +1,23 @@
+	Command being timed: "<experiment-toolchain>/target/debug/rift proof --task-seconds 210 compact <workspace>/benchmarks/proof-phase3-b/runs/inputs/gfd-task-baseline.json --candidate <workspace>/benchmarks/proof-phase3-b/runs/gfd-replay/work/0744ad93-9070-420a-b9c8-834be73efd8f/Candidate.lean --output <workspace>/benchmarks/proof-phase3-b/runs/gfd-replay-fixed-candidate"
+	User time (seconds): 25.47
+	System time (seconds): 2.93
+	Percent of CPU this job got: 44%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:03.74
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 693252
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 238847
+	Voluntary context switches: 13420
+	Involuntary context switches: 10372
+	Swaps: 0
+	File system inputs: 233181
+	File system outputs: 171488
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

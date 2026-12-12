@@ -1,0 +1,30 @@
+{
+  "canonical_bound": 5.0,
+  "certificate_bytes": 281,
+  "certificate_target_hash": "47f9344df934a93f738ed25286aeed79968f90a54458ad334df74169a63768a6",
+  "certified_objective": "4",
+  "check_kind": "disproof",
+  "claim_id": 1,
+  "claim_kind": "dual_bound",
+  "columns": 2,
+  "deadline": 100000,
+  "failure_stage": null,
+  "lean": {
+    "elaboration_ms": 1602,
+    "kernel_replay_ms": 4210,
+    "target_compile_ms": 1377
+  },
+  "model_hash": "73df64cf95f85cf48e5ac3c55f66f1216d93e621e284db8d9394a2d6fc3a3558",
+  "model_preparation_ms": 269,
+  "objective_sense": "minimize",
+  "proof_hash": "081496d28eae259b7d9cd845711a9849cdc57db963ccbf1023c5c1badf23574c",
+  "rows": 1,
+  "semantics": "exact_mps",
+  "session_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfc",
+  "status": "disproved",
+  "target_hash": "5245400f0220feaf2f32372ee43b524bda793273d6f74cdd692ef025bdeed716",
+  "task_id": "ae0e1fc2-7a41-4d2f-9348-cba514b74bfd",
+  "task_ms": 7479,
+  "verification_ms": 7191,
+  "wall_ms": 7479
+}

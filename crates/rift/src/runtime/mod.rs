@@ -20,6 +20,10 @@ use crate::{
     config::{SolveConfig, data_dir},
     ipc::ReportSocket,
     journal::Journal,
+    proof::{
+        service::{Engine as ProofEngine, Service as ProofService},
+        verifier::LeanVerifier,
+    },
     session::{self, Manifest, SessionPaths},
 };
 use anyhow::{Context, Result};
@@ -53,6 +57,11 @@ pub async fn solve(
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
+    let lean = if config.settings.proof.mode.is_off() {
+        None
+    } else {
+        Some(LeanVerifier::check_dependencies(&config.settings.proof.project()?).await?)
+    };
     let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
@@ -97,11 +106,17 @@ pub async fn solve(
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
     let model = Arc::new(model);
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
-    let controller = Controller::new(id, manifest.controller.clone())?;
+    let controller = Controller::new_with_proof(
+        id,
+        manifest.controller.clone(),
+        config.settings.proof.mode,
+        config.settings.proof.task_seconds.saturating_mul(1000),
+    )?;
     let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sink, mut inbox) = EventSink::channel(clock, 64);
+    let mut tasks = JoinSet::new();
     let stop_verifying = cancel.child_token();
     let journal = Journal::start(paths.root.join("events.jsonl"), config.format)?;
     let verifier = Verifier::new(
@@ -119,11 +134,26 @@ pub async fn solve(
         history.clone(),
         verifier,
     );
+    if let Some(lean) = lean {
+        let engine = ProofEngine::for_session(
+            config.settings.proof.clone(),
+            lean,
+            &paths,
+            codex.clone(),
+            Arc::clone(&resources),
+        )?;
+        run.set_proof(ProofService::start(
+            engine,
+            Arc::clone(&artifacts),
+            cancel.child_token(),
+            sink.clone(),
+            &mut tasks,
+        ));
+    }
     run.apply(Event::SessionStarted, 0, None).await?;
 
     let socket = ReportSocket::bind()?;
     let socket_path = socket.path().to_owned();
-    let mut tasks = JoinSet::new();
     #[cfg(target_os = "linux")]
     {
         let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;

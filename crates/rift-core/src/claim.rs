@@ -1,4 +1,6 @@
-use crate::{ArtifactId, ClaimId, bounds::Finite, event::Lane, miplib::VerifiedSolution};
+use crate::{
+    ArtifactId, ClaimId, bounds::Finite, event::Lane, miplib::VerifiedSolution, proof::ProofStatus,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -7,6 +9,7 @@ pub enum TrustLevel {
     MiplibVerified,
     SolverReported,
     AgentReported,
+    LeanVerified,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +58,8 @@ pub struct ClaimRecord {
     pub disposition: ClaimDisposition,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verified: Option<VerifiedSolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_status: Option<ProofStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }

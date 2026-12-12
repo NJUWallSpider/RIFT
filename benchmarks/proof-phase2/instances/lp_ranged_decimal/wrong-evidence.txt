@@ -1,0 +1,1 @@
+The active row was evaluated at X=3. The report used an offset of 0.45 and concluded that the objective is at least 0.75. Check the objective row and offset directly in the original MPS.

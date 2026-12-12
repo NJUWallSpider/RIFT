@@ -45,8 +45,9 @@ protected:
 class MpsInput
 {
 public:
-   /** default constructor */
-   MpsInput();
+   /** The exact subset excludes model extensions without Lean semantics. */
+   explicit MpsInput(bool exact = false);
+   bool unsupported() const { return unsupportedFeature; }
    /**
     * @brief reads an MPS file
     * @param _filename path to the MPS file (may be gzipped)
@@ -90,6 +91,8 @@ protected:
    const char*   f5; //< field 5 of an MPS line
    bool          isInteger; //< is the current variable in a integer block?
    bool          isNewFormat; //< is this a new format MPS file?
+   bool          exactModel;
+   bool          unsupportedFeature;
    std::set<std::string> freeRows;
    // *}
 

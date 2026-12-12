@@ -34,10 +34,10 @@ void number(const Rational& value)
     std::cout << converted;
 }
 
-void bound(const Rational& value, bool finite)
+void bound(const Rational& value, bool finite, void (*writeNumber)(const Rational&))
 {
     if (finite)
-        number(value);
+        writeNumber(value);
     else
         std::cout << "null";
 }
@@ -104,10 +104,15 @@ void metadata(const Model& model)
     std::cout << "]}\n";
 }
 
-void solverModel(const Model& model)
+void exactNumber(const Rational& value)
+{
+    string(value.toString());
+}
+
+void solverModel(const Model& model, void (*writeNumber)(const Rational&))
 {
     std::cout << "{\"sense\":\"" << sense(model) << "\",\"objective_offset\":";
-    number(model.objOffset);
+    writeNumber(model.objOffset);
     std::cout << ",\"columns\":";
     array(model.orderedVars, [&](const Var* var) {
         std::cout << "{\"name\":";
@@ -118,22 +123,22 @@ void solverModel(const Model& model)
             string(token);
         }
         std::cout << ",\"lower\":";
-        bound(var->lb, var->hasLower);
+        bound(var->lb, var->hasLower, writeNumber);
         std::cout << ",\"upper\":";
-        bound(var->ub, var->hasUpper);
+        bound(var->ub, var->hasUpper, writeNumber);
         std::cout << ",\"kind\":\"" << (var->type == Var::CONTINUOUS ? "continuous" : "integer") << "\"}";
     });
     std::cout << ",\"objective\":";
-    array(model.orderedVars, [](const Var* var) { number(var->objCoef); });
+    array(model.orderedVars, [&](const Var* var) { writeNumber(var->objCoef); });
     std::cout << ",\"rows\":";
     array(model.orderedConss, [&](const Constraint* constraint) {
         const auto& row = static_cast<const LinearConstraint&>(*constraint);
         std::cout << "{\"name\":";
         string(model.originalName(row.name));
         std::cout << ",\"lower\":";
-        bound(row.lhs, row.hasLower());
+        bound(row.lhs, row.hasLower(), writeNumber);
         std::cout << ",\"upper\":";
-        bound(row.rhs, row.hasUpper());
+        bound(row.rhs, row.hasUpper(), writeNumber);
         std::cout << '}';
     });
 
@@ -157,7 +162,7 @@ void solverModel(const Model& model)
     delimiter = "";
     entries(model, [&](unsigned int, const Rational& coefficient) {
         std::cout << delimiter;
-        number(coefficient);
+        writeNumber(coefficient);
         delimiter = ",";
     });
     std::cout << "]}}\n";
@@ -200,6 +205,7 @@ int main(int argc, char** argv)
 
     const bool inspect = argc == 3 && !std::strcmp(argv[1], "--metadata");
     const bool exportModel = argc == 3 && !std::strcmp(argv[1], "--model");
+    const bool exportExactModel = argc == 3 && !std::strcmp(argv[1], "--exact-model");
     if (!(argc == 3 || argc == 5))
     {
         std::cerr << "Usage: rift-solchecker model.mps[.gz] solution.sol [linear_tolerance integrality_tolerance]\n";
@@ -209,13 +215,13 @@ int main(int argc, char** argv)
     try
     {
         Model model;
-        MpsInput parser;
-        if (!parser.readMps(argv[inspect || exportModel ? 2 : 1], &model))
-            return 3;
+        MpsInput parser(exportExactModel);
+        if (!parser.readMps(argv[inspect || exportModel || exportExactModel ? 2 : 1], &model))
+            return exportExactModel && parser.unsupported() ? 4 : 3;
         if (inspect)
             metadata(model);
-        else if (exportModel)
-            solverModel(model);
+        else if (exportModel || exportExactModel)
+            solverModel(model, exportExactModel ? exactNumber : number);
         else
         {
             Rational linear(1, 1000000);

@@ -85,6 +85,10 @@ fn main() -> anyhow::Result<()> {
             incumbent(&mut stdout, 4.0)?;
             (WorkerStatus::Optimal, Some(2.0))
         }
+        "proof" => {
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Limit, Some(0.0))
+        }
         _ => {
             incumbent(&mut stdout, 4.0)?;
             (WorkerStatus::Optimal, Some(4.0))

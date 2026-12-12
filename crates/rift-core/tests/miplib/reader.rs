@@ -1,6 +1,9 @@
 use rift_core::{
     bounds::ObjectiveSense,
-    miplib::{Model, ModelMetadata, SolutionChecker, VariableKind, VerificationError, read_model},
+    miplib::{
+        Model, ModelMetadata, SolutionChecker, VariableKind, VerificationError, read_exact_model,
+        read_model,
+    },
 };
 
 fn parse(input: &[u8]) -> Result<Model, VerificationError> {
@@ -249,5 +252,86 @@ fn parsing_can_be_interrupted() {
     assert!(matches!(
         read_model(std::path::Path::new("unused.mps"), || true),
         Err(VerificationError::Interrupted)
+    ));
+}
+
+#[test]
+fn exact_export_preserves_original_numbers_and_domains() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        "\
+NAME exact FREE
+OBJSENSE MAX
+ROWS
+ N obj
+ L row
+COLUMNS
+ marker0 'MARKER' 'INTORG'
+ x obj 9007199254740993 row 0.1
+ marker1 'MARKER' 'INTEND'
+ y obj 1e-400 row -0.2
+ z
+RHS
+ g obj -0.3 row 0.4
+RANGES
+ g row 0.05
+BOUNDS
+ MI b y
+ UP b y 1.5
+ENDATA
+",
+    )
+    .unwrap();
+    let exact = read_exact_model(file.path(), || false).unwrap();
+    assert_eq!(exact.sense, ObjectiveSense::Maximize);
+    assert_eq!(&*exact.objective_offset, "3/10");
+    assert_eq!(&*exact.objective[0], "9007199254740993");
+    assert_eq!(&*exact.objective[1], format!("1/1{}", "0".repeat(400)));
+    assert_eq!(&*exact.objective[2], "0");
+    assert_eq!(exact.columns[0].kind, VariableKind::Integer);
+    assert_eq!(exact.columns[0].lower.as_deref(), Some("0"));
+    assert_eq!(exact.columns[0].upper.as_deref(), Some("1"));
+    assert_eq!(exact.columns[1].lower.as_deref(), None);
+    assert_eq!(exact.columns[1].upper.as_deref(), Some("3/2"));
+    assert_eq!(exact.columns[2].lower.as_deref(), Some("0"));
+    assert_eq!(exact.columns[2].upper.as_deref(), None);
+    assert_eq!(exact.rows[0].lower.as_deref(), Some("7/20"));
+    assert_eq!(exact.rows[0].upper.as_deref(), Some("2/5"));
+    assert_eq!(exact.matrix.offsets, [0, 2]);
+    assert_eq!(exact.matrix.indices, [0, 1]);
+    assert_eq!(&*exact.matrix.values[0], "1/10");
+    assert_eq!(&*exact.matrix.values[1], "-1/5");
+    assert_eq!(read_model(file.path(), || false).unwrap().objective[1], 0.0);
+}
+
+#[test]
+fn exact_export_reports_unsupported_extensions_and_ambiguous_vectors() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let start = "ROWS\n N obj\n L r\nCOLUMNS\n x obj 0 r 1\n";
+    for extension in [
+        "SOS\n",
+        "QUADOBJ\n",
+        "INDICATORS\n",
+        "BOUNDS\n SC b x 3\n",
+        "RHS\n a obj 0\n b r 1\n",
+    ] {
+        let input = format!("{start}{extension}ENDATA\n");
+        std::fs::write(file.path(), &input).unwrap();
+        assert!(
+            matches!(
+                read_exact_model(file.path(), || false),
+                Err(VerificationError::ExactModelUnsupported { .. })
+            ),
+            "{input}"
+        );
+    }
+
+    let input = "ROWS\n N obj\nUSERCUTS\n L extra\nCOLUMNS\n x obj 1 extra 2\nENDATA\n";
+    std::fs::write(file.path(), input).unwrap();
+    assert!(read_model(file.path(), || false).is_ok());
+    assert!(matches!(
+        read_exact_model(file.path(), || false),
+        Err(VerificationError::ExactModelUnsupported { .. })
     ));
 }

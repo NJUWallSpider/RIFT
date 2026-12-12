@@ -13,6 +13,11 @@ as JSON. The same MPS reader exports metadata and the linear model for
 native solver workers. A check exits with 0 for acceptance, 1 for a rejected
 candidate, 2 for invalid SOL input, and 3 for a model or checker error.
 
+`rift-solchecker --exact-model model.mps[.gz]` exports the linear model with
+finite scalars encoded as GMP rational strings. Missing bounds use `null`.
+Exit code 4 identifies unsupported input in exact export, including model
+extensions and ambiguous RHS, RANGES, or BOUNDS vector selection.
+
 The adapted reader handles inline objective headers, compact and fixed
 cards, duplicate coefficients, and gzip input. Its model export preserves
 column order and distinguishes missing bounds from numeric values. The SOL

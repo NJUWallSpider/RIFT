@@ -1,0 +1,19 @@
+{
+  "task_id": "0744ad93-9070-420a-b9c8-834be73efd8f",
+  "session_id": "0744ad93-9070-420a-b9c8-834be73efd82",
+  "claim_id": 13,
+  "model_hash": "3e32d88e602c5196baff8f753a65f520695d8bec9157a12cebb52f671dcf8287",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 1.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 160000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/baseline-gfd/tasks/be4eb390-f29f-492c-8b59-5ff7600a6c74/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/baseline-gfd/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-b/runs/gfd-replay/tasks/0744ad93-9070-420a-b9c8-834be73efd8f/RIFTTarget.lean",
+  "target_hash": "7915e983ff0386db42fc0f75e5dcc5089e5372e3f7bf98590c3baffce33ba902",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/historical-evidence/f10f8f64a28e0016c35ff0722006ab086a0ed374a349e088d3b71621eff09188",
+  "evidence_hash": "f10f8f64a28e0016c35ff0722006ab086a0ed374a349e088d3b71621eff09188",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/history/gfd-schedulen180f7d50m30k18/adaptive/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-b/runs/inputs/history/gfd-schedulen180f7d50m30k18/adaptive/transcript.jsonl"
+}

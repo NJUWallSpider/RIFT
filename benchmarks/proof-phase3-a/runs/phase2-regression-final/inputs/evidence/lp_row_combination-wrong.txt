@@ -1,0 +1,1 @@
+Adding the two rows yields a right-hand side of 7. The report then assumes at least one unit of slack and reports an objective lower bound of 8.

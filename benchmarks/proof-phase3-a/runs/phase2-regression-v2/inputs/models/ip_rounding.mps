@@ -1,0 +1,12 @@
+NAME ip_rounding FREE
+ROWS
+ N OBJ
+ G D
+COLUMNS
+ X OBJ 1 D 2
+RHS
+ G D 3
+BOUNDS
+ LI B X 0
+ UI B X 4
+ENDATA

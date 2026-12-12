@@ -1,0 +1,1 @@
+Try adding the two demand inequalities with nonnegative multipliers. A feasible candidate is X=1, Y=2. Numerical output alone does not certify the submitted threshold.

@@ -1,5 +1,6 @@
 mod claims;
 mod decision;
+mod proof;
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     claim::{ClaimDisposition, ClaimRecord},
     event::{AgentKind, Event, EventEnvelope, Lane},
     miplib::VerificationError,
+    proof::{ProofBinding, ProofMode, ProofStatus},
     result::SolveResult,
     state::{
         ControllerConfig, EffectiveBounds, LaneState, LaneStatus, SessionPhase, SolveSnapshot,
@@ -24,6 +26,18 @@ pub enum Effect {
     VerifySolution {
         claim_id: ClaimId,
         solution: ArtifactId,
+    },
+    CreateProofTask {
+        binding: ProofBinding,
+        evidence: ArtifactId,
+    },
+    CancelProofTask {
+        binding: ProofBinding,
+        detail: String,
+    },
+    ProofStatusChanged {
+        claim_id: ClaimId,
+        status: ProofStatus,
     },
     ClaimChanged {
         claim_id: ClaimId,
@@ -89,6 +103,9 @@ pub struct Controller {
     awaiting_solution: BTreeMap<ClaimId, Vec<ClaimId>>,
     stop: Option<Termination>,
     baseline_conflict: Option<Conflict>,
+    proof_mode: ProofMode,
+    proof_time_limit_ms: u64,
+    pending_proofs: BTreeMap<ClaimId, ProofBinding>,
 }
 
 impl Controller {
@@ -126,7 +143,25 @@ impl Controller {
             awaiting_solution: BTreeMap::new(),
             stop: None,
             baseline_conflict: None,
+            proof_mode: ProofMode::Off,
+            proof_time_limit_ms: 0,
+            pending_proofs: BTreeMap::new(),
         })
+    }
+
+    pub fn new_with_proof(
+        session_id: SessionId,
+        config: ControllerConfig,
+        mode: ProofMode,
+        task_time_limit_ms: u64,
+    ) -> Result<Self, ControllerError> {
+        if !mode.is_off() && task_time_limit_ms == 0 {
+            return Err(ControllerError::InvalidConfig);
+        }
+        let mut controller = Self::new(session_id, config)?;
+        controller.proof_mode = mode;
+        controller.proof_time_limit_ms = task_time_limit_ms;
+        Ok(controller)
     }
 
     pub fn snapshot(&self) -> &SolveSnapshot {
@@ -197,6 +232,8 @@ impl Controller {
                 submitted_artifact: _,
                 result,
             } => self.receive_verification(claim_id, result, &mut effects),
+            Event::ProofFinished { result } => self.receive_proof(result, &mut effects),
+            Event::ProofAgentStarted { .. } | Event::ProofCandidateArchived { .. } => {}
             Event::LaneExited { lane, exit } => {
                 let state = self.lane_state_mut(lane);
                 if !state.status.has_exited() {
@@ -257,6 +294,10 @@ impl Controller {
                     }
                     self.snapshot.phase = SessionPhase::Finalizing;
                     self.snapshot.termination = Some(termination.clone());
+                    self.cancel_proofs(
+                        "the solve has reached a termination decision",
+                        &mut effects,
+                    );
                     effects.push(Effect::BeginFinalization { termination });
                 }
             }

@@ -1,0 +1,1 @@
+The demand RHS is 1.5. The heuristic rounded it up to 2 and reported X >= 2, treating the continuous variable as though it had an integer domain.

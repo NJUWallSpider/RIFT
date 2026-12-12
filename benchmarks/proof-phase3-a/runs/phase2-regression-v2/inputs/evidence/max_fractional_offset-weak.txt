@@ -1,0 +1,1 @@
+The original model is a maximization. The objective RHS datum is -0.625, producing a +0.625 offset. Solver printout gives X=3, Y=0. Account for direction, offset, and exact fractional coefficients.

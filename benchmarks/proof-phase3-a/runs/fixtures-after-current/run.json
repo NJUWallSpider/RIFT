@@ -1,0 +1,27 @@
+{
+  "recorded_at": "2026-12-12T04:56:00.859511+00:00",
+  "command": [
+    "<workspace>/benchmarks/proof-phase3-a/reproduce.py",
+    "--rift",
+    "<experiment-toolchain>/target/debug/rift",
+    "--project",
+    "<experiment-toolchain>/tools/proof-lean",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-a/runs/fixtures-after-current",
+    "offline",
+    "--variant",
+    "after",
+    "--jobs",
+    "2"
+  ],
+  "run_kind": "offline",
+  "variant": "after",
+  "rift_binary": "<experiment-toolchain>/target/debug/rift",
+  "rift_binary_sha256": "b3cfc3809eebd925ed5815bdcc38200b3d7c7a86b48708a18b49b0424834d310",
+  "rift_version": "rift 0.1.0",
+  "lean_project": "<experiment-toolchain>/tools/proof-lean",
+  "task_seconds": 100,
+  "outer_timeout_seconds": 130,
+  "jobs": 2,
+  "fixture_manifest_sha256": "386bb2c4476c7ddabf056baa2cdaa1975e2d671a402317381af1c0ab2a17b468"
+}

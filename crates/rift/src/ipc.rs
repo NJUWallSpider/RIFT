@@ -140,6 +140,7 @@ async fn handle(
         trust: None,
         effective_dual_bound: snapshots.borrow().effective.dual.map(|bound| bound.value),
         detail: None,
+        proof_status: None,
         verification_error: None,
     };
     match processed {
@@ -148,6 +149,7 @@ async fn handle(
             response.trust = Some(receipt.trust);
             response.accepted = receipt.disposition == ClaimDisposition::Accepted;
             response.detail = receipt.detail;
+            response.proof_status = receipt.proof_status;
             response.verification_error = receipt.verification_error;
         }
         Err(error) => response.detail = Some(format!("{error:#}")),

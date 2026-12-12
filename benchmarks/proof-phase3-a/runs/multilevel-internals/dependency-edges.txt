@@ -1,0 +1,4 @@
+('_private', 'VerifierElaborate', 0, '_proof_13') theorem references auxiliary []
+('_private', 'VerifierElaborate', 0, '_proof_16') theorem references auxiliary []
+('_private', 'VerifierElaborate', 0, '_proof_17') theorem references auxiliary [('_private', 'VerifierElaborate', 0, '_proof_16')]
+root references auxiliary [('_private', 'VerifierElaborate', 0, '_proof_13'), ('_private', 'VerifierElaborate', 0, '_proof_17')]

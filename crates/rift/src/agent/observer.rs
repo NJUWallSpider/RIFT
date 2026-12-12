@@ -45,7 +45,7 @@ pub(crate) fn is_chinese(language: &str) -> bool {
 }
 const PROFILE: &str = "rift-observer";
 const LOG_BYTES: u32 = 4096;
-const DISABLED_FEATURES: &[&str] = &[
+pub(super) const DISABLED_FEATURES: &[&str] = &[
     "apps",
     "plugins",
     "goals",
@@ -454,7 +454,7 @@ fn preferred_model(models: Value) -> Option<String> {
         .map(|(_, name)| name.to_owned())
 }
 
-async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
+pub(super) async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
     let mut cursor = None::<String>;
     let mut disabled = std::collections::BTreeSet::new();
     loop {
@@ -466,7 +466,7 @@ async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
             .await?;
         for flag in response["data"]
             .as_array()
-            .context("observer feature list missing")?
+            .context("Codex feature list missing")?
         {
             if flag["enabled"] == false
                 && let Some(name) = flag["name"].as_str()
@@ -481,7 +481,7 @@ async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {
     }
     for &required in DISABLED_FEATURES {
         if !disabled.contains(required) {
-            bail!("could not confirm observer feature {required} was disabled");
+            bail!("could not confirm Codex feature {required} was disabled");
         }
     }
     Ok(())
@@ -619,6 +619,14 @@ fn filesystem_access(
             !is_visible(codex_home, &readable),
             "Codex credentials must remain outside observer readable paths"
         );
+        let proof = paths.root.join("proof");
+        if proof.is_dir() {
+            anyhow::ensure!(
+                !is_visible(&proof, &readable)
+                    && readable.iter().all(|path| !path.starts_with(&proof)),
+                "Observer filesystem grants overlap the protected proof directory"
+            );
+        }
         access.retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
     }
     Ok(access)

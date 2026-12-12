@@ -1,0 +1,36 @@
+[
+  {
+    "instance_id": "binary_knapsack",
+    "claim_id": "weak",
+    "bound": 6,
+    "model": {
+      "path": "inputs/models/binary_knapsack.mps",
+      "sha256": "34806094e089775edf1791df7c4369b3240548d8d0a383328fb4aa7c61cb0c50"
+    },
+    "evidence": {
+      "path": "inputs/evidence/binary_knapsack-weak.txt",
+      "sha256": "c42fd2c18b947a9dac6263a55d41dc099331f7a6e8d0c3a0e42d972be95a1e47"
+    },
+    "candidate": {
+      "path": "inputs/candidates/binary_knapsack-weak.lean",
+      "sha256": "bd4bf0cd440b74c0d6331db67e40a86902143552dc8903145707f5c00c756899"
+    }
+  },
+  {
+    "instance_id": "binary_knapsack",
+    "claim_id": "optimal",
+    "bound": 5,
+    "model": {
+      "path": "inputs/models/binary_knapsack.mps",
+      "sha256": "34806094e089775edf1791df7c4369b3240548d8d0a383328fb4aa7c61cb0c50"
+    },
+    "evidence": {
+      "path": "inputs/evidence/binary_knapsack-optimal.txt",
+      "sha256": "c42fd2c18b947a9dac6263a55d41dc099331f7a6e8d0c3a0e42d972be95a1e47"
+    },
+    "candidate": {
+      "path": "inputs/candidates/binary_knapsack-optimal.lean",
+      "sha256": "bd4bf0cd440b74c0d6331db67e40a86902143552dc8903145707f5c00c756899"
+    }
+  }
+]

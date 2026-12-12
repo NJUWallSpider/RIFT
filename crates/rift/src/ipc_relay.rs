@@ -132,6 +132,7 @@ impl Relay {
                         trust: None,
                         effective_dual_bound: None,
                         verification_error: None,
+                        proof_status: None,
                         detail: Some(match result {
                             Ok(Err(error)) => format!("report relay: {error:#}"),
                             Err(_) => "report relay timed out".into(),

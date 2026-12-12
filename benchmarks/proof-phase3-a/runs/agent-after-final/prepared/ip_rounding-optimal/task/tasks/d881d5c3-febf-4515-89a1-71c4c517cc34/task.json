@@ -1,0 +1,19 @@
+{
+  "task_id": "d881d5c3-febf-4515-89a1-71c4c517cc34",
+  "session_id": "d881d5c3-febf-4515-89a1-71c4c517cc35",
+  "claim_id": 1,
+  "model_hash": "8796642017bfaa6c65667cd58fe3ffd90a7c40a538618dde04b15f8c24fa2dd3",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 2.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 160000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/tasks/d881d5c3-febf-4515-89a1-71c4c517cc34/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/tasks/d881d5c3-febf-4515-89a1-71c4c517cc34/RIFTTarget.lean",
+  "target_hash": "35d34f4789741d31c41fe3db148ae50edf17d22beab4aaffdbb6fb3f75e86226",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/prepared/ip_rounding-optimal/task/empty-transcript.jsonl"
+}

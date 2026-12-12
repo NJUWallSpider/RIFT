@@ -13,7 +13,10 @@ use std::{
 };
 use thiserror::Error;
 
-pub use model::{Column, CsrMatrix, Model, ModelMetadata, Row, VariableKind, read_model};
+pub use model::{
+    Column, CsrMatrix, ExactColumn, ExactModel, ExactRow, Model, ModelMetadata, Row, VariableKind,
+    read_exact_model, read_model,
+};
 pub use process::version;
 
 #[derive(Debug)]
@@ -40,6 +43,13 @@ impl SolutionChecker {
                 .arg(&self.model),
             interrupted,
         )?)
+    }
+
+    pub fn exact_model(
+        &self,
+        interrupted: impl FnMut() -> bool,
+    ) -> Result<ExactModel, VerificationError> {
+        model::exact_model(&self.executable, &self.model, interrupted)
     }
 
     pub fn check(
@@ -142,6 +152,8 @@ pub enum VerificationError {
     MiplibRejected { diagnostics: String },
     #[error("MIPLIB Solution Checker: {message}")]
     Checker { message: String },
+    #[error("unsupported exact MPS model: {diagnostics}")]
+    ExactModelUnsupported { diagnostics: String },
     #[error("verification interrupted")]
     Interrupted,
 }

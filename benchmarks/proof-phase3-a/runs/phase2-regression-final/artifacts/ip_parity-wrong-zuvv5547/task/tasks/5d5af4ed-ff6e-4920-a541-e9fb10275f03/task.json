@@ -1,0 +1,19 @@
+{
+  "task_id": "5d5af4ed-ff6e-4920-a541-e9fb10275f03",
+  "session_id": "5d5af4ed-ff6e-4920-a541-e9fb10275f02",
+  "claim_id": 1,
+  "model_hash": "7b230ae220140ce87802a614aca263e4e2a76afc0125626aa32dd46c8ab32cbf",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 5.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/tasks/5d5af4ed-ff6e-4920-a541-e9fb10275f03/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/tasks/5d5af4ed-ff6e-4920-a541-e9fb10275f03/RIFTTarget.lean",
+  "target_hash": "5e958a9eca16ff28f07ee054a408d0d39a04951579a3b7d636f530b111810568",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-final/artifacts/ip_parity-wrong-zuvv5547/task/empty-transcript.jsonl"
+}

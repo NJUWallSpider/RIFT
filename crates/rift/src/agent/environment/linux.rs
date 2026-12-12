@@ -149,6 +149,11 @@ const COMMANDS: &[&str] = &[
     "zip",
 ];
 
+const PROOF_COMMANDS: &[&str] = &[
+    "awk", "bash", "cat", "cp", "cut", "dash", "env", "find", "grep", "head", "ls", "mkdir",
+    "mktemp", "mv", "printf", "readlink", "rg", "rm", "sed", "sh", "tail", "tee", "test", "wc",
+];
+
 const SYSTEM_DATA: &[&str] = &[
     "/etc/group",
     "/etc/hosts",
@@ -253,6 +258,13 @@ pub(in crate::agent) fn grant_observer_runtime(
     cancel: &CancellationToken,
 ) -> Result<()> {
     grant_commands(access, OBSERVER_COMMANDS, None, false, cancel)
+}
+
+pub(in crate::agent) fn grant_proof_runtime(
+    access: &mut BTreeMap<String, &'static str>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    grant_commands(access, PROOF_COMMANDS, None, false, cancel)
 }
 
 fn grant_commands(

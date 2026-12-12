@@ -1,5 +1,5 @@
 use super::verification::Verifier;
-use crate::{journal::Journal, tui::History};
+use crate::{journal::Journal, proof::service::Service as ProofService, tui::History};
 use anyhow::{Context, Result, bail};
 use rift_core::{
     ClaimId,
@@ -7,6 +7,7 @@ use rift_core::{
     controller::{AdaptiveFeedback, Controller, Effect},
     event::{AgentKind, Event, Lane, TokenUsage},
     miplib::VerificationError,
+    proof::ProofStatus,
     state::{SessionPhase, SolveSnapshot},
 };
 use std::{
@@ -80,6 +81,7 @@ pub struct ClaimReceipt {
     pub trust: TrustLevel,
     pub detail: Option<String>,
     pub verification_error: Option<VerificationError>,
+    pub proof_status: Option<ProofStatus>,
 }
 
 pub struct ObserverSink(pub(super) EventSink);
@@ -192,6 +194,7 @@ pub(super) struct Running {
     feedback: watch::Sender<Option<AdaptiveFeedback>>,
     history: Option<Arc<History>>,
     verifier: Verifier,
+    proof: Option<ProofService>,
     replies: HashMap<ClaimId, oneshot::Sender<ClaimReceipt>>,
 }
 
@@ -213,8 +216,13 @@ impl Running {
             feedback,
             history,
             verifier,
+            proof: None,
             replies: HashMap::new(),
         }
+    }
+
+    pub(super) fn set_proof(&mut self, proof: ProofService) {
+        self.proof = Some(proof);
     }
 
     pub(super) async fn drive(
@@ -295,6 +303,26 @@ impl Running {
         elapsed: u64,
         respond: Option<oneshot::Sender<ClaimReceipt>>,
     ) -> Result<()> {
+        let mut follow = self.apply_one(event, elapsed, respond).await?;
+        while let Some(event) = follow {
+            follow = self
+                .apply_one(event, self.sink.clock.elapsed(), None)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_one(
+        &mut self,
+        event: Event,
+        elapsed: u64,
+        respond: Option<oneshot::Sender<ClaimReceipt>>,
+    ) -> Result<Option<Event>> {
+        if let Event::ProofFinished { result } = &event
+            && let Some(proof) = &mut self.proof
+        {
+            proof.finished(result.binding);
+        }
         let envelope = self.controller.envelope(event, elapsed);
         let id = ClaimId(envelope.id.0);
         let effects = self.controller.apply(envelope.clone())?;
@@ -312,6 +340,7 @@ impl Running {
         while let Some(joined) = self.verifier.tasks.try_join_next() {
             joined.context("verification task failed")?;
         }
+        let mut follow = None;
         for effect in effects {
             match effect {
                 Effect::NotifyAdaptive { feedback } => {
@@ -320,27 +349,51 @@ impl Running {
                 Effect::VerifySolution { claim_id, solution } => {
                     self.verifier.start(claim_id, solution, self.sink.clone());
                 }
+                Effect::CreateProofTask { binding, evidence } => {
+                    let service = self
+                        .proof
+                        .as_mut()
+                        .context("proof service is unavailable")?;
+                    follow = service.submit(binding, evidence, self.sink.clock.start_time());
+                    // A strict claim is pending while Adaptive continues solving.
+                    self.reply(binding.claim_id, None)?;
+                }
+                Effect::CancelProofTask { binding, .. } => {
+                    if let Some(proof) = &mut self.proof {
+                        proof.cancel(binding.task_id);
+                    }
+                }
                 Effect::ClaimChanged {
                     claim_id,
                     verification_error,
                     ..
                 } => {
-                    if let Some(reply) = self.replies.remove(&claim_id) {
-                        let record = self
-                            .controller
-                            .claim(claim_id)
-                            .context("claim response ledger entry")?;
-                        let _ = reply.send(ClaimReceipt {
-                            id: claim_id,
-                            disposition: record.disposition,
-                            trust: record.trust,
-                            detail: record.detail.clone(),
-                            verification_error,
-                        });
-                    }
+                    self.reply(claim_id, verification_error)?;
                 }
                 _ => {}
             }
+        }
+        Ok(follow)
+    }
+
+    fn reply(
+        &mut self,
+        claim_id: ClaimId,
+        verification_error: Option<VerificationError>,
+    ) -> Result<()> {
+        if let Some(reply) = self.replies.remove(&claim_id) {
+            let record = self
+                .controller
+                .claim(claim_id)
+                .context("claim response ledger entry")?;
+            let _ = reply.send(ClaimReceipt {
+                id: claim_id,
+                disposition: record.disposition,
+                trust: record.trust,
+                detail: record.detail.clone(),
+                proof_status: record.proof_status,
+                verification_error,
+            });
         }
         Ok(())
     }

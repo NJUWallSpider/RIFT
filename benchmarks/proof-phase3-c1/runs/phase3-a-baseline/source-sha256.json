@@ -1,0 +1,27 @@
+[
+  {
+    "Algorithm": "SHA256",
+    "Hash": "A44BA71B1DD7F1389739030FEB262C6210CF4C3181D422DE20E8C4CB1D000F7F",
+    "Path": "<workspace>\\docs\\proof-research-mainline.md"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "A53B8F8F8AEA0FBAED7286BBD4ECB21B54E7BF2CE2D444553EBE39008142836F",
+    "Path": "<workspace>\\benchmarks\\proof-phase3-a\\results.jsonl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "8C799B5E6ADB9509D7EF73B1CFE2C41753E6F2C5BCA481B5FC542A8110E1C3B5",
+    "Path": "<workspace>\\proof-lean\\RIFTProof\\Wire.lean"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "8AD06A48561E6A986CAEA522379F1C4A36FCADB4910DB8DD9A449DD2A416DF05",
+    "Path": "<workspace>\\proof-lean\\RIFTProof\\Model.lean"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "E257AD39F97655B835CE02415CADC21AFC2700D0EE097AFB14BF3B2A1FBC4892",
+    "Path": "<workspace>\\prompts\\proof.md"
+  }
+]

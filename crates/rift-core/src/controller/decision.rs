@@ -64,6 +64,7 @@ impl Controller {
         let mut corrected_dual = false;
         if self.baseline_conflict.is_none()
             && let (Some(primal), Some(dual)) = (primal, dual.as_mut())
+            && dual.trust != TrustLevel::LeanVerified
             && dual.value > primal.bound.value
         {
             corrected_dual = true;
@@ -78,7 +79,9 @@ impl Controller {
                 });
             }
         }
-        let gap = if self.baseline_conflict.is_some() {
+        let gap = if self.baseline_conflict.is_some()
+            || dual.is_some_and(|bound| bound.trust == TrustLevel::LeanVerified)
+        {
             Gap::Unknown
         } else {
             relative_gap(
@@ -101,7 +104,27 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
-        let decision = self.decide(primal, dual, gap);
+        let (decision_dual, decision_gap) =
+            if dual.is_some_and(|bound| bound.trust == TrustLevel::LeanVerified) {
+                // Exact bounds and tolerance-checked incumbents do not certify a gap.
+                // A separate numerical Baseline bound can still support termination.
+                let baseline = self.baseline.dual.map(|mut bound| {
+                    if let Some(primal) = primal
+                        && bound.value > primal.bound.value
+                    {
+                        bound.value = primal.bound.value;
+                    }
+                    bound
+                });
+                let gap = relative_gap(
+                    primal.map(|p| p.bound.value).into(),
+                    baseline.map(|d| d.value).into(),
+                );
+                (baseline, gap)
+            } else {
+                (dual, gap)
+            };
+        let decision = self.decide(primal, decision_dual, decision_gap);
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
@@ -162,7 +185,9 @@ impl Controller {
         if let Some(stop) = &self.stop {
             return Some(stop.clone());
         }
-        if self.snapshot.baseline.status.has_exited() && self.snapshot.adaptive.status.has_exited()
+        if self.snapshot.baseline.status.has_exited()
+            && self.snapshot.adaptive.status.has_exited()
+            && self.pending_proofs.is_empty()
         {
             let limit = [self.snapshot.baseline.status, self.snapshot.adaptive.status]
                 .contains(&LaneStatus::ResourceLimited);
@@ -206,6 +231,7 @@ impl Controller {
                 });
             }
             if let Some(primal) = primal
+                && dual.trust != TrustLevel::LeanVerified
                 && Self::above(dual.value, primal.bound.value)
             {
                 return Some(Conflict {

@@ -1,0 +1,5 @@
+'Rift.PrimalWitness.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rift.PrimalWitness.disproves_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rift.PrimalWitness.checkColumnsBlocks_flatten' depends on axioms: [propext, Quot.sound]
+'Rift.PrimalWitness.checkRowsBlocks_flatten' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rift.PrimalWitness.checkRowEntryBlocks_flatten' depends on axioms: [propext, Classical.choice, Quot.sound]

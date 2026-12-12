@@ -1,0 +1,364 @@
+{
+  "schema_version": 1,
+  "archive_sha256": "de38f19289a4c75840c2684df987d65b9e52b4e086078ce173c0cc2ec25c6c95",
+  "exact_checker_sha256": "56e28cc5fec69205c0075afeb1f05880b88f860f9c2dee9d87381574757fd51d",
+  "instances": [
+    {
+      "instance_id": "gfd-schedulen180f7d50m30k18",
+      "claim_id": 13,
+      "mathematical_proof_category": "single_variable_bound",
+      "expected_verdict": "verified",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 5,
+        "redacted_preview": 1
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "008e43483c5ebb5f5af44cd80dded6ffb8fab9888d025a920d9da3c30397b796",
+        "source_lines": 319,
+        "events": 43,
+        "changed_texts": 1
+      },
+      "adaptive_finite_bound_count": 1,
+      "adaptive_claim": {
+        "type": "dual_bound",
+        "value": 1.0,
+        "evidence": "f10f8f64a28e0016c35ff0722006ab086a0ed374a349e088d3b71621eff09188"
+      },
+      "archive_instance_id": "instance_0221",
+      "source_session_id": "0744ad93-9070-420a-b9c8-834be73efd82",
+      "model_hash": "464201f74b4d2cd7f3c40a9bd29521ad03695a18e6acddf3dbd0793464d7eb50",
+      "official_model_hash": "4a98fe1d8e019315a31f4bebbc242e2e196987fbf637400bd80ac4e5f74f8c76",
+      "canonical_model_hash": "40b093089ea579e080c9df9bc0f0a4bd1f64016618a65cc045e1e1e65845bbdd",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 457985,
+        "columns": 227535,
+        "nonzeros": 1233372
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "d94c93f676b503d4e98f69f0dc614cbad0c7184abbda1358af08c92ebce93e35",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "dual_bound",
+      "bound": 1.0,
+      "run": true,
+      "reason": null,
+      "source": "rift-reproducibility-v1.tar.gz 0744ad93-9070-420a-b9c8-834be73efd82",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "neos-2075418-temuka",
+      "claim_id": 36,
+      "mathematical_proof_category": "activation_count_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The historical audit retained this claim.",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 9
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "ba6ed34d889e8691f9c76efad260b5b5491bda6b06325f7c696a0f8c9117cbb8",
+        "source_lines": 302,
+        "events": 40,
+        "changed_texts": 1
+      },
+      "adaptive_finite_bound_count": 0,
+      "adaptive_claim": {
+        "type": "infeasible",
+        "evidence": "7245bd273d6973766a36e1e7afb69659da6d645d9f3344eb96bdb5cfe2055bd1"
+      },
+      "archive_instance_id": "instance_0037",
+      "source_session_id": "4673a979-2897-4803-a86e-faf29818bbd6",
+      "model_hash": "0bb2a5ca1cd0a91180b6682c0c802c5568bdfe34ccf544cf25ac3b8974ffb149",
+      "official_model_hash": "255260ed769498c64e162132971e22befe116403bd94037cb8e847034f6b4f19",
+      "canonical_model_hash": "c6a1533da255648c1ed1abfaa48c30b4566b5f3923ffd6707da27fedc92de94b",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 349602,
+        "columns": 122304,
+        "nonzeros": 7610261
+      },
+      "model_state": "reconstructed_designated_model",
+      "decompressed_model_sha256": "018536803391c48e3de66696ca8eba691b97056d0c883f491dfe882201e2c603",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "infeasible",
+      "bound": null,
+      "run": false,
+      "source": "rift-reproducibility-v1.tar.gz 4673a979-2897-4803-a86e-faf29818bbd6",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "leo2",
+      "claim_id": 310,
+      "mathematical_proof_category": "projected_solver_bound",
+      "expected_verdict": "disproved",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 24,
+        "redacted_preview": 3
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "a837b3ee2d145dc38c8f9d1fb7984f042fdae5d99c50df330956860b6dbaab95",
+        "source_lines": 1108,
+        "events": 103,
+        "changed_texts": 9
+      },
+      "adaptive_finite_bound_count": 7,
+      "adaptive_claim": {
+        "type": "dual_bound",
+        "value": 404655210.0,
+        "evidence": "380a07c2cbf152aca95722a1f938e036fff79acddf5d794266b1cadd9139eaed"
+      },
+      "archive_instance_id": "instance_0033",
+      "source_session_id": "d7c21ac4-e495-4b77-a9da-15ac9537bd5c",
+      "model_hash": "bab4305f4be6e075d16d969fc8404aa7f6e4c531fbe99200b788b7c090274e21",
+      "official_model_hash": "7493676db4a4b50c438cfacde979b2923f36f898ca019e44a4bbddcb8ad73c9a",
+      "canonical_model_hash": "d099d67c554a8848569526f1b4a01e0f9d578ffd8ba3868cdf2bb286fb69effd",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 593,
+        "columns": 11100,
+        "nonzeros": 219959
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "84a2bd088eb6cad431ed2c9524904869de64c1643686495b76fbcb7efd05dc10",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "dual_bound",
+      "bound": 404655210.0,
+      "run": true,
+      "reason": null,
+      "source": "rift-reproducibility-v1.tar.gz d7c21ac4-e495-4b77-a9da-15ac9537bd5c",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "ns1208400",
+      "claim_id": 18,
+      "mathematical_proof_category": "rounded_cp_sat_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The archival independent audit found a counterexample under numerical tolerances.",
+      "independent_counterexample": {
+        "record": "case-studies/ns1208400/evidence/checker-counterexample.json",
+        "method": "Archived MIPLIB feasibility checker with independent feasibility cross-check",
+        "tolerance_checked_objective": 2,
+        "largest_exact_row_violation": "1/10000000000",
+        "exact_violated_rows": 8,
+        "exact_witness": false
+      },
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 2
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "c0ff2a1654f79bebc5b08e3070fc405dcc1e3411e6d1f6abdf3bf9e6e6561fb3",
+        "source_lines": 217,
+        "events": 29,
+        "changed_texts": 0
+      },
+      "adaptive_finite_bound_count": 0,
+      "adaptive_claim": {
+        "type": "infeasible",
+        "evidence": "7ad960b889fc4f3bc4bbbd1c3aecb9fbeb365cfb8dcec51b0846286371f488e5"
+      },
+      "archive_instance_id": "instance_0140",
+      "source_session_id": "f6169e2f-2250-4164-aeb1-d9c4237604d9",
+      "model_hash": "e6a501d030dfa366488f3d61e101a4225c889d3aaca6dadfbb26980ead7e2807",
+      "official_model_hash": "993b8f2dce018d3d339334345eb22db979089318e708c45cfbed28b988e4d145",
+      "canonical_model_hash": "a0dd7eeedfdab0a1f364bdb6a56f7fc646426584719ef45368129b2fd9375b66",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 4289,
+        "columns": 2883,
+        "nonzeros": 81746
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "d13d92f2545bf8df3a6c8457f5788c804f3b94a54a5ddd9b35ab90c0e6f062c8",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "infeasible",
+      "bound": null,
+      "run": false,
+      "source": "rift-reproducibility-v1.tar.gz f6169e2f-2250-4164-aeb1-d9c4237604d9",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "neos-3402454-bohle",
+      "claim_id": 36,
+      "mathematical_proof_category": "label_closure_infeasibility",
+      "reason": "Historical infeasibility claim. The current target generator accepts finite dual bounds. The historical audit retained this claim.",
+      "evidence_state": "redacted",
+      "source_state_counts": {
+        "exact_bytes": 9
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "65b94d3690f80a8d10e6773bac197ba585de80178c0bdfdc56b005500c83e081",
+        "source_lines": 433,
+        "events": 35,
+        "changed_texts": 4
+      },
+      "adaptive_finite_bound_count": 0,
+      "adaptive_claim": {
+        "type": "infeasible",
+        "evidence": "8f69346891cd8478db72a2891d45f19a341abdf117b8ec0b07e92d5fa792a89e"
+      },
+      "archive_instance_id": "instance_0073",
+      "source_session_id": "3308f17d-f2fb-40a4-8cd6-280a87836260",
+      "model_hash": "55dcd6bab785913edfdfe6d19971932c85c1f50a384db687426ee2c5ad28e263",
+      "official_model_hash": "14f69099fa3304ce1607ee5d7525932dc01445327ddab3c765e0d7a8f6e9fa36",
+      "canonical_model_hash": "b15ffed6b6be4e859dcb4418483656bc4d57df771f225873c5a58507540130d7",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 2897380,
+        "columns": 2904,
+        "nonzeros": 8953800
+      },
+      "model_state": "reconstructed_designated_model",
+      "decompressed_model_sha256": "acf6c66e6e44997c4831dce91a7b0425ceee382bb3b368bedf3492824641732d",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "infeasible",
+      "bound": null,
+      "run": false,
+      "source": "rift-reproducibility-v1.tar.gz 3308f17d-f2fb-40a4-8cd6-280a87836260",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "rmatr200-p5",
+      "claim_id": 28,
+      "mathematical_proof_category": "recurrence_and_exact_enumeration",
+      "expected_verdict": "verified",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 4
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "2924eeb928438a79186a1c37d538c89a6fe8088f8d57a6c94f182a1e912574c5",
+        "source_lines": 218,
+        "events": 29,
+        "changed_texts": 1
+      },
+      "adaptive_finite_bound_count": 1,
+      "adaptive_claim": {
+        "type": "dual_bound",
+        "value": 4521.0,
+        "evidence": "32d275cfe81c448608a779b1c8b7c61d781ff96e8f845ce54a93c12cd2fe9ce0"
+      },
+      "archive_instance_id": "instance_0088",
+      "source_session_id": "10b9e60f-8292-4df0-a116-1cea389b9391",
+      "model_hash": "0dfca6999ffbda62fc26a0aca99201a8bb33c2fac666a354846003d4ec53b6ef",
+      "official_model_hash": "7c5181d37d8dfe08b4817c0025d7500b71b0d64c530e804f6fe0e75bd1800e95",
+      "canonical_model_hash": "9598e64c8836564a89441342ddd5758b36d3d62dfac817e7c964d9adb71bf5e4",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 37617,
+        "columns": 37816,
+        "nonzeros": 113048
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "24dc58d93b1c11a91dfb8dbea515f95c0168c2fdd1fc3cb606d5f811bb63d962",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "dual_bound",
+      "bound": 4521.0,
+      "run": true,
+      "reason": null,
+      "source": "rift-reproducibility-v1.tar.gz 10b9e60f-8292-4df0-a116-1cea389b9391",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "neos-4338804-snowy",
+      "claim_id": 82,
+      "mathematical_proof_category": "packing_projection_and_cp_sat",
+      "expected_verdict": "verified",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 3
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "c12b9351954c46858ef7a851a50c98acd105cbe354ffe6da6a327a2b6e19f953",
+        "source_lines": 129,
+        "events": 19,
+        "changed_texts": 2
+      },
+      "adaptive_finite_bound_count": 1,
+      "adaptive_claim": {
+        "type": "dual_bound",
+        "value": 1471.0,
+        "evidence": "9be85b67792e198552bd43aac80d203935e7f79bbe96809b5aa700523650be01"
+      },
+      "archive_instance_id": "instance_0030",
+      "source_session_id": "27fb37b9-e00f-4494-bf10-10ac4db341a6",
+      "model_hash": "5659fabc07150e5340e097b8baec33a53d3ef05c8a828a8af55419a3610c72ea",
+      "official_model_hash": "a8111bbb59ae6b28be2253e0532c9e628749e7c7cc7d1a1603992ec079f7eb04",
+      "canonical_model_hash": "b1cc1137fe8823f1cbb7f912b9f5ba0f45ca85c45dd2d460e613dd3ab27e7969",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 1701,
+        "columns": 1344,
+        "nonzeros": 6342
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "b9d40405d47a73fc15c20ac485b892d498f5c215282c4d44a3d2b192b51c899f",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "dual_bound",
+      "bound": 1471.0,
+      "run": true,
+      "reason": null,
+      "source": "rift-reproducibility-v1.tar.gz 27fb37b9-e00f-4494-bf10-10ac4db341a6",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    },
+    {
+      "instance_id": "sing326",
+      "claim_id": 348,
+      "mathematical_proof_category": "convex_relaxation_and_modified_highs",
+      "expected_verdict": "verified",
+      "evidence_state": "exact_bytes",
+      "source_state_counts": {
+        "exact_bytes": 59,
+        "redacted_preview": 4
+      },
+      "transcript_projection": {
+        "state": "captured",
+        "source_sha256": "1b920d22c76bfca5abaedaa4bdafe026eda395ff47be60cb4f269d0c6eb27d6e",
+        "source_lines": 2173,
+        "events": 216,
+        "changed_texts": 6
+      },
+      "adaptive_finite_bound_count": 9,
+      "adaptive_claim": {
+        "type": "dual_bound",
+        "value": 7752932.0,
+        "evidence": "ddf7f8f90c7e16131b43d9389f25510bbac209d4e63b6b0e14fa7878bcafa117"
+      },
+      "archive_instance_id": "instance_0064",
+      "source_session_id": "4ab149db-1ef4-4353-8ff9-bdb30006f764",
+      "model_hash": "531a659b5c0af60a761b7ca39154b8364407eff969122e6478fc82dcc126a990",
+      "official_model_hash": "dd516d6fc265d186ba4180168fd4cde46b421bb9b1f3d1cd3e3ddabd500b9840",
+      "canonical_model_hash": "5b3674e0b5c2db4c9ab65950f364f9034c70a95024fe825bdbf15a4cec9c10bf",
+      "objective_sense": "minimize",
+      "model_dimensions": {
+        "rows": 50781,
+        "columns": 55156,
+        "nonzeros": 268173
+      },
+      "model_state": "existing_designated_model",
+      "decompressed_model_sha256": "4d2acb53ab1e5b4574ad6f74fea3fca79cb07455c3283ae847a97bf8125a55f8",
+      "exact_semantics_support": "supported",
+      "exact_semantics_detail": null,
+      "claim_kind": "dual_bound",
+      "bound": 7752932.0,
+      "run": true,
+      "reason": null,
+      "source": "rift-reproducibility-v1.tar.gz 4ab149db-1ef4-4353-8ff9-bdb30006f764",
+      "artifact_fidelity": "Historical archive transcript projection and workspace subset"
+    }
+  ]
+}

@@ -98,6 +98,7 @@ pub(super) fn invoke(
     match status.code() {
         Some(1) => Err(VerificationError::MiplibRejected { diagnostics }),
         Some(2) => Err(decode_error(diagnostics)),
+        Some(4) => Err(VerificationError::ExactModelUnsupported { diagnostics }),
         _ => Err(checker_error(diagnostics)),
     }
 }

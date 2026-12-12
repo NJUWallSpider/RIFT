@@ -1,0 +1,34 @@
+{
+  "argv": [
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "proof",
+    "--task-seconds",
+    "150",
+    "prepare",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/model.mps",
+    "--bound",
+    "2",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/prepare/task"
+  ],
+  "invoked_argv": [
+    "/usr/bin/time",
+    "-f",
+    "elapsed_s=%e\nmax_rss_kib=%M\nexit_status=%x",
+    "-o",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/prepare/time.log",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/regression-checked-length/rift",
+    "proof",
+    "--task-seconds",
+    "150",
+    "prepare",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/model.mps",
+    "--bound",
+    "2",
+    "--output",
+    "<workspace>/benchmarks/proof-phase3-c1/runs/c1-packed-final/packed/prepare/task"
+  ],
+  "working_directory": "<workspace>",
+  "outer_timeout_seconds": 185,
+  "started_at": "2026-12-12T07:55:35.337699+00:00"
+}

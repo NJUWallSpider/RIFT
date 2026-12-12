@@ -1,0 +1,19 @@
+{
+  "task_id": "c3adb17c-282c-4f40-92b8-f77141b100a3",
+  "session_id": "c3adb17c-282c-4f40-92b8-f77141b100a2",
+  "claim_id": 1,
+  "model_hash": "8796642017bfaa6c65667cd58fe3ffd90a7c40a538618dde04b15f8c24fa2dd3",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 1.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/tasks/c3adb17c-282c-4f40-92b8-f77141b100a3/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/tasks/c3adb17c-282c-4f40-92b8-f77141b100a3/RIFTTarget.lean",
+  "target_hash": "235698f828b82357c0f40b4f9eb8307bea0e58c5d7f414c542208560d09e7de6",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/empty-evidence.txt",
+  "evidence_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/phase2-regression-native-scan/artifacts/ip_rounding-weak-dzp9l2il/task/empty-transcript.jsonl"
+}

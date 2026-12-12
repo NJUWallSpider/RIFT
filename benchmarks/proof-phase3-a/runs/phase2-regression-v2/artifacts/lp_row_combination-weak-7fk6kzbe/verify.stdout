@@ -1,0 +1,15 @@
+{
+  "task_id": "635ee1b8-0a50-4dc9-8f60-ede97d0a55c4",
+  "session_id": "635ee1b8-0a50-4dc9-8f60-ede97d0a55c5",
+  "claim_id": 1,
+  "model_hash": "d26c043d3e523b9c484cdc32712f7ee258c2574bdb4a4a25c15a3dc9f6945fe1",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 6.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 100000,
+  "status": "verified",
+  "target_hash": "3c4f965e7681deb0aa113e5b2c7593e09974e69a8bbfc02d80805c3195eeef1e",
+  "proof_hash": "905ec8a4d603227497bb159a2f80c4befd4385707fd074f3b8405ba97cd96449",
+  "verification_ms": 17496
+}

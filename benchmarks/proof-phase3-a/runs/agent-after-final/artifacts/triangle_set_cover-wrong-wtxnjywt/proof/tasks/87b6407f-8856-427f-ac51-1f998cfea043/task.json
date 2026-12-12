@@ -1,0 +1,19 @@
+{
+  "task_id": "87b6407f-8856-427f-ac51-1f998cfea043",
+  "session_id": "87b6407f-8856-427f-ac51-1f998cfea042",
+  "claim_id": 1,
+  "model_hash": "d954ebd915727f520089a55e1a955c8002dd1fb1244a952a42ae90bd16339ac0",
+  "claim_kind": "dual_bound",
+  "canonical_bound": 3.0,
+  "objective_sense": "minimize",
+  "semantics": "exact_mps",
+  "deadline": 160000,
+  "model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/proof/tasks/87b6407f-8856-427f-ac51-1f998cfea043/exact-model.json",
+  "original_model_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/proof/model.mps",
+  "target_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/proof/tasks/87b6407f-8856-427f-ac51-1f998cfea043/RIFTTarget.lean",
+  "target_hash": "e06f3d4c90050377f2e275b324fc66c2b3699a49e9a741a5202a32f76c1d8a33",
+  "archived_evidence_path": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/proof/evidence/submitted",
+  "evidence_hash": "ab50e0ecc814482dce2529af501e4467bd971066c4b76d0c4b621ac0268d4d22",
+  "adaptive_workspace": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/adaptive-workspace",
+  "adaptive_transcript": "<workspace>/benchmarks/proof-phase3-a/runs/agent-after-final/artifacts/triangle_set_cover-wrong-wtxnjywt/adaptive-transcript.jsonl"
+}
