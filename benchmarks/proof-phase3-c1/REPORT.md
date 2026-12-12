@@ -68,10 +68,14 @@ E2 的工作区加入已知证书，让真实 Agent 选择提交格式。E3 只�
 | E2 最终复测，任务预算 900 秒 | Agent 选择证书工具，按原任务提交与已知见证逐字节一致的文件。该任务独立回放得到 **`disproved`**。生成 261.284 秒，共享模块编译 108.498 秒，复核流程 207.563 秒，总任务 585.575 秒。 |
 | E3，任务预算 420 秒 | Agent 阅读真实历史材料并用 Lean 程序尝试搜索和修复赋值。415.715 秒的生成阶段结束时未提交候选，任务输出 `unknown`，验证用时为 0。最后的探索状态仍处于反例搜索与可行性修复。 |
 
-这几个实验均为服务选中的 `gpt-6.2-sol` high。E2 首轮最后一次累计 token 事件为 951,101（输出 5,975），第二轮为 865,490（输出 5,831），E3 为 1,918,689（输出 14,053）。这些值包括多轮累计输入及缓存读取。E3 搜索和 E2 复测共用一个冻结 MIP 实例。公开记录保留 E2 和 E3 的判定和时序，完整会话保存在本地。[首轮机读结果](runs/c1-live/results.jsonl) · [E2 第二次机读结果](runs/c1-live-e2-final/results.jsonl) · [E2 第三次机读结果](runs/c1-live-e2-structured/results.jsonl) · [E3 任务结果](runs/c1-live/e3/proof-archive/tasks/d7c21ac4-e495-4b77-a9da-15ac9537bc6a/result.json)
+这几个实验均为服务选中的 `gpt-6.2-sol` high。E2 首轮最后一次累计 token 事件为 951,101（输出 5,975），第二轮为 865,490（输出 5,831），E3 为 1,918,689（输出 14,053）。这些值包括多轮累计输入及缓存读取。E3 搜索和 E2 复测共用一个冻结 MIP 实例。公开记录保留 E2 的判定和时序，以及 E3 的完整会话事件，机器路径已统一处理。[首轮机读结果](runs/c1-live/results.jsonl) · [E2 第二次机读结果](runs/c1-live-e2-final/results.jsonl) · [E2 第三次机读结果](runs/c1-live-e2-structured/results.jsonl) · [E3 任务结果](runs/c1-live/e3/proof-archive/tasks/d7c21ac4-e495-4b77-a9da-15ac9537bc6a/result.json)
 
 最终 E2 与 E1 使用同一二进制和固定的 Lean 项目。RIFT 在 E2 任务内从原模型重新准备受保护的数据，并独立导出了与 E1 相同的 9,558,605 字节证明包。Lean 目标编译 2.342 秒，候选 elaboration 104.665 秒，fresh kernel 回放 100.542 秒。最终 token 事件累计 1,287,653 token（输入 1,280,714，缓存输入 1,185,536，输出 6,939）。GNU time 记录峰值 RSS 1,619,956 KiB。该尝试确认了 Agent 使用给定见证完成认证的能力，自主搜索能力由 E3 单独观测。[最终 E2 实际命令](runs/c1-live-e2-checked-length/e2/command.json) · [机读结果](runs/c1-live-e2-checked-length/results.jsonl) · [内核回执](runs/c1-live-e2-checked-length/e2/proof-archive/tasks/d7c21ac4-e495-4b77-a9da-15ac9537bc6a/kernel-receipt.json) · [公开实验归档说明](../PROOF-EXPERIMENT-ARCHIVE.md)
 
 ## 后续研究依据
 
 当前完整见证的冷模型编译、候选 elaboration 和独立回放各占较大时间；后续比较同一冻结模型的可信编译复用和核内计算成本，可以定位真实收益。E3 的失败发生在证书提交之前。可用独立的搜索对照测试更结构化的历史证据如何影响准确赋值的发现，并继续用同一内核检查作最终判定。rmatr200-p5 的先行工作可从有限覆盖的独立小型例子开始，分别测量规约、覆盖与执行证书是否可组合。[计算型证明调查](../../docs/computational-proof-rmatr200-p5.md)
+
+## 补充归档
+
+E3 公开转录保持原运行的 433 条事件，另附 Agent 写出的搜索程序和中间状态。E1 和最终 E2 的生成 Proof term 和 Wire V2 证明包分别逐字节一致，因此各归档一份。Proof term 与 Wire 引用需要从各自实验输入生成的受保护模型和见证定义。[E3 Proof transcript](runs/c1-live/e3/proof-archive/transcript.jsonl) · [E3 搜索产物](runs/c1-live/e3/proof-archive/work/d7c21ac4-e495-4b77-a9da-15ac9537bc6a/) · [见证组合证明](runs/e1-checked-length/WitnessProof.lean) · [Wire V2 包](runs/e1-checked-length/proof-wire-v2.json.gz)
