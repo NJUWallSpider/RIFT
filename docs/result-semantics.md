@@ -1,6 +1,6 @@
 # Result semantics
 
-A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Result schema v2](../schemas/result-v2.json)
+A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Result schema v3](../schemas/result-v3.json)
 
 ## Trust levels
 
@@ -8,7 +8,8 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | --- | --- |
 | `miplib_verified` | The MIPLIB Checker accepted the assignments on the input model within its feasibility and integrality tolerances and recomputed the objective. This supports a feasible solution and its objective value. |
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
-| `agent_reported` | Adaptive supplied the bound or mathematical conclusion. The Controller requires evidence and checks for conflicts with known results. Independent verification of a global claim is a separate step for the user or experiment reviewer. |
+| `verift_accepted` | A controlled VERIFT worker checked the original-model claim under the recorded policy. Inspect the actual kernel, native, and solver dependencies. |
+| `agent_reported` | An Adaptive report in the journal, or a historical v2 result. In v3 this cannot support a successful final decision. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
@@ -19,7 +20,7 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 | --- | --- |
 | `status` and `termination.reason` | The Controller's final reason for stopping. |
 | `primal_bound`, `primal_source`, `primal_trust` | The best checked objective, the track that supplied the candidate, and its trust. |
-| `dual_bound`, `dual_source`, `dual_trust` | The active global bound, its source track, and its trust. |
+| `dual_bound`, `dual_source`, `dual_trust` | The final supported bound, its actual source, and its trust. |
 | `relative_gap` and `gap.kind` | The finite gap when known and a discriminator for finite, infinite, or unknown gaps. |
 | `termination.trust`, `termination.supporting_claims` | Trust and claim IDs behind the final decision. Use the IDs to find the underlying events in `events.jsonl`. |
 | `solution_artifact` and `solution_hash` | The checked incumbent relative to the session directory and its artifact hash, when available. |
@@ -27,10 +28,14 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
-- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. Either can rely on an `agent_reported` dual bound.
-- `infeasible` and `unbounded` reflect an accepted solver or Adaptive claim. Inspect `termination.trust` for its origin.
-- `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
-- `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.
+- `optimal` and `gap_limit` require a checked incumbent and either sufficient native evidence or a sufficient certified bound. A candidate gap of zero can coexist with an open proof request.
+- `infeasible` requires a native infeasibility conclusion or a verified infeasibility claim. Only a conclusive native result can establish `unbounded`. Neither result has a finite primal, dual or gap.
+- `time_limit`, `resource_limit`, `cancelled` and `exhausted` can retain a checked incumbent and an available native bound. Unverified Adaptive bounds remain in the history.
+- `inconsistent` identifies conflicting trusted information. A failed proof attempt alone cannot refute a claim. `error` records a failed run.
+
+`termination.basis` identifies `baseline`, `verift` or `stop`. Only a decision using verified evidence has `proof.status = verified`. A native success uses `not_required`. Unfinished or unsuccessful attempts use `not_verified`. Lane fields are historical summaries. Use the top-level values for the final decision.
+
+`exact` preserves rational objective values, gap and limit as strings. Native solver numbers retain their IEEE-754 bits and use shortest round-trip decimal conversion. In the native path, a compatible numerical crossing can be corrected to the incumbent. The original bits remain available. Rational proof claims are never corrected. The linear and integer feasibility tolerances do not enlarge the requested gap. `strict_primal` records whether the incumbent also passed zero-tolerance checks. Only strict witnesses can trigger machine refutation.
 
 For example, the first example model ends with the following fields.
 
@@ -47,7 +52,7 @@ For example, the first example model ends with the following fields.
 }
 ```
 
-If Adaptive supplies the bound that closes the gap, `dual_source` is `"adaptive"` and `dual_trust` and `termination.trust` are `"agent_reported"`. A checked solution in the same result still has `"miplib_verified"` primal trust.
+If Adaptive supplies a checked incumbent of 1000 and reports a lower bound of 1000, an independent native bound of 999.95 already suffices for a 0.0001 relative gap limit. The decision reports `gap_limit`, `dual_source = baseline` and gap 0.00005. If certification is needed instead, the fixed request is 999.9. A verified lower bound of 1000 would permit an optimal decision with `dual_source = verift`.
 
 ## Verify a feasible solution
 
@@ -80,6 +85,12 @@ The session also saves the effective `config.toml` and a `manifest.json` identif
 
 ## Validate a global conclusion
 
-For a decision that depends on a global conclusion, trace `termination.supporting_claims` back to the evidence. Confirm that the evidence applies to the original, unrestricted model and uses compatible numerical tolerances. Reproduce the bound with an independent solver where possible, or review and replay the supplied mathematical proof under your own acceptance criteria.
+~~~sh
+rift replay "$rift_session/review" --model examples/first.mps
+~~~
+
+Pass the complete run directory or its `review/` subdirectory and an independently supplied original file. RIFT checks the model hash, reconstructs the decision in journal order and reruns the Checker for the final and goal-anchor solutions. A VERIFT decision also requires the matching approved policy and toolchain, and an independent `replay --reuse off` from empty state. RIFT compares the conclusion and dependencies. Warm-cache timings and execution IDs may change.
+
+A native replay checks the stored record, assignments and stopping rule while continuing to trust the native solver for its global assertion. The package does not authenticate its publisher. Independently confirm the origin and identity of any native result. `review/` contains the model, so handle it as sensitive data.
 
 The paper's 225 solved instances passed a separate post-run review of the experimental records. RIFT reported 227 successful terminations in that run, and two failed the paper's acceptance criteria. The experimental count reflects the outcome of that review. [Reproducibility](reproducibility.md)

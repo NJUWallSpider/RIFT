@@ -53,11 +53,22 @@ pub async fn solve(
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
-    let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
     let _cleanup = cancel.clone().drop_guard();
     let resources = Resources::prepare(id, config.budget.threads);
+    // Check immutable deployment files at preflight, before the shared solve clock.
+    let private_state = crate::verification::private_temp()?;
+    let loaded = crate::verification::Engine::load(
+        &config.settings.verification,
+        resources.clone(),
+        private_state.path().join("state"),
+    )
+    .and_then(|engine| {
+        engine.require_library(&worker.manifest)?;
+        Ok(engine)
+    });
+    let clock = Clock::start(config.budget.time_limit);
     let paths = SessionPaths::create(
         &data_dir()?,
         id,
@@ -75,6 +86,9 @@ pub async fn solve(
     };
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
     let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
+    if let Ok(engine) = &loaded {
+        manifest.proof_policy = Some(engine.policy_manifest());
+    }
     manifest.adaptive = Some(session::AdaptiveManifest {
         codex_version: codex.version.clone(),
         model: None,
@@ -97,7 +111,13 @@ pub async fn solve(
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
     let model = Arc::new(model);
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
-    let controller = Controller::new(id, manifest.controller.clone())?;
+    let mut controller = Controller::new(id, manifest.controller.clone())?;
+    if let Some(policy) = &manifest.proof_policy {
+        controller.set_proof_policy(rift_core::ArtifactId::of(&serde_json::to_vec(policy)?))?;
+    }
+    if let Some(text) = &config.settings.solver.gap_text {
+        controller.set_gap_decimal(text)?;
+    }
     let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
@@ -121,9 +141,75 @@ pub async fn solve(
     );
     run.apply(Event::SessionStarted, 0, None).await?;
 
-    let socket = ReportSocket::bind()?;
+    let mut socket = ReportSocket::bind()?;
+    let finished = socket.finished.clone();
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
+    match loaded {
+        Ok(engine) => {
+            let private = paths.proof_paths()?;
+            std::fs::create_dir(paths.root.join("public"))?;
+            let service_socket = ReportSocket::bind()?;
+            let endpoint = service_socket.path().to_owned();
+            let broker = Arc::new(crate::broker::Broker::new(
+                engine.clone(),
+                paths.root.join("broker"),
+                &config,
+            ));
+            socket.broker = Some(broker.clone());
+            #[cfg(target_os = "linux")]
+            {
+                let relay =
+                    crate::ipc_relay::Relay::create(private.report_mailbox(), endpoint.clone())?;
+                tasks.spawn(relay.serve(cancel.clone()));
+            }
+            let service = crate::proof_service::Service::new(
+                paths.clone(),
+                engine.clone(),
+                broker,
+                artifacts.clone(),
+                sink.clone(),
+                view.clone(),
+            );
+            tasks.spawn(service.clone().serve(service_socket, cancel.clone()));
+            run.apply(Event::ProofStarted, clock.elapsed(), None)
+                .await?;
+            eprintln!(
+                "Proof enabled, native={}, CP-SAT={}, numeric HiGHS={}",
+                engine.settings.native, engine.settings.cp_sat, engine.settings.highs_numeric
+            );
+            session::write_json(&private.root.join("capabilities.json"), &engine.settings)?;
+            tasks.spawn(
+                crate::agent::proof::Proof {
+                    install: codex.clone(),
+                    paths: paths.clone(),
+                    private,
+                    service,
+                    config: config.clone(),
+                    engine,
+                    uv: uv.clone(),
+                    socket: endpoint,
+                    model: model.id,
+                    sink: sink.clone(),
+                    stop: cancel.child_token(),
+                }
+                .run(),
+            );
+        }
+        Err(e) => {
+            eprintln!(
+                "Proof unavailable ({e:#}). Only native Baseline evidence can close this run."
+            );
+            run.apply(
+                Event::ProofExited {
+                    detail: Some(format!("{e:#}")),
+                },
+                clock.elapsed(),
+                None,
+            )
+            .await?;
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;
@@ -220,6 +306,7 @@ pub async fn solve(
                         snapshots: view,
                         feedback: feedback_view,
                         stop,
+                        finished,
                         resources,
                     }
                     .run()
@@ -281,6 +368,7 @@ pub async fn solve(
     let result = tokio::task::spawn_blocking(move || {
         session::write_json(&paths.status(), &final_status)?;
         session::write_json(&paths.root.join("manifest.json"), &manifest)?;
+        crate::verification::export(&paths, &result)?;
         let result_path = paths.root.join("result.json");
         session::write_json(&result_path, &result)?;
         if let Some(path) = output

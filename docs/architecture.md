@@ -1,34 +1,42 @@
 # Architecture
 
-RIFT solves one MPS or MPS.GZ model with two concurrent tracks. A Controller combines the results and decides when to stop.
+The Controller owns one original model, one clock and one ordered event journal. Baseline and Adaptive search concurrently. Proof has an independent conversation and a read-only view of the search.
 
-```mermaid
-flowchart TD
-  M["MPS model"] --> B["Baseline"]
+~~~mermaid
+flowchart LR
+  M["Frozen MPS"] --> B["Baseline"]
   M --> A["Adaptive"]
-  B -->|Bounds and solutions| C["Controller"]
-  A -->|Solutions and claims| C
-  C <-->|Verify solutions| V["MIPLIB Checker"]
-  C -->|Status and feedback| A
-  C --> R["Result and event log"]
-  R --> O["TUI and Observer"]
-```
+  M --> P["Proof"]
+  A -->|Workspace and activity| P
+  A -->|Reports| C["Controller"]
+  B -->|Native claims| C
+  C <-->|Original model| K["MIPLIB Checker"]
+  C -->|Events and frozen goal| P
+  P -->|Snapshot| V["Host VERIFT"]
+  V -->|Receipt| C
+  A --> S["Solver Broker"]
+  P --> S
+  S <-->|Authorized facts| V
+  C --> R["Result and review"]
+~~~
 
 ## Baseline
 
-Baseline is a separate process for a pinned native solver. HiGHS is the default. Workers load shared libraries at runtime and report incumbents, bounds, and termination details to the Controller. This track runs conventional optimization search independently of Adaptive.
+A separate worker loads the selected native library and reports solutions, global bounds, and status. An independently sufficient native decision takes precedence after the Controller checks admitted contradictions. The incumbent may come from any checked source.
 
 ## Adaptive
 
-Adaptive is a Codex session with a writable workspace, a read-only model copy, read access to the Baseline log, and the solver interfaces permitted for the run. It can inspect coefficients, derive a reformulation, write or compile programs, and use their results in a claim. When HiGHS is enabled for Adaptive, it can work on its own copy of the HiGHS source.
+Adaptive writes programs and submits solutions, bound reports, methods, and other claims. `rift finish` closes its admission channel. Once acknowledged, it can exit while other lanes and accepted host tasks continue. Stable request IDs make retries idempotent. Reports carry bytes opened by the client. Neither channel accepts arbitrary host paths.
 
-RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
+## Proof
+
+The independent persistent Goal starts with the mathematical brief and pinned VERIFT skill. Proof can inspect Adaptive’s read-only workspace, filtered history, and immutable artifacts. Ordered events support incremental delivery, including repeated bounds. Formal requests remain fixed until invalidated. Failed checks supply diagnostics. A strictly checked original-space witness can refute a claim.
+
+The host Worker is independent of the conversation. It reimports the original, checks model agreement, constructs its own input, claim and policy pins, and validates the returned receipt and bundle. A managed draft may warm a private session cache. Formal admission is a separate operation. [Verification](verification.md)
 
 ## Controller and Checker
 
-The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
-
-The Controller keeps the best active primal and dual information, checks for conflicts, records the source and trust of accepted claims, and applies the gap and termination rules. It coordinates shutdown on time limits, cancellation, or a mathematical conclusion. The result and journal preserve the inputs to that decision. [Result semantics](result-semantics.md)
+The Controller maintains one live progress view. It tests native sufficiency independently, then tests the strongest applicable certified result against the latest checked incumbent. Before commitment it reviews already admitted events. The committed frame supplies both the terminal and JSON result. [Result semantics](result-semantics.md)
 
 ## Observer and terminal UI
 

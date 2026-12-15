@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:rift:report:3",
+  "title": "RIFT report request header",
+  "type": "object",
+  "properties": {
+    "protocol_version": {"const": 3},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "model_id": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "type": {
+      "enum": [
+        "primal_solution",
+        "dual_bound",
+        "infeasible",
+        "unbounded",
+        "retract",
+        "status",
+        "method",
+        "finish",
+        "proof",
+        "broker"
+      ]
+    },
+    "solution_bytes": {"$ref": "#/$defs/unsigned"},
+    "evidence_bytes": {"$ref": "#/$defs/unsigned", "minimum": 1},
+    "claim_id": {"$ref": "#/$defs/unsigned"},
+    "value": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?$"
+    },
+    "command": {"type": "object"}
+  },
+  "required": ["protocol_version", "request_id", "model_id", "type"],
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "primal_solution"}}},
+      "then": {"required": ["solution_bytes"]}
+    },
+    {"if": {"properties": {"type": {"const": "dual_bound"}}}, "then": {"required": ["value"]}},
+    {
+      "if": {"properties": {"type": {"enum": ["dual_bound", "infeasible", "unbounded", "method"]}}},
+      "then": {"required": ["evidence_bytes"]}
+    },
+    {"if": {"properties": {"type": {"const": "retract"}}}, "then": {"required": ["claim_id"]}},
+    {
+      "if": {"properties": {"type": {"const": "proof"}}},
+      "then": {"properties": {"command": {"$ref": "#/$defs/proof"}}, "required": ["command"]}
+    },
+    {
+      "if": {"properties": {"type": {"const": "broker"}}},
+      "then": {"properties": {"command": {"$ref": "#/$defs/broker"}}, "required": ["command"]}
+    }
+  ],
+  "$defs": {
+    "unsigned": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "hash": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "broker": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "bytes", "digest"],
+          "properties": {
+            "action": {"const": "submit"},
+            "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912},
+            "digest": {"$ref": "#/$defs/hash"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "task"],
+          "properties": {"action": {"const": "result"}, "task": {"$ref": "#/$defs/hash"}},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "task", "offset"],
+          "properties": {
+            "action": {"const": "model"},
+            "task": {"$ref": "#/$defs/hash"},
+            "offset": {"$ref": "#/$defs/unsigned"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action"],
+          "properties": {"action": {"const": "list"}},
+          "additionalProperties": false
+        }
+      ]
+    },
+    "proof": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action"],
+          "properties": {"action": {"const": "status"}},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "bytes", "digest", "solve", "check", "managed"],
+          "properties": {
+            "action": {"const": "draft"},
+            "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912},
+            "digest": {"$ref": "#/$defs/hash"},
+            "solve": {"type": "boolean"},
+            "check": {"type": "boolean"},
+            "managed": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["expected", "policy", "reuse"],
+                  "properties": {
+                    "expected": {"type": "object"},
+                    "policy": {"type": "object"},
+                    "reuse": {"enum": ["authorized", "only", "off"]}
+                  },
+                  "additionalProperties": false
+                },
+                {"type": "null"}
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "after", "wait"],
+          "properties": {
+            "action": {"const": "events"},
+            "after": {"$ref": "#/$defs/unsigned"},
+            "wait": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "goal", "bytes", "digest"],
+          "properties": {
+            "action": {"const": "submit"},
+            "goal": {"$ref": "#/$defs/unsigned"},
+            "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912},
+            "digest": {"$ref": "#/$defs/hash"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "claim", "bytes"],
+          "properties": {
+            "action": {"const": "refute"},
+            "claim": {"$ref": "#/$defs/unsigned"},
+            "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "attempt"],
+          "properties": {"action": {"const": "result"}, "attempt": {"type": "string"}},
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

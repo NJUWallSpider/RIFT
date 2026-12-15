@@ -152,6 +152,8 @@ pub enum Theme {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub proof: ProofSettings,
+    pub verification: VerificationSettings,
     pub solver: SolverSettings,
     pub adaptive: AdaptiveSettings,
     pub observer: ObserverSettings,
@@ -161,7 +163,41 @@ pub struct Settings {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct ProofSettings {
+    pub model: Option<String>,
+    pub effort: String,
+}
+impl Default for ProofSettings {
+    fn default() -> Self {
+        Self {
+            model: None,
+            effort: "high".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VerificationSettings {
+    pub native: bool,
+    pub cp_sat: bool,
+    pub highs_numeric: bool,
+    pub reuse: String,
+}
+impl Default for VerificationSettings {
+    fn default() -> Self {
+        Self {
+            native: true,
+            cp_sat: true,
+            highs_numeric: false,
+            reuse: "authorized".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SolverSettings {
+    #[serde(skip)]
+    pub gap_text: Option<String>,
     pub backend: Backend,
     pub time_limit: f64,
     pub relative_gap: f64,
@@ -173,6 +209,7 @@ impl Default for SolverSettings {
             backend: Backend::Highs,
             time_limit: 3600.0,
             relative_gap: 1e-4,
+            gap_text: None,
         }
     }
 }
@@ -270,7 +307,15 @@ impl Settings {
         let path = config_path()?;
         match fs::read_to_string(&path) {
             Ok(text) => {
-                toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))
+                let mut settings: Self =
+                    toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
+                let doc = text.parse::<toml_edit::DocumentMut>()?;
+                settings.solver.gap_text = doc
+                    .get("solver")
+                    .and_then(|s| s.get("relative_gap"))
+                    .and_then(|v| v.as_value())
+                    .map(|v| v.clone().decorated("", "").to_string().replace('_', ""));
+                Ok(settings)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
@@ -281,7 +326,24 @@ impl Settings {
         let solver = &mut self.solver;
         solver.backend = args.backend.unwrap_or(solver.backend);
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
-        solver.relative_gap = args.relative_gap.unwrap_or(solver.relative_gap);
+        solver.gap_text = args.relative_gap.or(solver.gap_text.take());
+        if let Some(text) = &solver.gap_text {
+            let eps = rift_core::exact::decimal(text).context("invalid relative gap")?;
+            ensure!(
+                eps >= Default::default(),
+                "relative gap must be nonnegative"
+            );
+            solver.relative_gap = rift_core::exact::display(&eps)
+                .context("invalid relative gap")?
+                .get();
+        }
+        ensure!(
+            matches!(
+                self.verification.reuse.as_str(),
+                "authorized" | "only" | "off"
+            ),
+            "invalid verification reuse mode"
+        );
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
         self.adaptive.model = args.model.or(self.adaptive.model);

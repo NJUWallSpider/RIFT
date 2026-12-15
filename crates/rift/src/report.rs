@@ -13,6 +13,14 @@ use tokio::{
 
 pub async fn submit(command: Report) -> Result<bool> {
     let (operation, artifact) = match command {
+        Report::Finish => (ReportOperation::Finish, None),
+        Report::Method { path } => {
+            let (file, evidence_bytes) = open(&path).await?;
+            (
+                ReportOperation::Method { evidence_bytes },
+                Some((file, evidence_bytes)),
+            )
+        }
         Report::Solution { path } => {
             let (file, solution_bytes) = open(&path).await?;
             (
@@ -24,7 +32,7 @@ pub async fn submit(command: Report) -> Result<bool> {
             let (file, evidence_bytes) = open(&evidence).await?;
             (
                 ReportOperation::DualBound {
-                    value: value.try_into()?,
+                    value,
                     evidence_bytes,
                 },
                 Some((file, evidence_bytes)),
@@ -77,10 +85,12 @@ pub async fn status(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn request(operation: ReportOperation) -> Result<ReportRequest> {
+pub(crate) fn request(operation: ReportOperation) -> Result<ReportRequest> {
     Ok(ReportRequest {
         protocol_version: PROTOCOL_VERSION,
-        request_id: uuid::Uuid::new_v4().to_string(),
+        request_id: std::env::var("RIFT_REQUEST_ID")
+            .map_or_else(|_| Ok(uuid::Uuid::new_v4()), |v| uuid::Uuid::parse_str(&v))?
+            .to_string(),
         model_id: std::env::var("RIFT_MODEL_ID")
             .context("no active RIFT model")?
             .parse()?,
@@ -88,7 +98,7 @@ fn request(operation: ReportOperation) -> Result<ReportRequest> {
     })
 }
 
-async fn exchange<T: DeserializeOwned>(
+pub(crate) async fn exchange<T: DeserializeOwned>(
     request: &ReportRequest,
     artifact: Option<(File, u64)>,
 ) -> Result<T> {
@@ -118,7 +128,7 @@ pub(crate) async fn write_request(
     Ok(())
 }
 
-async fn open(path: &Path) -> Result<(File, u64)> {
+pub(crate) async fn open(path: &Path) -> Result<(File, u64)> {
     let file = File::open(path)
         .await
         .with_context(|| format!("open {}", path.display()))?;

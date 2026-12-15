@@ -1,15 +1,7 @@
-# RIFT v0.1 schemas
+# RIFT v0.2 schemas
 
-The report header and result files use schema version 2. Candidate solutions use
-MIPLIB SOL. The first line contains `=obj=` and the reported objective, followed
-by one variable and value per line. Omitted assignments are zero. Report
-headers use a four-byte big-endian JSON length followed by the JSON and the
-announced raw artifact bytes. Dual-bound, infeasibility and unboundedness reports
-carry a nonempty evidence file. The controller determines mathematical acceptance
-and decides optimality and gap-limit termination using the active bounds.
+Use [report-v3.json](report-v3.json) for the protocol header and [result-v3.json](result-v3.json) for the terminal result. The v2 schemas are retained for historical files. Do not upgrade a v2 `agent_reported` decision to v3 by relabeling it.
 
-The release also contains the Codex App Server protocol schemas used by RIFT.
-Regenerate them with `bash scripts/generate-codex-schemas.sh schemas/codex`
-and the pinned Codex CLI 0.172.0.
-The corresponding upstream attribution is included in the release at
-`third-party-licenses/Codex-NOTICE.txt`.
+Each request starts with a four-byte big-endian header length and a UTF-8 JSON header of at most 64 KiB. The declared raw payload follows. Submit a MIPLIB SOL starting with `=obj=` and the reported objective, then one variable and value per line. Omitted variables are zero. A bound uses the original decimal text. Evidence, methods and solutions are read by the client. A proof snapshot consists of a sequence of entries with a two-byte name length, eight-byte size, UTF-8 relative name and exact bytes. Lengths are big-endian and the snapshot has a BLAKE3 digest. The session endpoint governs authorization.
+
+The release includes Codex App Server schemas. Regenerate them with `bash scripts/generate-codex-schemas.sh schemas/codex` and the pinned Codex CLI 0.172.0. The release includes attribution under `third-party-licenses/Codex-NOTICE.txt`.

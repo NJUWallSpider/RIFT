@@ -62,6 +62,9 @@ jobs:
             test "${#received[@]}" -eq "${#archives[@]}"
             for archive in "${archives[@]}"; do
               test -s "$archive"
+              name=${archive%.tar.gz}
+              tar -xOf "$archive" "$name/share/verift-source.sha256" | cmp - ../scripts/verift-source.sha256
+              tar -xOf "$archive" "$name/share/verift-skill.sha256" | cmp - ../scripts/verift-skill.sha256
             done
             sha256sum "${archives[@]}" > SHA256SUMS
             sha256sum --check SHA256SUMS

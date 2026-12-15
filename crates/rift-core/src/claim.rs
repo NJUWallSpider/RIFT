@@ -7,6 +7,7 @@ pub enum TrustLevel {
     MiplibVerified,
     SolverReported,
     AgentReported,
+    VeriftAccepted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

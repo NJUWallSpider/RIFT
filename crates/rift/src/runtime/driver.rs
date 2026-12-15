@@ -32,13 +32,24 @@ pub struct Clock {
 impl Clock {
     pub(super) fn start(limit: Duration) -> Self {
         let start = Instant::now();
-        // The controller uses whole milliseconds for event timestamps; share its cutoff.
-        let deadline = start + Duration::from_millis(limit.as_millis() as u64);
+        let deadline = start + limit;
         Self { start, deadline }
     }
 
     pub fn elapsed(self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.start).as_millis() as u64;
+        // Preserve the raw half-open admission window even for fractional ms.
+        if now < self.deadline {
+            elapsed
+        } else {
+            elapsed.max(
+                self.deadline
+                    .duration_since(self.start)
+                    .as_nanos()
+                    .div_ceil(1_000_000) as u64,
+            )
+        }
     }
 
     pub fn start_time(self) -> Instant {
@@ -71,6 +82,7 @@ pub(super) struct Arrival {
 pub struct EventSink {
     sender: mpsc::Sender<Arrival>,
     admission: watch::Sender<Admission>,
+    dispatch: Arc<std::sync::Mutex<()>>,
     pub clock: Clock,
 }
 
@@ -120,6 +132,7 @@ impl EventSink {
             Self {
                 sender,
                 admission,
+                dispatch: Default::default(),
                 clock,
             },
             inbox,
@@ -145,13 +158,28 @@ impl EventSink {
         Ok(receive)
     }
 
+    pub async fn request(&self, event: Event) -> Result<oneshot::Receiver<ClaimReceipt>> {
+        let (tx, rx) = oneshot::channel();
+        self.enqueue(event, Some(tx)).await?;
+        Ok(rx)
+    }
+
     async fn enqueue(
         &self,
         event: Event,
         respond: Option<oneshot::Sender<ClaimReceipt>>,
     ) -> Result<()> {
-        if !matches!(event, Event::ClaimReceived { .. }) {
+        if !matches!(
+            event,
+            Event::ClaimReceived { .. }
+                | Event::BoundReported { .. }
+                | Event::RefutationSubmitted { .. }
+                | Event::ProofSubmitted { .. }
+                | Event::AdaptiveFinished { .. }
+                | Event::MethodReceived { .. }
+        ) {
             let permit = self.sender.reserve().await.context("controller stopped")?;
+            let _order = self.dispatch.lock().unwrap();
             permit.send(Arrival {
                 elapsed: self.clock.elapsed(),
                 event,
@@ -167,6 +195,7 @@ impl EventSink {
             let permit = self.sender.reserve().await.context("controller stopped")?;
             // Holding a watch read lock across the synchronous send makes the
             // transition to Reviewing a barrier for previously admitted claims.
+            let _order = self.dispatch.lock().unwrap();
             let state = self.admission.borrow();
             match *state {
                 Admission::Open => {
@@ -228,14 +257,31 @@ impl Running {
         let mut cancel_seen = false;
         let mut review = None::<usize>;
         loop {
+            if !cancel_seen && cancel.is_cancelled() {
+                cancel_seen = true;
+                self.verifier.cancel.cancel();
+                self.apply(
+                    Event::CancellationRequested,
+                    self.sink.clock.elapsed(),
+                    None,
+                )
+                .await?;
+            }
             if self.controller.snapshot().provisional.is_some() {
                 let remaining = review.get_or_insert_with(|| {
                     self.sink.admission.send_replace(Admission::Reviewing);
                     inbox.len()
                 });
-                if *remaining == 0 && self.controller.can_commit() {
-                    self.apply(Event::CommitDecision, self.sink.clock.elapsed(), None)
-                        .await?;
+                // Linearize the commit with internal completions as well as user
+                // claims. Workers may still report during review and cleanup.
+                let commit = if *remaining == 0 && self.controller.can_commit() {
+                    let _order = self.sink.dispatch.lock().unwrap();
+                    inbox.is_empty().then(|| self.sink.clock.elapsed())
+                } else {
+                    None
+                };
+                if let Some(at) = commit {
+                    self.apply(Event::CommitDecision, at, None).await?;
                     if self.controller.snapshot().phase == SessionPhase::Finalizing {
                         return Ok(());
                     }
@@ -253,6 +299,9 @@ impl Running {
                     self.arrived(arrival).await?;
                 }
                 _ = &mut deadline, if !deadline_seen => {
+                    if !self.sink.dispatch.lock().map(|_guard|inbox.is_empty()).unwrap() {
+                        continue;
+                    }
                     deadline_seen = true;
                     self.verifier.cancel.cancel();
                     self.apply(Event::DeadlineReached, self.sink.clock.elapsed(), None).await?;
@@ -297,7 +346,19 @@ impl Running {
     ) -> Result<()> {
         let envelope = self.controller.envelope(event, elapsed);
         let id = ClaimId(envelope.id.0);
+        let ack = match &envelope.event {
+            Event::AdaptiveFinished { .. } | Event::MethodReceived { .. } => Some(true),
+            Event::ProofSubmitted { .. } => Some(false),
+            _ => None,
+        };
         let effects = self.controller.apply(envelope.clone())?;
+        let accepted = match &envelope.event {
+            Event::ProofSubmitted { attempt } => self.controller.attempt_pending(&attempt.id),
+            _ => {
+                self.controller.snapshot().phase == SessionPhase::Running
+                    && self.controller.snapshot().remaining_ms > 0
+            }
+        };
         self.journal
             .append(envelope, &effects, &self.controller)
             .await?;
@@ -307,7 +368,21 @@ impl Running {
         self.snapshots
             .send_replace(self.controller.snapshot().clone());
         if let Some(reply) = respond {
-            self.replies.insert(id, reply);
+            if ack.is_some() {
+                let _ = reply.send(ClaimReceipt {
+                    id,
+                    disposition: if accepted {
+                        ClaimDisposition::Accepted
+                    } else {
+                        ClaimDisposition::Rejected
+                    },
+                    trust: TrustLevel::AgentReported,
+                    detail: None,
+                    verification_error: None,
+                });
+            } else {
+                self.replies.insert(id, reply);
+            }
         }
         while let Some(joined) = self.verifier.tasks.try_join_next() {
             joined.context("verification task failed")?;

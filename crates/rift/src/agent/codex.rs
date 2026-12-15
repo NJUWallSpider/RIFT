@@ -129,20 +129,30 @@ impl Client {
         params: Value,
         timeout: Duration,
     ) -> Result<Value> {
-        let id = self.io.sequence.fetch_add(1, Ordering::Relaxed);
+        Self::send_request(&self.io, method, params, timeout).await
+    }
+
+    /// The read loop must keep draining notifications during a long tool call.
+    pub(super) fn steer(
+        &self,
+        params: Value,
+    ) -> impl Future<Output = Result<Value>> + Send + 'static {
+        let io = self.io.clone();
+        async move { Self::send_request(&io, "turn/steer", params, REQUEST_TIMEOUT).await }
+    }
+
+    async fn send_request(
+        io: &Arc<Router>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let id = io.sequence.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
-        self.io
-            .pending
-            .lock()
-            .expect("request router")
-            .insert(id, send);
-        let _pending = PendingRequest {
-            router: &self.io,
-            id,
-        };
+        io.pending.lock().expect("request router").insert(id, send);
+        let _pending = PendingRequest { router: io, id };
         tokio::time::timeout(timeout, async {
-            self.io
-                .send(json!({"id": id, "method": method, "params": params}))
+            io.send(json!({"id": id, "method": method, "params": params}))
                 .await?;
             receive
                 .await

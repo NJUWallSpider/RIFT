@@ -27,8 +27,6 @@ The restrictions apply to **the solving engine actually used**, not to a Python 
 
 You may implement any mathematical algorithm yourself, including LP, MIP, CP, SAT, and DP methods. Restrictions on off-the-shelf backends do not restrict your own algorithmic work. Implementing something yourself does not include obtaining and calling the source code or binaries of an existing solver from an unauthorized source.
 
-HiGHS source access is tied to the `highs` backend. Whenever `allowed_backends` includes `highs`, the environment automatically provides modifiable HiGHS source code in the workspace. When `allowed_backends` does not include `highs`, no source is provided, and you may not look for, download, or read unauthorized HiGHS or other solver source code to get around the backend restrictions.
-
 ## 3. Network and software packages
 
 Follow `network_policy`:
@@ -39,3 +37,11 @@ Follow `network_policy`:
 Use the read-only Python environment in `python_environment`. Invoke `python` or `RIFT_PYTHON`, or use `uv run --no-sync`. Do not install or update packages, create a replacement environment, resolve dependencies, or download additional packages during the solve. SciPy and OR-Tools can include engines distinct from the standalone solvers. Use an optimization engine only when its interface appears in `allowed_backends`.
 
 Network, installation, backend, and source permissions must all be satisfied at once. A prohibition in one cannot be bypassed through a permission in another. Do not send the full original MPS, variable data, costs, model structure fingerprints, or other potentially sensitive information to unauthorized external services.
+
+## Managed computations
+
+An available Solver Broker accepts a JSON file with `rift broker submit request.json`. The task ID can be used with `rift broker result TASK`. The same permissions on solver backends apply here. The service operates on a snapshot and can continue after this conversation ends.
+
+The CP-SAT request is `{"format":"rift-solver-v1","backend":"cp-sat","model":"..."}`. The model string is a CpModelProto in protobuf text format. The result concerns feasibility.
+
+For an LP bound the backend is `highs-lp-exact` with an exact string `bound` alongside `model`. The model object contains `cost`, `offset`, `sense` (min or max), `integer` (one I or C per column), `lower`, `upper`, `row_lower`, `row_upper` and a zero-based row-compressed matrix in `starts`, `indices`, `values`. A null endpoint means no bound on that side. Numeric MIP requests require the authorized `highs-mip` backend and an explicit `"contract":"highs-global-v1"`. A missing bound denotes feasibility for that backend.

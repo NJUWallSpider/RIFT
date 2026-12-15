@@ -183,17 +183,20 @@ pub async fn exchange<T: DeserializeOwned>(
     let mut output = File::from_std(file.reopen()?);
     write_request(&mut output, request, artifact).await?;
     drop(output);
-    file.persist_noclobber(inbox.join(format!("{}.request", request.request_id)))?;
-    let path = root
-        .join(REPLIES)
-        .join(format!("{}.reply", request.request_id));
+    // The transport ID is per connection. Retries carry the original logical
+    // request ID inside the frame and never reuse an old reply file.
+    let transport = Uuid::new_v4();
+    file.persist_noclobber(inbox.join(format!("{transport}.request")))?;
+    let path = root.join(REPLIES).join(format!("{transport}.reply"));
     tokio::time::timeout(CONNECTION_TIMEOUT, async {
         loop {
             match File::open(&path).await {
                 Ok(mut file) => {
-                    return framing::read(&mut file)
+                    let reply = framing::read(&mut file)
                         .await?
                         .context("empty report reply");
+                    let _ = tokio::fs::remove_file(&path).await;
+                    return reply;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),

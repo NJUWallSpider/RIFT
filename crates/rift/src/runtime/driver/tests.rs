@@ -50,7 +50,9 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     let cancel = CancellationToken::new();
     let artifacts = Arc::new(ArtifactStore::new(temp.path())?);
     let listener = ReportSocket::bind()?;
-    let mut socket = UnixStream::connect(listener.path()).await?;
+    let address = listener.path().to_owned();
+    let finished = listener.finished.clone();
+    let mut socket = UnixStream::connect(&address).await?;
     let ipc_task = tokio::spawn(listener.serve(
         model.id,
         Arc::clone(&artifacts),
@@ -133,6 +135,42 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
         )?,
         "=obj= 1.2e1\nx 4\n",
     );
+    // Send a partial method, a disconnected finish, then retry the same
+    // finish on a new connection. The delayed body must not be admitted.
+    let request = |name: &str, operation| ReportRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: name.into(),
+        model_id: model.id,
+        operation,
+    };
+    let mut late = UnixStream::connect(&address).await?;
+    framing::write(
+        &mut late,
+        &request("late", ReportOperation::Method { evidence_bytes: 4 }),
+    )
+    .await?;
+    let done = request("finish", ReportOperation::Finish);
+    let mut first = UnixStream::connect(&address).await?;
+    framing::write(&mut first, &done).await?;
+    drop(first);
+    let finish = tokio::time::timeout(Duration::from_secs(2), inbox.recv())
+        .await?
+        .context("finish was lost")?;
+    assert!(matches!(finish.event, Event::AdaptiveFinished { .. }));
+    let mut retry = UnixStream::connect(&address).await?;
+    framing::write(&mut retry, &done).await?;
+    late.write_all(b"late").await?;
+    run.arrived(finish).await?;
+    let ack = framing::read::<ReportResponse>(&mut retry)
+        .await?
+        .context("missing duplicate ACK")?;
+    assert!(ack.accepted);
+    tokio::time::timeout(Duration::from_secs(2), finished.cancelled()).await?;
+    let rejected = framing::read::<ReportResponse>(&mut late)
+        .await?
+        .context("missing late reply")?;
+    assert!(!rejected.accepted);
+    assert!(inbox.try_recv().is_err());
     cancel.cancel();
     ipc_task.await?;
     run.journal.finish().await?;

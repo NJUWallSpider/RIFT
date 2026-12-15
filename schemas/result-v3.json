@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:rift:result:3",
+  "title": "RIFT solve result",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "session_id",
+    "model_id",
+    "status",
+    "termination",
+    "elapsed_seconds",
+    "cleanup_seconds",
+    "objective_sense",
+    "primal_bound",
+    "dual_bound",
+    "relative_gap",
+    "gap",
+    "primal_source",
+    "dual_source",
+    "primal_trust",
+    "dual_trust",
+    "solution_artifact",
+    "solution_hash",
+    "baseline",
+    "adaptive",
+    "statistics",
+    "proof",
+    "exact"
+  ],
+  "properties": {
+    "schema_version": {"const": 3},
+    "session_id": {"type": "string", "format": "uuid"},
+    "model_id": {"$ref": "#/$defs/hash"},
+    "status": {"$ref": "#/$defs/status"},
+    "termination": {
+      "type": "object",
+      "required": ["reason", "elapsed_ms", "trust", "supporting_claims", "basis"],
+      "properties": {
+        "reason": {"$ref": "#/$defs/status"},
+        "elapsed_ms": {"$ref": "#/$defs/unsigned"},
+        "trust": {"$ref": "#/$defs/trust"},
+        "supporting_claims": {"type": "array", "items": {"$ref": "#/$defs/unsigned"}},
+        "detail": {"type": "string"},
+        "basis": {"enum": ["baseline", "verift", "stop"]},
+        "receipt_id": {"$ref": "#/$defs/hash"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"basis": {"const": "baseline"}}},
+          "then": {"properties": {"trust": {"const": "solver_reported"}}}
+        },
+        {
+          "if": {"properties": {"basis": {"const": "verift"}}},
+          "then": {"properties": {"trust": {"const": "verift_accepted"}}, "required": ["receipt_id"]}
+        }
+      ]
+    },
+    "elapsed_seconds": {"type": "number", "minimum": 0},
+    "cleanup_seconds": {"type": "number", "minimum": 0},
+    "objective_sense": {"enum": ["minimize", "maximize"]},
+    "primal_bound": {"type": ["number", "null"]},
+    "dual_bound": {"type": ["number", "null"]},
+    "relative_gap": {"type": ["number", "null"], "minimum": 0},
+    "gap": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"kind": {"enum": ["unknown", "finite", "infinite"]}, "value": {"type": "number", "minimum": 0}},
+      "if": {"properties": {"kind": {"const": "finite"}}},
+      "then": {"required": ["value"]}
+    },
+    "primal_source": {"enum": ["baseline", "adaptive", "witness", null]},
+    "dual_source": {"enum": ["baseline", "verift", null]},
+    "primal_trust": {"enum": ["miplib_verified", null]},
+    "dual_trust": {"$ref": "#/$defs/trust"},
+    "solution_artifact": {"type": ["string", "null"]},
+    "solution_hash": {"oneOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+    "baseline": {"$ref": "#/$defs/lane"},
+    "adaptive": {"$ref": "#/$defs/lane"},
+    "statistics": {
+      "type": "object",
+      "required": [
+        "accepted_solutions",
+        "accepted_dual_bounds",
+        "revoked_claims",
+        "conflicts",
+        "adaptive_tokens",
+        "observer_tokens",
+        "proof_tokens"
+      ],
+      "additionalProperties": {"$ref": "#/$defs/unsigned"}
+    },
+    "proof": {"$ref": "#/$defs/proof"},
+    "exact": {
+      "type": "object",
+      "required": ["primal", "dual", "gap", "relative_gap_limit", "strict_primal", "native_dual_bits", "witness"],
+      "properties": {
+        "primal": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]},
+        "dual": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]},
+        "gap": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]},
+        "relative_gap_limit": {"$ref": "#/$defs/rational"},
+        "strict_primal": {"type": "boolean"},
+        "native_dual_bits": {"oneOf": [{"$ref": "#/$defs/unsigned"}, {"type": "null"}]},
+        "witness": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "unsigned": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "hash": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "trust": {"enum": ["solver_reported", "verift_accepted", null]},
+    "status": {
+      "enum": [
+        "optimal",
+        "gap_limit",
+        "infeasible",
+        "unbounded",
+        "time_limit",
+        "resource_limit",
+        "inconsistent",
+        "cancelled",
+        "exhausted",
+        "error"
+      ]
+    },
+    "lane": {
+      "type": "object",
+      "required": ["status", "backend", "primal_bound", "dual_bound", "native_exit"],
+      "properties": {
+        "status": {"enum": ["starting", "running", "completed", "failed", "cancelled", "resource_limited"]},
+        "backend": {"type": ["string", "null"]},
+        "primal_bound": {"type": ["number", "null"]},
+        "dual_bound": {"type": ["number", "null"]},
+        "native_status": {"type": ["string", "null"]},
+        "native_exit": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": {"enum": ["completed", "failed", "cancelled", "resource_limited"]},
+            "native_status": {"type": ["string", "null"]},
+            "detail": {"type": ["string", "null"]}
+          },
+          "required": ["kind", "native_status", "detail"]
+        }
+      }
+    },
+    "rational": {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"},
+    "goal": {
+      "type": "object",
+      "required": ["session_id", "policy_id", "id", "model_id", "issued_seq", "trigger", "anchor", "requested"],
+      "properties": {
+        "session_id": {"type": "string", "format": "uuid"},
+        "policy_id": {"oneOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+        "id": {"$ref": "#/$defs/unsigned"},
+        "model_id": {"$ref": "#/$defs/hash"},
+        "issued_seq": {"$ref": "#/$defs/unsigned"},
+        "trigger": {"$ref": "#/$defs/unsigned"},
+        "anchor": {"oneOf": [{"$ref": "#/$defs/unsigned"}, {"type": "null"}]},
+        "requested": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]}
+      },
+      "additionalProperties": false
+    },
+    "attempt": {
+      "type": "object",
+      "required": ["goal", "id", "snapshot"],
+      "properties": {
+        "goal": {"$ref": "#/$defs/unsigned"},
+        "id": {"type": "string", "pattern": "^A[A-Za-z0-9]+$"},
+        "snapshot": {"$ref": "#/$defs/hash"}
+      },
+      "additionalProperties": false
+    },
+    "toolchain": {
+      "type": "object",
+      "required": [
+        "binding_id",
+        "statement_id",
+        "proof_id",
+        "policy_id",
+        "toolchain_id",
+        "receipt_blake3",
+        "bundle_blake3"
+      ],
+      "properties": {
+        "binding_id": {"$ref": "#/$defs/hash"},
+        "statement_id": {"$ref": "#/$defs/hash"},
+        "proof_id": {"$ref": "#/$defs/hash"},
+        "policy_id": {"$ref": "#/$defs/hash"},
+        "toolchain_id": {"$ref": "#/$defs/hash"},
+        "receipt_blake3": {"$ref": "#/$defs/hash"},
+        "bundle_blake3": {"$ref": "#/$defs/hash"}
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "object",
+      "required": ["trust", "uses", "fact_hits"],
+      "properties": {
+        "trust": {"type": "object"},
+        "uses": {"type": "array", "items": {"type": "object"}},
+        "fact_hits": {"$ref": "#/$defs/unsigned"},
+        "theorem_hit": {"type": "boolean"},
+        "solver_run_us": {"oneOf": [{"$ref": "#/$defs/unsigned"}, {"type": "null"}]}
+      },
+      "additionalProperties": false
+    },
+    "proof": {
+      "type": "object",
+      "required": ["status", "goal", "requested"],
+      "properties": {
+        "status": {"enum": ["not_required", "not_verified", "verified"]},
+        "goal": {"oneOf": [{"$ref": "#/$defs/goal"}, {"type": "null"}]},
+        "requested": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]},
+        "attempt": {"$ref": "#/$defs/attempt"},
+        "receipt_id": {"$ref": "#/$defs/hash"},
+        "proved": {"oneOf": [{"$ref": "#/$defs/rational"}, {"type": "null"}]},
+        "level": {"enum": ["KERNEL", "NATIVE", "SOLVER"]},
+        "receipt": {"type": "string", "pattern": "^proof/A[A-Za-z0-9]+/receipt\\.json$"},
+        "bundle": {"type": "string", "pattern": "^proof/A[A-Za-z0-9]+/[^/]+\\.bundle$"},
+        "dependencies": {"$ref": "#/$defs/dependencies"},
+        "policy": {"type": "object"},
+        "toolchain": {"$ref": "#/$defs/toolchain"}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"status": {"const": "verified"}}},
+      "then": {
+        "properties": {"goal": {"$ref": "#/$defs/goal"}},
+        "required": [
+          "attempt",
+          "receipt_id",
+          "proved",
+          "level",
+          "receipt",
+          "bundle",
+          "dependencies",
+          "policy",
+          "toolchain"
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"enum": ["infeasible", "unbounded"]}}},
+      "then": {
+        "properties": {
+          "primal_bound": {"const": null},
+          "dual_bound": {"const": null},
+          "relative_gap": {"const": null},
+          "primal_source": {"const": null},
+          "dual_source": {"const": null},
+          "primal_trust": {"const": null},
+          "dual_trust": {"const": null}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"status": {"enum": ["optimal", "gap_limit"]}}},
+      "then": {
+        "properties": {
+          "primal_trust": {"const": "miplib_verified"},
+          "dual_source": {"enum": ["baseline", "verift"]},
+          "relative_gap": {"type": "number"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"dual_source": {"const": "baseline"}}},
+      "then": {"properties": {"dual_trust": {"const": "solver_reported"}}}
+    },
+    {
+      "if": {"properties": {"dual_source": {"const": "verift"}}},
+      "then": {"properties": {"dual_trust": {"const": "verift_accepted"}}}
+    },
+    {
+      "if": {"properties": {"status": {"const": "unbounded"}}},
+      "then": {"properties": {"termination": {"properties": {"basis": {"const": "baseline"}}}}}
+    },
+    {
+      "if": {"properties": {"status": {"enum": ["optimal", "gap_limit", "infeasible", "unbounded"]}}},
+      "then": {"properties": {"termination": {"properties": {"basis": {"enum": ["baseline", "verift"]}}}}}
+    },
+    {
+      "if": {"properties": {"termination": {"properties": {"basis": {"const": "stop"}}}}},
+      "then": {"properties": {"proof": {"properties": {"status": {"const": "not_verified"}}}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "termination": {"properties": {"basis": {"const": "verift"}, "reason": {"not": {"const": "inconsistent"}}}}
+        }
+      },
+      "then": {"properties": {"proof": {"properties": {"status": {"const": "verified"}}}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "termination": {"properties": {"basis": {"const": "baseline"}, "reason": {"not": {"const": "inconsistent"}}}}
+        }
+      },
+      "then": {"properties": {"proof": {"properties": {"status": {"const": "not_required"}}}}}
+    }
+  ]
+}

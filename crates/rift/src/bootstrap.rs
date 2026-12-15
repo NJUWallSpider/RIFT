@@ -156,7 +156,6 @@ async fn survey() -> [(Backend, SolverStatus); 4] {
 fn archive_label(name: &str) -> String {
     match name {
         "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
-        "highs-source" => format!("HiGHS {} source", dependencies::version("highs")),
         _ => {
             let label = match name {
                 "gmp" => "GMP",
@@ -188,13 +187,13 @@ fn download_label(name: &str) -> String {
 }
 
 pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
-    local_uv().await?;
+    let uv = local_uv().await?;
     let solvers = survey().await;
     let mut downloads = Downloads::default();
-    for name in ["gmp", "highs-source"] {
-        downloads.add(name);
-    }
+    downloads.add("gmp");
     downloads.python(true)?;
+    // Verification always uses the pinned official library, even if a local SDK is present.
+    downloads.add("highs");
     downloads.codex();
 
     let mut choices = Vec::new();
@@ -228,6 +227,7 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     }
     install(downloads).await?;
     Installation::locate().await?;
+    crate::verification::setup(&uv).await?;
     println!(
         "RIFT dependencies are ready in {}. Run rift login to sign in.",
         dependencies::root()?.display()
@@ -256,7 +256,6 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
             continue;
         }
         if *item == Backend::Highs {
-            downloads.add("highs-source");
             if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
                 downloads.add("highs-cli");
             }

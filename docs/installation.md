@@ -4,8 +4,8 @@ Release archives target Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 
 
 | Platform | Architecture | Release archive |
 | --- | --- | --- |
-| macOS 15+ | `arm64` | `rift-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 | `x86_64` | `rift-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ | `arm64` | `rift-v0.2.0-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 | `x86_64` | `rift-v0.2.0-x86_64-unknown-linux-gnu.tar.gz` |
 
 Get the archive and `SHA256SUMS` from the same [GitHub release](https://github.com/NJUWallSpider/RIFT/releases). To try a development build, download the matching artifact from a successful [Native build and tests run](https://github.com/NJUWallSpider/RIFT/actions/workflows/native.yml), then extract the outer ZIP to get the archive. You can also [build from source](#build-from-source).
 
@@ -15,7 +15,7 @@ In the directory containing the release archive, set `rift_target` to your targe
 
 ```sh
 rift_target=aarch64-apple-darwin
-rift_release="rift-v0.1.0-$rift_target"
+rift_release="rift-v0.2.0-$rift_target"
 if [ -f SHA256SUMS ]; then
   grep -F "  $rift_release.tar.gz" SHA256SUMS | shasum -a 256 -c
 fi
@@ -31,7 +31,7 @@ export PATH="$PWD/bin:$PATH"
 rift --version
 ```
 
-Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, and the sample model. The version command should print `rift 0.1.0` for the archives listed above.
+Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, and the sample model. The version command should print `rift 0.2.0` for the archives listed above.
 
 ## Set up runtime dependencies
 
@@ -40,6 +40,12 @@ Install [uv 0.13.12](https://github.com/astral-sh/uv/releases/tag/0.13.12) and p
 For unattended setup, `rift setup --yes` approves the required downloads, and `rift setup --with scip --yes` includes SCIP. A solve checks the dependencies it needs. `rift verify` checks the Checker dependency, and `rift login` checks the Codex CLI. Both accept `--yes` for download approval. Dependency URLs and digests are pinned, and downloads honor standard proxy environment variables such as `HTTPS_PROXY`. [Dependency manifest](../dependencies.json)
 
 The cache lives under `dependencies/` in the RIFT data directory. Cache paths include the host target and a digest of the dependency manifest. See `rift doctor` for the active path.
+
+## Enable verification
+
+For full v0.2.0 setup install Rustup, a C/C++ toolchain, elan and Git. Linux also requires working user namespaces and bubblewrap. On macOS the platform sandbox is Seatbelt. A full archive carries the checksummed VERIFT sources and skill in `share/verift`. A source checkout can use a sibling `../VERIFT` or `RIFT_VERIFT_SOURCE`. Setup checks the source manifest, installs the locked Python wheels, builds the Rust verifier and Python module, and probes the kernel and solvers. A cold install can fetch the pinned Rust, Lean and Lake dependencies. Use trusted `VERIFT_LEAN_PREFIX` and `VERIFT_PACKAGES` to reuse a prepared Lean environment. Set `COMPARATOR_BWRAP` to the approved executable on restricted Linux systems.
+
+Run `rift doctor` after setup. Without the matching verifier and toolchain, a solve can still finish on native evidence. A candidate report alone cannot finish it. `rift solver-env` lists the resolved libraries and executables. [Verification and migration](verification.md)
 
 ## Sign in
 
@@ -74,7 +80,11 @@ rift solve examples/first.mps --backend scip
 
 Use Rustup with the repository's pinned toolchain, Python 3, a C/C++ toolchain, and the shared GMP and zlib development libraries. On macOS, install the Command Line Tools and run `brew install gmp`. On Ubuntu 24.04, install `build-essential python3 libgmp-dev zlib1g-dev`. [Rust toolchain pin](../rust-toolchain.toml)
 
+The packager requires the matching [VERIFT checkout](https://github.com/NJUWallSpider/VERIFT) in `../VERIFT` or `RIFT_VERIFT_SOURCE`. Its revision is in `scripts/verift-revision`. Both source and skill files are checked individually. To package from a fresh checkout, run the following commands.
+
 ```sh
+git clone https://github.com/NJUWallSpider/VERIFT.git ../VERIFT
+git -C ../VERIFT checkout --detach "$(cat scripts/verift-revision)"
 bash scripts/package.sh
 ```
 

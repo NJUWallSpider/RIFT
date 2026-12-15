@@ -28,6 +28,15 @@ effort = "high"
 backends = "open"
 network = "off"
 
+[proof]
+effort = "high"
+
+[verification]
+native = true
+cp_sat = true
+highs_numeric = false
+reuse = "authorized"
+
 [observer]
 enabled = true
 effort = "low"
@@ -43,6 +52,8 @@ enabled = true
 ```
 
 Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive uses the Codex default model unless you set `[adaptive].model` or `--model`. Observer prefers an available nano model, then a mini model, then another model selected from the available list. Set `[observer].model` or `--observer-model` to select it explicitly.
+
+Proof inherits the Adaptive model choice unless `[proof].model` is set. It starts alongside Adaptive and shares the solve deadline. The `[verification]` settings authorize host checks. `authorized` can reuse eligible facts and compute missing ones, `only` requires existing solver facts, and `off` disables reuse. Only explicitly enabled numeric HiGHS requests with the approved contract can certify a MIP bound. A checked rational LP certificate remains a kernel result. See [verification](verification.md).
 
 ## Common flags
 
@@ -62,25 +73,25 @@ Run `rift solve --help` for the full CLI reference. Both `.mps` and `.mps.gz` in
 
 ## Tool permissions and remote inference
 
-| Backend policy | Adaptive solver access |
+| Backend policy | Agent solver access |
 | --- | --- |
 | `baseline-only` | The selected Baseline backend, plus general-purpose tools for writing and running code. |
 | `open` | Available open-source native tools and permitted Python solver interfaces. This is the default. |
 | `all` | All available solver interfaces, subject to the installed backends and their licenses. |
 | Comma-separated list | Only the listed solver interfaces. For example, `highs,cp-sat,z3`. |
 
-Python solver interfaces have separate names. Use `scipy-highs` for SciPy's HiGHS interface, `cp-sat` for OR-Tools CP-SAT, `ortools-scip` for the SCIP interface bundled with OR-Tools, and `z3` for Z3. The policy `baseline-only` controls Adaptive's solver access. Adaptive still runs.
+Python solver interfaces have separate names. Use `scipy-highs` for SciPy's HiGHS interface, `cp-sat` for OR-Tools CP-SAT, `ortools-scip` for the SCIP interface bundled with OR-Tools, and `z3` for Z3. The policy `baseline-only` controls agent solver tools. The agents still run.
 
 > [!IMPORTANT]
-> `--network off` restricts public network access from Agent tools and disables web search. Codex still uses a remote model service. Model contents, logs, and tool output may enter model context. Use inputs your data-handling policy permits the service to process.
+> `--network off` restricts public network access from Agent tools and disables web search. Codex still uses a remote model service. Both agents may send model contents, logs, and tool output into model context. Proof can read Adaptive’s files, submitted materials and filtered activity. Use inputs your data-handling policy permits the service to process.
 
 `--network on` enables public network access from tools and web search. A session can record its backend policy as `advisory`. This includes restrictions on solver engines embedded in installed Python wheels, which can rely on prompt instructions. On macOS, an executable outside the allowlist may also be reachable by its absolute path. Consult the recorded environment before relying on a backend policy for isolation.
 
-Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive gets a writable copy of HiGHS source. Building a custom variant requires CMake and a C/C++ toolchain. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
+Both agents use the pinned CPython and wheel set in separate environments. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. Scripts can use `python` or `uv run --no-sync`. The HiGHS tools are fixed binaries and Python interfaces. A different native HiGHS build disables shared proof authority for that solve. [Python lockfile](../uv.lock)
 
 ## Linux CPU limits
 
-On Linux, RIFT uses CPU affinity to allocate cores to Baseline and a separate set to Adaptive and Observer. If a writable cgroup v2 subtree is available, RIFT also applies a CPU quota to the solve. With affinity alone, no cgroup quota is applied. On macOS, RIFT passes the thread count to the solver without imposing Linux-style resource limits.
+On Linux, RIFT uses CPU affinity to allocate cores to Baseline and a separate set shared by Adaptive, Proof, Observer, Broker tasks and verification workers. If a writable cgroup v2 subtree is available, RIFT also applies a CPU quota to the solve. With affinity alone, no cgroup quota is applied. On macOS, RIFT passes the thread count to the solver without imposing Linux-style resource limits.
 
 Run `rift doctor` to check the cgroup path and writability. To get a delegated scope in a user session on systemd 254 or later, start a shell in that scope and set `RIFT_CGROUP_ROOT` inside it. Reapply any required configuration or vendor environment variables in the new shell. [systemd resource delegation](https://systemd.io/CGROUP_DELEGATION/)
 

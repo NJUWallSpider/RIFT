@@ -14,6 +14,8 @@ Expect `status: "optimal"`, primal and dual bounds of 4, and a relative gap of 0
 
 ## Benchmark protocol
 
+The numbers below predate the v0.2.0 formal acceptance rule. [Two-case upgrade validation](verification.md#validation) reports the new checks separately.
+
 The paper *Mixed-Integer Programming with LLM-Driven Solve-Time Algorithm Design* evaluated all 240 instances in MIPLIB 2017 Benchmark v2. Use the official Benchmark v2 archive and its corresponding test list for the original inputs. The evaluated RIFT source is pinned to commit `bec3e0f78d4806d65cf5ddc6520f05c3815c3bad`. [Paper](https://arxiv.org/abs/2612.10892) · [MIPLIB downloads](https://miplib.zib.de/download.html) · [Evaluated RIFT revision](https://github.com/NJUWallSpider/RIFT/tree/bec3e0f78d4806d65cf5ddc6520f05c3815c3bad)
 
 The Apache-2.0 license also applies to RIFT's original source code and prompts at commit `bec3e0f78d4806d65cf5ddc6520f05c3815c3bad`, the revision used in the paper's computational experiments. Third-party components retain their respective licenses. [License](../LICENSE) · [Third-party notices](../THIRD_PARTY_NOTICES)

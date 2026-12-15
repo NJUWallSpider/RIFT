@@ -37,11 +37,8 @@ components retain their upstream licenses, copyrights, and notices.
   [GMP_jll release](https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/tag/GMP-v6.3.0%2B5) ·
   [GMP terms](https://gmplib.org/manual/Copying) ·
   [zlib terms](https://zlib.net/zlib_license.html)
-- **HiGHS.** RIFT uses the pinned HiGHS release
-  and keeps its `LICENSE.txt`, `THIRD_PARTY_NOTICES.md` and the notices in
-  `extern/` in the source tree that Adaptive copies into a session.
-  Retain those notices and the applicable license texts when redistributing
-  that source or binaries built from it, including modified versions.
+- **HiGHS.** RIFT obtains the pinned official binaries and highspy wheel.
+  Keep their applicable license texts and third-party notices when redistributing them.
   [HiGHS source and licenses](https://github.com/ERGO-Code/HiGHS/tree/v1.16.0)
 - **SCIP and PCRE2.** Setup obtains the pinned SCIP Optimization Suite
   with its archive notices. On Linux the cache also preserves the two
@@ -63,6 +60,12 @@ components retain their upstream licenses, copyrights, and notices.
   The vendors' terms govern their libraries, SDK files, and license files.
   [Gurobi C API](https://docs.gurobi.com/projects/optimizer/en/current/reference/c.html) ·
   [COPT C API](https://guide.coap.online/copt/en-doc/capiref.html)
+
+- **VERIFT.** A full archive contains the checked source and guide files
+  listed in `share/verift-source.sha256` and `share/verift-skill.sha256`.
+  They belong to the [VERIFT project](https://github.com/NJUWallSpider/VERIFT).
+  The RIFT license applies to RIFT's own code. The verifier builds against
+  RIFT's dependencies at setup. No extra solver distributions are bundled.
 
 Upstream URLs and SHA-256 values for runtime downloads are recorded in
 `dependencies.json`.

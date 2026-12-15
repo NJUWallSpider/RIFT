@@ -58,6 +58,17 @@ impl SessionPaths {
         Ok(paths)
     }
 
+    pub fn proof_paths(&self) -> Result<Self> {
+        let mut paths = self.clone();
+        paths.root = self.root.join("proof-agent");
+        paths.adaptive = paths.root.clone();
+        paths.workspace = paths.root.join("workspace");
+        for p in [&paths.root, &paths.workspace] {
+            DirBuilder::new().mode(0o700).create(p)?;
+        }
+        Ok(paths)
+    }
+
     pub fn model(&self) -> PathBuf {
         self.input.join(if self.compressed_model {
             "model.mps.gz"
@@ -84,6 +95,10 @@ pub struct Manifest {
     pub session_id: SessionId,
     #[serde(default)]
     pub model_name: Option<String>,
+    #[serde(default)]
+    pub relative_gap_decimal: Option<String>,
+    #[serde(default)]
+    pub proof_policy: Option<serde_json::Value>,
     pub controller: ControllerConfig,
     pub baseline: BaselineManifest,
     pub resources: ResourceManifest,
@@ -144,11 +159,13 @@ impl Manifest {
             target: target(),
             session_id: session,
             model_name: Some(model.name.to_string()),
+            relative_gap_decimal: config.settings.solver.gap_text.clone(),
+            proof_policy: None,
             controller: ControllerConfig {
                 model_id: model.id,
                 objective_sense: model.sense,
                 relative_gap_limit: config.gap_limit,
-                time_limit_ms: config.budget.time_limit.as_millis() as u64,
+                time_limit_ms: config.budget.time_limit.as_nanos().div_ceil(1_000_000) as u64,
             },
             baseline,
             resources: ResourceManifest {

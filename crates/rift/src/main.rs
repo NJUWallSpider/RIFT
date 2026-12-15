@@ -2,6 +2,7 @@ mod agent;
 mod artifact;
 mod backend;
 mod bootstrap;
+mod broker;
 mod cli;
 mod config;
 mod framing;
@@ -10,10 +11,12 @@ mod ipc;
 mod ipc_relay;
 mod journal;
 mod package;
+mod proof_service;
 mod report;
 mod runtime;
 mod session;
 mod tui;
+mod verification;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -29,7 +32,16 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
-    let result = if std::env::args_os().len() == 1 {
+    let result = if std::env::args_os()
+        .next()
+        .is_some_and(|p| Path::new(&p).file_name().is_some_and(|n| n == "rift-proof"))
+    {
+        proof_service::client().await.map(|()| 0)
+    } else if std::env::var_os("RIFT_REPORT_SOCKET").is_some()
+        || std::env::var_os("RIFT_REPORT_MAILBOX").is_some()
+    {
+        dispatch(cli::SessionCli::parse_session()).await
+    } else if std::env::args_os().len() == 1 {
         bootstrap::setup(Vec::new(), false).await.map(|()| 0)
     } else {
         dispatch(Cli::parse()).await
@@ -46,6 +58,29 @@ async fn main() -> ExitCode {
 async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
+        Some(Command::Broker { command }) => {
+            broker::client(command).await?;
+            Ok(0)
+        }
+        Some(Command::SolverEnv { home }) => {
+            verification::solver_env(home)?;
+            Ok(0)
+        }
+        Some(Command::Replay { run, model }) => {
+            verification::replay(&run, &model).await?;
+            Ok(0)
+        }
+        Some(Command::CheckCase {
+            model,
+            case,
+            proof,
+            bound,
+            output,
+            ..
+        }) => {
+            verification::standalone(&model, &case, &proof, bound, &output).await?;
+            Ok(0)
+        }
         Some(Command::Solve(args)) => solve(*args).await,
         Some(Command::Setup { optional, yes }) => {
             bootstrap::setup(optional, yes).await?;
@@ -74,6 +109,11 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             bootstrap::checker(yes).await?;
             verify_solution(&model, &solution)
         }
+        Some(Command::Finish) => Ok(if report::submit(cli::Report::Finish).await? {
+            0
+        } else {
+            1
+        }),
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {
             report::status(json).await?;
@@ -126,6 +166,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 "C++ compiler   {}",
                 if compiler { "available" } else { "unavailable" }
             );
+            verification::doctor();
             for (label, description) in runtime::resources::diagnose() {
                 println!("{label:14} {description}");
             }

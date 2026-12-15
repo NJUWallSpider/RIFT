@@ -110,8 +110,12 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         .state
         .effective
         .primal
-        .is_some_and(|x| x.bound.source == lane);
-    let holds_dual = cx.state.effective.dual.is_some_and(|x| x.source == lane);
+        .is_some_and(|x| x.bound.source.lane() == Some(lane));
+    let holds_dual = cx
+        .state
+        .effective
+        .dual
+        .is_some_and(|x| x.source.lane() == Some(lane));
     let star = |held: bool| {
         if held {
             Span::styled(" ★", Style::new().fg(accent))

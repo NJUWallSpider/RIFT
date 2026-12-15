@@ -57,7 +57,7 @@ impl From<LaneExitKind> for LaneStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AcceptedBound {
     pub value: Finite,
-    pub source: Lane,
+    pub source: Source,
     pub trust: TrustLevel,
     pub claim_id: ClaimId,
 }
@@ -83,6 +83,31 @@ pub struct Conclusion {
     pub trust: TrustLevel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Baseline,
+    Adaptive,
+    Witness,
+    Verift,
+}
+impl From<Lane> for Source {
+    fn from(lane: Lane) -> Self {
+        match lane {
+            Lane::Baseline => Self::Baseline,
+            Lane::Adaptive => Self::Adaptive,
+        }
+    }
+}
+impl Source {
+    pub fn lane(self) -> Option<Lane> {
+        match self {
+            Self::Baseline => Some(Lane::Baseline),
+            Self::Adaptive => Some(Lane::Adaptive),
+            _ => None,
+        }
+    }
+}
 /// Outward-facing lane state in original objective units.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LaneState {
@@ -120,6 +145,10 @@ pub enum TerminationReason {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Termination {
+    #[serde(default)]
+    pub basis: crate::proof::Basis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_id: Option<String>,
     pub reason: TerminationReason,
     pub elapsed_ms: u64,
     pub trust: Option<TrustLevel>,
@@ -132,6 +161,8 @@ impl Termination {
     pub(crate) fn new(reason: TerminationReason, elapsed_ms: u64) -> Self {
         Self {
             reason,
+            basis: Default::default(),
+            receipt_id: None,
             elapsed_ms,
             trust: None,
             supporting_claims: Vec::new(),
@@ -145,6 +176,11 @@ impl Termination {
         claims: impl IntoIterator<Item = ClaimId>,
     ) -> Self {
         self.trust = Some(trust);
+        self.basis = match trust {
+            TrustLevel::SolverReported => crate::proof::Basis::Baseline,
+            TrustLevel::VeriftAccepted => crate::proof::Basis::Verift,
+            _ => crate::proof::Basis::Stop,
+        };
         self.supporting_claims.extend(claims);
         self
     }
@@ -158,10 +194,20 @@ pub struct SolveStatistics {
     pub conflicts: u64,
     pub adaptive_tokens: u64,
     pub observer_tokens: u64,
+    #[serde(default)]
+    pub proof_tokens: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SolveSnapshot {
+    #[serde(default)]
+    pub proof: crate::proof::ProofSummary,
+    #[serde(default)]
+    pub exact: crate::proof::ExactValues,
+    #[serde(default)]
+    pub proof_token_usage: TokenUsage,
+    #[serde(default)]
+    pub adaptive_cutoff: Option<EventId>,
     pub session_id: SessionId,
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
@@ -208,10 +254,14 @@ impl SolveSnapshot {
             phase: self.phase,
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),
-            effective: self.effective,
+            effective: if self.termination.is_some() {
+                EffectiveBounds::default()
+            } else {
+                self.effective
+            },
             pending_verifications: self.pending_verifications,
-            provisional: self.provisional.clone(),
-            termination: self.termination.clone(),
+            provisional: None,
+            termination: None,
         }
     }
 }

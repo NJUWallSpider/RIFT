@@ -20,6 +20,43 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    #[command(hide = true)]
+    Broker {
+        #[command(subcommand)]
+        command: crate::broker::Action,
+    },
+    /// Print verified VERIFT paths and the solver environment as JSON.
+    SolverEnv {
+        /// Print only the shared installation directory.
+        #[arg(long)]
+        home: bool,
+    },
+    /// Recheck a finished solve against an independently supplied original model.
+    Replay {
+        run: PathBuf,
+        #[arg(long)]
+        model: PathBuf,
+    },
+    #[command(hide = true)]
+    CheckCase {
+        model: PathBuf,
+        #[arg(long)]
+        case: PathBuf,
+        #[arg(long)]
+        proof: PathBuf,
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            required_unless_present = "infeasible"
+        )]
+        bound: Option<String>,
+        #[arg(long, conflicts_with = "bound")]
+        infeasible: bool,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    #[command(hide = true)]
+    Finish,
     /// Solve an LP or MILP model.
     Solve(Box<SolveArgs>),
     /// Download and verify RIFT's pinned runtime dependencies.
@@ -106,7 +143,47 @@ pub enum SandboxProbe {
     },
 }
 
-#[derive(Clone, Args)]
+/// Help for Adaptive contains only its own capabilities. The socket server
+/// remains the authority even if the caller changes its environment.
+#[derive(Parser)]
+#[command(name = "rift", about = "Report results and inspect the running solve")]
+pub enum SessionCli {
+    Report {
+        #[command(subcommand)]
+        claim: Report,
+    },
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Finish,
+    Broker {
+        #[command(subcommand)]
+        command: crate::broker::Action,
+    },
+    #[command(hide = true)]
+    SandboxProbe {
+        #[command(subcommand)]
+        probe: SandboxProbe,
+    },
+}
+impl SessionCli {
+    pub fn parse_session() -> Cli {
+        let command = match Self::parse() {
+            Self::Report { claim } => Command::Report { claim },
+            Self::Status { json } => Command::Status { json },
+            Self::Finish => Command::Finish,
+            Self::Broker { command } => Command::Broker { command },
+            Self::SandboxProbe { probe } => Command::SandboxProbe { probe },
+        };
+        Cli {
+            command: Some(command),
+            solve: SolveArgs::default(),
+        }
+    }
+}
+
+#[derive(Clone, Args, Default)]
 pub struct SolveArgs {
     #[arg(required = true)]
     pub mps: Option<PathBuf>,
@@ -118,7 +195,7 @@ pub struct SolveArgs {
     #[arg(long)]
     pub time_limit: Option<f64>,
     #[arg(long)]
-    pub relative_gap: Option<f64>,
+    pub relative_gap: Option<String>,
     #[arg(long)]
     pub threads: Option<u32>,
     #[arg(long)]
@@ -149,11 +226,18 @@ pub struct SolveArgs {
 
 #[derive(Subcommand)]
 pub enum Report {
+    Method {
+        path: PathBuf,
+    },
+    #[command(hide = true)]
+    Finish,
     /// Submit a MIPLIB SOL file for independent verification.
-    Solution { path: PathBuf },
+    Solution {
+        path: PathBuf,
+    },
     Bound {
         #[arg(long, allow_hyphen_values = true)]
-        value: f64,
+        value: String,
         #[arg(long)]
         evidence: PathBuf,
     },
@@ -192,19 +276,24 @@ mod tests {
     #[test]
     fn public_help_omits_internal_commands() {
         let mut command = Cli::command();
-        for name in ["replay", "benchmark"] {
-            assert!(command.find_subcommand(name).is_none());
-        }
+        assert!(command.find_subcommand("benchmark").is_none());
         let help = command.render_long_help().to_string();
         let listed = |name| {
             help.lines()
                 .any(|line| line.split_whitespace().next() == Some(name))
         };
-        for name in ["report", "status", "sandbox-probe"] {
+        for name in [
+            "report",
+            "status",
+            "sandbox-probe",
+            "broker",
+            "finish",
+            "check-case",
+        ] {
             assert!(!listed(name), "{name} appeared in public help");
         }
         for name in [
-            "solve", "setup", "login", "logout", "verify", "backends", "doctor", "config",
+            "solve", "setup", "login", "logout", "verify", "backends", "doctor", "config", "replay",
         ] {
             assert!(listed(name), "{name} was missing from public help");
         }

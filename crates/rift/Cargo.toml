@@ -39,6 +39,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml = "1"
+toml_edit = "0.25"
 uuid.workspace = true
 terminal-colorsaurus = "1.0.3"
 unicode-width = "0.2"

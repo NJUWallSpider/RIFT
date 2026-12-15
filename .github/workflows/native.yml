@@ -23,14 +23,25 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - name: Resolve the verifier revision
+        id: verifier
+        run: |
+          grep -Ex '[0-9a-f]{40}' scripts/verift-revision
+          echo "revision=$(cat scripts/verift-revision)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: NJUWallSpider/VERIFT
+          ref: ${{ steps.verifier.outputs.revision }}
+          path: tmp/VERIFT
+          persist-credentials: false
       - name: Install GMP and zlib headers on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgmp-dev zlib1g-dev
+          sudo apt-get install -y libgmp-dev zlib1g-dev elan bubblewrap
       - name: Install GMP headers on macOS
         if: runner.os == 'macOS'
-        run: brew install gmp
+        run: brew install gmp elan
       - name: Install the required local uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -45,7 +56,7 @@ jobs:
       - name: Build release archive
         id: package
         run: |
-          archive=$(bash scripts/package.sh)
+          archive=$(RIFT_VERIFT_SOURCE="$PWD/tmp/VERIFT" bash scripts/package.sh)
           test -f "$archive"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - name: Install locked dependencies from the release
@@ -58,7 +69,17 @@ jobs:
           release="$RUNNER_TEMP/rift-package/$name"
           test "$(find "$release/bin" -type f | wc -l)" -eq 6
           test ! -e "$release/lib"
-          test ! -e "$release/share"
+          cmp scripts/verift-source.sha256 "$release/share/verift-source.sha256"
+          cmp scripts/verift-skill.sha256 "$release/share/verift-skill.sha256"
+          (cd "$release/share/verift" && shasum -a 256 -c ../verift-source.sha256 ../verift-skill.sha256)
+          cmp prompts/proof.md "$release/prompts/proof.md"
+          cmp prompts/prepare.py "$release/prompts/prepare.py"
+          cmp schemas/result-v3.json "$release/schemas/result-v3.json"
+          cmp schemas/report-v3.json "$release/schemas/report-v3.json"
+          test ! -e "$release/prompts/highs-source.md"
+          test ! -e "$release/share/verift/.venv"
+          test ! -e "$release/share/verift/target"
+          test ! -e "$release/share/verift/lean/.lake"
           cmp LICENSE "$release/LICENSE"
           cmp NOTICE "$release/NOTICE"
           cmp crates/rift-core/miplib/LICENSE "$release/third-party-licenses/MIPLIB-MIT.txt"
@@ -81,8 +102,11 @@ jobs:
           fi
           grep -F 'downloads need approval' "$RUNNER_TEMP/approval.log"
           test ! -e "$RIFT_DATA_DIR"
+          elan toolchain install "$(cat "$release/share/verift/lean/lean-toolchain")"
+          export VERIFT_LEAN_PREFIX="$(cd "$release/share/verift/lean" && lean --print-prefix)"
           "$release/bin/rift" setup --yes
           dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
+          test ! -e "$dependencies/highs-source"
           test ! -e "$dependencies/scip"
           test ! -e "$dependencies/gurobi"
           test ! -e "$dependencies/copt"
@@ -91,7 +115,13 @@ jobs:
           "$release/bin/rift" doctor
           echo "RIFT_DATA_DIR=$RIFT_DATA_DIR" >> "$GITHUB_ENV"
           echo "RIFT_RELEASE=$release" >> "$GITHUB_ENV"
+          echo "RIFT_VERIFT_HOME=$("$release/bin/rift" solver-env --home)" >> "$GITHUB_ENV"
           echo "RIFT_TEST_DEPS=$dependencies" >> "$GITHUB_ENV"
+      - name: Check VERIFT with empty-state replay and altered inputs
+        run: |
+          "$RIFT_VERIFT_HOME/.venv/bin/python" -I -B scripts/check-verification.py \
+            --rift "$RIFT_RELEASE/bin/rift" --verift tmp/VERIFT --out "$RUNNER_TEMP/verift-checks" --negative
+          cargo test --locked -p rift --all-features --test runtime accepted_work_survives_both_agents_and_replays -- --ignored
       - name: Test packaged workers and checker
         run: |
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
@@ -119,10 +149,12 @@ jobs:
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
           cargo test --locked -p rift --bin rift real_codex_installs_only_approved_offline_wheels -- --ignored --nocapture
+          cargo test --locked -p rift --bin rift real_codex_proof_skill_and_one_way_access -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
         if: runner.os == 'Linux'
         run: |
           cargo build --locked -p rift --bin rift
+          cargo test --locked -p rift --bin rift real_codex_proof_skill_and_one_way_access -- --ignored --nocapture
           probe=$(cargo test --locked -p rift --bin rift --no-run --message-format=json |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "rift") | .executable')
           test -x "$probe"

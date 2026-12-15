@@ -95,7 +95,11 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         };
         let mut text = format!(
             "{} · {}",
-            cx.app.lang.lane(bound.source),
+            match bound.source {
+                rift_core::state::Source::Witness => "Witness",
+                rift_core::state::Source::Verift => "VERIFT",
+                s => cx.app.lang.lane(s.lane().unwrap()),
+            },
             cx.app.lang.trust(bound.trust)
         );
         if let Some(ms) = last_change(cx.points, series) {
@@ -108,7 +112,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         }
         text
     };
-    let lane_color = |bound: Option<AcceptedBound>| match bound.map(|b| b.source) {
+    let lane_color = |bound: Option<AcceptedBound>| match bound.and_then(|b| b.source.lane()) {
         Some(rift_core::event::Lane::Adaptive) => p.rift,
         Some(rift_core::event::Lane::Baseline) => p.old,
         None => p.faint,

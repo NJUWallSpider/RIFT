@@ -27,6 +27,7 @@ pub struct LaneExit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
+    Proof,
     Adaptive,
     Observer,
 }
@@ -49,6 +50,32 @@ impl TokenUsage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
+    ProofStarted,
+    ProofExited {
+        detail: Option<String>,
+    },
+    ProofSubmitted {
+        attempt: crate::proof::Attempt,
+    },
+    ProofChecked {
+        attempt: crate::proof::Attempt,
+        receipt: Option<Box<crate::proof::Receipt>>,
+        diagnostic: Option<String>,
+    },
+    AdaptiveFinished {
+        request_id: String,
+    },
+    MethodReceived {
+        artifact: ArtifactId,
+    },
+    BoundReported {
+        value: String,
+        evidence: ArtifactId,
+    },
+    RefutationSubmitted {
+        claim_id: ClaimId,
+        solution: ArtifactId,
+    },
     LaneStarted {
         lane: Lane,
     },

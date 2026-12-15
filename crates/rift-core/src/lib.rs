@@ -5,7 +5,9 @@ pub mod claim;
 pub mod controller;
 pub mod dependencies;
 pub mod event;
+pub mod exact;
 pub mod miplib;
+pub mod proof;
 pub mod protocol;
 pub mod result;
 pub mod state;
@@ -14,4 +16,4 @@ mod identity;
 
 pub use identity::{ArtifactId, ClaimId, EventId, ModelId, SessionId};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;

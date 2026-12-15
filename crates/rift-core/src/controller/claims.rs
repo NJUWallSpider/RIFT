@@ -15,7 +15,20 @@ impl Controller {
         claim: Claim,
         effects: &mut Vec<Effect>,
     ) {
-        let lane_running = self.lane_state_mut(lane).status == LaneStatus::Running;
+        let lane_running = self.proof.witnesses.contains_key(&id)
+            || (self.lane_state_mut(lane).status == LaneStatus::Running
+                && (lane == Lane::Baseline || self.snapshot.adaptive_cutoff.is_none()));
+        if let Claim::DualBound { value, .. } | Claim::Optimal { bound: value, .. } = claim {
+            let q = self.proof.numbers.entry(id).or_insert_with(|| {
+                crate::exact::normalize(self.config.objective_sense, crate::exact::native(value))
+            });
+            effects.push(Effect::BoundSubmitted {
+                claim_id: id,
+                lane,
+                value: crate::exact::normalize(self.config.objective_sense, q.clone()).to_string(),
+                bits: value.get().to_bits(),
+            });
+        }
         let trust = match lane {
             Lane::Baseline => TrustLevel::SolverReported,
             Lane::Adaptive => TrustLevel::AgentReported,
@@ -37,6 +50,24 @@ impl Controller {
             self.reject(
                 id,
                 "lane is no longer accepting claims".into(),
+                None,
+                effects,
+            );
+            return;
+        }
+        if let Some(target) = self.proof.witnesses.get(&id)
+            && !self.ledger.get(target).is_some_and(|record| {
+                record.source == Lane::Adaptive
+                    && record.disposition == ClaimDisposition::Accepted
+                    && matches!(
+                        record.claim,
+                        Claim::DualBound { .. } | Claim::Infeasible { .. }
+                    )
+            })
+        {
+            self.reject(
+                id,
+                "expected an active adaptive global bound or infeasibility report".into(),
                 None,
                 effects,
             );
@@ -88,7 +119,39 @@ impl Controller {
         if self.pending.remove(&id).is_none() {
             return;
         }
+        let result = match result {
+            VerificationResult::Checked {
+                solution,
+                exact_objective,
+                strict,
+            } => {
+                if let Some(q) = crate::exact::rational(&exact_objective) {
+                    self.proof
+                        .numbers
+                        .insert(id, crate::exact::normalize(self.config.objective_sense, q));
+                    if strict {
+                        self.proof.strict.insert(id);
+                    }
+                    VerificationResult::Accepted { solution }
+                } else {
+                    VerificationResult::Rejected {
+                        error: VerificationError::Checker {
+                            message: "invalid exact objective".into(),
+                        },
+                    }
+                }
+            }
+            VerificationResult::Accepted { solution } => {
+                self.proof.numbers.insert(
+                    id,
+                    crate::exact::native(self.normalize(solution.quality.objective)),
+                );
+                VerificationResult::Accepted { solution }
+            }
+            other => other,
+        };
         match result {
+            VerificationResult::Checked { .. } => unreachable!(),
             VerificationResult::Accepted { solution }
                 if solution.model_id == self.config.model_id =>
             {
@@ -168,6 +231,7 @@ impl Controller {
     fn retract(&mut self, id: ClaimId, target: ClaimId, effects: &mut Vec<Effect>) {
         let owned = self.ledger.get(&target).is_some_and(|record| {
             target != id
+                && !self.proof.witnesses.contains_key(&target)
                 && record.source == Lane::Adaptive
                 && !matches!(record.claim, Claim::Retract { .. })
                 && matches!(
@@ -203,7 +267,7 @@ impl Controller {
             Lane::Baseline => &mut self.baseline,
             Lane::Adaptive => &mut self.adaptive,
         };
-        math.accept(record, self.config.objective_sense);
+        math.accept(record, self.config.objective_sense, &self.proof);
         effects.push(change(id, ClaimDisposition::Accepted));
     }
 
@@ -218,6 +282,7 @@ impl Controller {
         record.disposition = ClaimDisposition::Rejected;
         record.detail = Some(detail.clone());
         if record.source == Lane::Adaptive
+            && !self.proof.witnesses.contains_key(&id)
             && self.snapshot.phase == SessionPhase::Running
             && self.stop.is_none()
         {
@@ -251,7 +316,7 @@ impl Controller {
                 Lane::Baseline => &mut self.baseline,
                 Lane::Adaptive => &mut self.adaptive,
             };
-            math.accept(record, self.config.objective_sense);
+            math.accept(record, self.config.objective_sense, &self.proof);
         }
     }
 
@@ -267,6 +332,7 @@ impl Controller {
         }
         let mut termination = Termination::new(reason, elapsed_ms);
         termination.detail = detail;
+        self.proof.interrupted_check = !self.pending.is_empty();
         self.stop = Some(termination);
         for (id, _) in std::mem::take(&mut self.pending) {
             self.reject(

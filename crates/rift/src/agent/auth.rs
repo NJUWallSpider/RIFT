@@ -111,7 +111,11 @@ impl Installation {
             }
         }
         #[cfg(feature = "test-fixtures")]
-        for name in ["RIFT_TEST_CODEX_SCENARIO", "RIFT_TEST_CODEX_TRACE"] {
+        for name in [
+            "RIFT_TEST_CODEX_SCENARIO",
+            "RIFT_TEST_CODEX_TRACE",
+            "RIFT_TEST_SUBMISSION",
+        ] {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);
             }

@@ -73,6 +73,7 @@ impl Lang {
         match trust {
             TrustLevel::MiplibVerified => self.pick("MIPLIB verified", "MIPLIB 已核验"),
             TrustLevel::SolverReported => self.pick("solver reported", "求解器报告"),
+            TrustLevel::VeriftAccepted => self.pick("VERIFT verified", "VERIFT 已核验"),
             TrustLevel::AgentReported => self.pick("agent reported", "Agent 报告"),
         }
     }

@@ -26,8 +26,10 @@ void string(const std::string& value)
     std::cout << '"';
 }
 
+bool exactModel = false;
 void number(const Rational& value)
 {
+    if (exactModel) { string(value.toString()); return; }
     double converted = value.toNearestDouble();
     if (!std::isfinite(converted))
         throw std::range_error("numeric value is outside the binary64 range");
@@ -177,6 +179,9 @@ int check(Model& model, const char* path, const Rational& linear, const Rational
     model.maxViolations(integerViolation, boundViolation, rowViolation);
     std::cout << "{\"objective\":";
     number(objective);
+    std::cout << ",\"exact_objective\":\"" << objective.toString()
+              << "\",\"strict\":" << (integerViolation.isZero() && boundViolation.isZero()
+                   && rowViolation.isZero() ? "true" : "false");
     std::cout << ",\"max_bound_violation\":";
     number(boundViolation);
     std::cout << ",\"max_row_violation\":";
@@ -199,7 +204,8 @@ int main(int argc, char** argv)
     }
 
     const bool inspect = argc == 3 && !std::strcmp(argv[1], "--metadata");
-    const bool exportModel = argc == 3 && !std::strcmp(argv[1], "--model");
+    exactModel = argc == 3 && !std::strcmp(argv[1], "--exact-model");
+    const bool exportModel = exactModel || (argc == 3 && !std::strcmp(argv[1], "--model"));
     if (!(argc == 3 || argc == 5))
     {
         std::cerr << "Usage: rift-solchecker model.mps[.gz] solution.sol [linear_tolerance integrality_tolerance]\n";

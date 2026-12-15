@@ -1,5 +1,6 @@
 mod claims;
 mod decision;
+mod proof;
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -21,6 +22,23 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    ProofGoalIssued {
+        goal: crate::proof::ProofGoal,
+    },
+    ProofGoalInvalidated {
+        goal: u64,
+        witness: ClaimId,
+    },
+    ClaimRefuted {
+        claim_id: ClaimId,
+        witness: ClaimId,
+    },
+    BoundSubmitted {
+        claim_id: ClaimId,
+        lane: Lane,
+        value: String,
+        bits: u64,
+    },
     VerifySolution {
         claim_id: ClaimId,
         solution: ArtifactId,
@@ -80,6 +98,7 @@ pub enum ControllerError {
 
 /// Owns every authoritative state change. Runtime I/O is represented by effects.
 pub struct Controller {
+    proof: proof::Gate,
     config: ControllerConfig,
     snapshot: SolveSnapshot,
     ledger: BTreeMap<ClaimId, ClaimRecord>,
@@ -97,6 +116,10 @@ impl Controller {
             return Err(ControllerError::InvalidConfig);
         }
         let snapshot = SolveSnapshot {
+            proof: Default::default(),
+            exact: Default::default(),
+            adaptive_cutoff: None,
+            proof_token_usage: Default::default(),
             session_id,
             model_id: config.model_id,
             objective_sense: config.objective_sense,
@@ -117,6 +140,7 @@ impl Controller {
             termination: None,
         };
         Ok(Self {
+            proof: proof::Gate::new(config.relative_gap_limit),
             config,
             snapshot,
             ledger: BTreeMap::new(),
@@ -181,6 +205,43 @@ impl Controller {
 
         match envelope.event {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
+            Event::ProofStarted => self.proof.live = true,
+            Event::ProofExited { .. } => self.proof.live = false,
+            Event::ProofSubmitted { attempt } => self.submit_proof(attempt),
+            Event::ProofChecked {
+                attempt, receipt, ..
+            } => self.check_proof(attempt, receipt.map(|r| *r)),
+            Event::AdaptiveFinished { .. } => {
+                self.snapshot.adaptive_cutoff.get_or_insert(envelope.id);
+            }
+            Event::MethodReceived { .. } => {}
+            Event::RefutationSubmitted { claim_id, solution } => {
+                let id = ClaimId(envelope.id.0);
+                self.proof.witnesses.insert(id, claim_id);
+                self.receive_claim(
+                    id,
+                    Lane::Adaptive,
+                    crate::claim::Claim::PrimalSolution { solution },
+                    &mut effects,
+                );
+            }
+            Event::BoundReported { value, evidence } => {
+                let id = ClaimId(envelope.id.0);
+                let q = crate::exact::decimal(&value).ok_or(ControllerError::InvalidConfig)?;
+                let finite = crate::exact::display(&q).ok_or(ControllerError::InvalidConfig)?;
+                self.proof
+                    .numbers
+                    .insert(id, crate::exact::normalize(self.config.objective_sense, q));
+                self.receive_claim(
+                    id,
+                    Lane::Adaptive,
+                    crate::claim::Claim::DualBound {
+                        value: finite,
+                        evidence: Some(evidence),
+                    },
+                    &mut effects,
+                );
+            }
             Event::LaneStarted { lane } => {
                 if self.snapshot.phase == SessionPhase::Running && self.stop.is_none() {
                     let state = self.lane_state_mut(lane);
@@ -209,6 +270,10 @@ impl Controller {
             }
             Event::TokenUsageUpdated { agent, usage } => {
                 let (previous, count) = match agent {
+                    AgentKind::Proof => (
+                        &mut self.snapshot.proof_token_usage,
+                        &mut self.snapshot.statistics.proof_tokens,
+                    ),
                     AgentKind::Adaptive => (
                         &mut self.snapshot.adaptive_token_usage,
                         &mut self.snapshot.statistics.adaptive_tokens,
@@ -255,6 +320,7 @@ impl Controller {
                     ) {
                         termination.elapsed_ms = elapsed_ms.min(self.config.time_limit_ms);
                     }
+                    self.freeze_result(&termination);
                     self.snapshot.phase = SessionPhase::Finalizing;
                     self.snapshot.termination = Some(termination.clone());
                     effects.push(Effect::BeginFinalization { termination });

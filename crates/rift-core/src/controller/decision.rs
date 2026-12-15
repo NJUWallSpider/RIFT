@@ -2,8 +2,7 @@ use super::{Controller, Effect, FeedbackKind};
 use crate::{
     ClaimId,
     bounds::{Finite, Gap, ObjectiveSense, relative_gap},
-    claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
-    event::Lane,
+    claim::{Claim, ClaimRecord, TrustLevel},
     miplib::VerifiedSolution,
     state::{
         AcceptedBound, Conclusion, ConclusionKind, EffectiveBounds, Incumbent, LaneStatus,
@@ -19,44 +18,44 @@ impl Controller {
             self.snapshot.statistics.conflicts += 1;
         }
         self.baseline_conflict = baseline_conflict;
-        if let Some(conflict) = self
+        self.invalidate(effects);
+        while let Some(conflict) = self
             .conflict(self.adaptive, primal)
             .or_else(|| self.adaptive_unbounded_conflict())
         {
             self.snapshot.statistics.conflicts += 1;
-            let revoked: Vec<_> = self
-                .ledger
-                .values()
-                .filter(|record| {
-                    record.source == Lane::Adaptive
-                        && matches!(
-                            record.claim,
-                            Claim::DualBound { .. }
-                                | Claim::Infeasible { .. }
-                                | Claim::Unbounded { .. }
-                        )
-                        && matches!(
-                            record.disposition,
-                            ClaimDisposition::Accepted | ClaimDisposition::Pending
-                        )
-                })
-                .map(|record| record.id)
-                .collect();
-            for &id in &revoked {
-                self.revoke(id, conflict.detail, effects);
+            let id = conflict.claims[0];
+            self.revoke(id, conflict.detail, effects);
+            if let Some(p) = self.strict_best()
+                && (conflict.kind == FeedbackKind::InfeasibilityConflict
+                    || self
+                        .proof
+                        .numbers
+                        .get(&id)
+                        .is_some_and(|d| d > &self.proof.numbers[&p]))
+                && matches!(
+                    conflict.kind,
+                    FeedbackKind::BoundConflict | FeedbackKind::InfeasibilityConflict
+                )
+            {
+                effects.push(Effect::ClaimRefuted {
+                    claim_id: id,
+                    witness: p,
+                });
             }
             self.rebuild_math();
             effects.push(self.feedback(
                 conflict.kind,
                 conflict.detail.into(),
                 conflict.claims,
-                revoked,
+                vec![id],
             ));
         }
-
         let mut dual = self.baseline.dual;
         if let Some(candidate) = self.adaptive.dual
-            && dual.is_none_or(|best| candidate.value > best.value)
+            && dual.is_none_or(|best| {
+                self.proof.numbers[&candidate.claim_id] > self.proof.numbers[&best.claim_id]
+            })
         {
             dual = Some(candidate);
         }
@@ -101,17 +100,16 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
-        let decision = self.decide(primal, dual, gap);
+        let decision = self.decide(primal, effects);
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
     }
 
     fn decide(
-        &self,
+        &mut self,
         primal: Option<Incumbent>,
-        dual: Option<AcceptedBound>,
-        gap: Gap,
+        effects: &mut Vec<Effect>,
     ) -> Option<Termination> {
         use TerminationReason as Reason;
         let at = self.snapshot.elapsed_ms.min(self.config.time_limit_ms);
@@ -121,32 +119,44 @@ impl Controller {
             termination.detail = Some(conflict.detail.into());
             return Some(termination);
         }
+        let proof = self.proof_decision(primal, at);
+        if proof
+            .as_ref()
+            .is_some_and(|t| t.reason == Reason::Inconsistent)
+        {
+            return proof;
+        }
         if let Some(stop) = &self.stop
-            && stop.reason != Reason::TimeLimit
+            && (stop.reason != Reason::TimeLimit || self.proof.interrupted_check)
         {
             return Some(stop.clone());
         }
-        let infeasible = self.baseline.infeasible.or(self.adaptive.infeasible);
+        let infeasible = self.baseline.infeasible;
         if let Some(claim) = infeasible {
             return Some(
                 Termination::new(Reason::Infeasible, at)
                     .supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let Some(claim) = self.baseline.unbounded.or(self.adaptive.unbounded) {
+        if let Some(claim) = self.baseline.unbounded {
             return Some(
                 Termination::new(Reason::Unbounded, at).supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let (Some(primal), Some(dual)) = (primal, dual) {
+        if let (Some(primal), Some(dual)) = (primal, self.baseline.dual) {
             let compatible_optimal =
                 matches!(self.ledger[&dual.claim_id].claim, Claim::Optimal { .. })
                     && !Self::above(primal.bound.value, dual.value);
-            let reason = if primal.bound.value == dual.value || compatible_optimal {
+            let reason = if self.proof.numbers[&primal.bound.claim_id]
+                <= self.proof.numbers[&dual.claim_id]
+                || compatible_optimal
+            {
                 Some(Reason::Optimal)
-            } else if gap
-                .finite()
-                .is_some_and(|gap| gap <= self.config.relative_gap_limit)
+            } else if self.proof.numbers[&dual.claim_id]
+                >= crate::exact::threshold(
+                    &self.proof.numbers[&primal.bound.claim_id],
+                    &self.proof.eps,
+                )
             {
                 Some(Reason::GapLimit)
             } else {
@@ -159,10 +169,17 @@ impl Controller {
                 );
             }
         }
+        if proof.is_some() {
+            return proof;
+        }
         if let Some(stop) = &self.stop {
             return Some(stop.clone());
         }
-        if self.snapshot.baseline.status.has_exited() && self.snapshot.adaptive.status.has_exited()
+        self.issue(primal, effects);
+        if !self.proof_busy()
+            && self.pending.is_empty()
+            && self.snapshot.baseline.status.has_exited()
+            && self.snapshot.adaptive.status.has_exited()
         {
             let limit = [self.snapshot.baseline.status, self.snapshot.adaptive.status]
                 .contains(&LaneStatus::ResourceLimited);
@@ -178,7 +195,12 @@ impl Controller {
 
     fn best_primal(&self) -> Option<Incumbent> {
         match (self.baseline.primal, self.adaptive.primal) {
-            (Some(b), Some(a)) if a.bound.value < b.bound.value => Some(a),
+            (Some(b), Some(a))
+                if self.proof.numbers[&a.bound.claim_id]
+                    < self.proof.numbers[&b.bound.claim_id] =>
+            {
+                Some(a)
+            }
             (b, a) => b.or(a),
         }
     }
@@ -206,7 +228,14 @@ impl Controller {
                 });
             }
             if let Some(primal) = primal
-                && Self::above(dual.value, primal.bound.value)
+                && (Self::above(dual.value, primal.bound.value)
+                    || (dual.trust == TrustLevel::AgentReported
+                        && self.proof.witnesses.keys().any(|id| {
+                            self.proof.strict.contains(id)
+                                && self.ledger[id].disposition
+                                    == crate::claim::ClaimDisposition::Accepted
+                                && self.proof.numbers[&dual.claim_id] > self.proof.numbers[id]
+                        })))
             {
                 return Some(Conflict {
                     kind: FeedbackKind::BoundConflict,
@@ -263,19 +292,28 @@ pub(super) struct Conflict {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct LaneMath {
-    primal: Option<Incumbent>,
-    dual: Option<AcceptedBound>,
+    pub(super) primal: Option<Incumbent>,
+    pub(super) dual: Option<AcceptedBound>,
     dual_is_optimal: bool,
-    infeasible: Option<Conclusion>,
+    pub(super) infeasible: Option<Conclusion>,
     optimal: Option<Conclusion>,
-    unbounded: Option<Conclusion>,
+    pub(super) unbounded: Option<Conclusion>,
 }
 
 impl LaneMath {
-    pub(super) fn accept(&mut self, record: &ClaimRecord, sense: ObjectiveSense) {
+    pub(super) fn accept(
+        &mut self,
+        record: &ClaimRecord,
+        sense: ObjectiveSense,
+        gate: &super::proof::Gate,
+    ) {
         let bound = |value: Finite| AcceptedBound {
             value: Finite::try_from(sense.normalize(value.get())).expect("finite"),
-            source: record.source,
+            source: if gate.witnesses.contains_key(&record.id) {
+                crate::state::Source::Witness
+            } else {
+                record.source.into()
+            },
             trust: record.trust,
             claim_id: record.id,
         };
@@ -289,8 +327,9 @@ impl LaneMath {
                 let solution: VerifiedSolution = record.verified.expect("accepted primal verified");
                 let bound = bound(solution.quality.objective);
                 if self.primal.is_none_or(|best| {
-                    bound.value < best.bound.value
-                        || (bound.value == best.bound.value && record.id < best.bound.claim_id)
+                    gate.numbers[&record.id] < gate.numbers[&best.bound.claim_id]
+                        || (gate.numbers[&record.id] == gate.numbers[&best.bound.claim_id]
+                            && record.id < best.bound.claim_id)
                 }) {
                     self.primal = Some(Incumbent { bound, solution });
                 }
@@ -299,8 +338,8 @@ impl LaneMath {
                 let candidate = bound(value);
                 let optimal = matches!(record.claim, Claim::Optimal { .. });
                 if self.dual.is_none_or(|best| {
-                    candidate.value > best.value
-                        || (candidate.value == best.value
+                    gate.numbers[&record.id] > gate.numbers[&best.claim_id]
+                        || (gate.numbers[&record.id] == gate.numbers[&best.claim_id]
                             && ((optimal && !self.dual_is_optimal)
                                 || (optimal == self.dual_is_optimal && record.id < best.claim_id)))
                 }) {
@@ -335,6 +374,8 @@ fn same_decision(old: Option<&Termination>, new: Option<&Termination>) -> bool {
                 && old.supporting_claims == new.supporting_claims
                 && old.trust == new.trust
                 && old.detail == new.detail
+                && old.basis == new.basis
+                && old.receipt_id == new.receipt_id
         }
         (None, None) => true,
         _ => false,

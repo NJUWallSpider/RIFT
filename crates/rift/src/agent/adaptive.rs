@@ -1,7 +1,7 @@
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
-    environment::{Environment, HIGHS_SOURCE_INTERFACE, PROFILE},
+    environment::{Environment, PROFILE},
 };
 use crate::{
     config::SolveConfig,
@@ -31,7 +31,6 @@ use tokio_util::sync::CancellationToken;
 const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
 const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
-const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
@@ -45,6 +44,7 @@ pub struct Adaptive {
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub feedback: watch::Receiver<Option<AdaptiveFeedback>>,
     pub stop: CancellationToken,
+    pub finished: CancellationToken,
     pub resources: Arc<Resources>,
 }
 
@@ -55,6 +55,11 @@ impl Adaptive {
             return;
         }
         let result = self.run_session().await;
+        let result = if self.finished.is_cancelled() {
+            Ok(LaneExitKind::Completed)
+        } else {
+            result
+        };
         let exit = match result {
             Ok(kind) => LaneExit {
                 kind,
@@ -115,8 +120,6 @@ impl Adaptive {
                     "wheelhouse": self.environment.wheelhouse.is_some(),
                     "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
                     "python_environment": self.environment.python_context(Path::to_path_buf),
-                    "highs_source_hash": self.environment.highs_source.as_ref().map(|source| &source.hash),
-                    "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
             let context_path = self.write_context_files()?;
@@ -175,6 +178,14 @@ impl Adaptive {
                 tokio::select! {
                     biased;
                     _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
+                    _ = self.finished.cancelled() => {
+                        // Give the relay and the current tool turn a chance to deliver the ACK.
+                        let _=tokio::time::timeout(std::time::Duration::from_millis(500),async{
+                            while active_turn.is_some(){let notification=client.next().await?;self.handle_notification(thread_id,&mut active_turn,notification).await?;}
+                            Ok::<_,anyhow::Error>(())
+                        }).await;
+                        return Ok(LaneExitKind::Completed)
+                    }
                     changed = self.feedback.changed() => {
                         changed?;
                         let feedback = self.feedback.borrow_and_update().clone();
@@ -231,6 +242,51 @@ impl Adaptive {
         notification: Notification,
     ) -> Result<()> {
         let params = notification.params;
+        let public = self.paths.root.join("public");
+        if public.is_dir()
+            && matches!(
+                notification.method.as_str(),
+                "item/completed" | "item/commandExecution/outputDelta" | "item/agentMessage/delta"
+            )
+        {
+            use std::io::Write;
+            let item = &params["item"];
+            let mut entry = json!({"type":notification.method,"kind":item["type"]});
+            for (k, v) in [
+                ("command", &item["command"]),
+                ("text", &item["text"]),
+                ("output", &item["aggregatedOutput"]),
+                ("delta", &params["delta"]),
+            ] {
+                if let Some(text) = v.as_str() {
+                    entry[k] = json!(
+                        text.lines()
+                            .filter(|l| {
+                                let s = l.to_ascii_lowercase();
+                                ![
+                                    "authorization",
+                                    "bearer ",
+                                    "token",
+                                    "api_key",
+                                    "password",
+                                    "sk-",
+                                    "cookie",
+                                    "secret",
+                                ]
+                                .iter()
+                                .any(|k| s.contains(k))
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                }
+            }
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(public.join("adaptive.jsonl"))?;
+            writeln!(file, "{entry}")?;
+        }
         if params["threadId"].as_str().is_some_and(|id| id != thread) {
             return Ok(());
         }
@@ -284,7 +340,6 @@ impl Adaptive {
                 let interfaces: Vec<_> = backend
                     .interfaces
                     .iter()
-                    .filter(|interface| interface.as_str() != HIGHS_SOURCE_INTERFACE)
                     .map(|interface| path(Path::new(interface)))
                     .collect();
                 json!({"name": backend.name, "interfaces": interfaces})
@@ -311,13 +366,14 @@ impl Adaptive {
             "report": {
                 "command_prefix": ["rift", "report"],
                 "solution_format": "miplib_sol",
-                "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
+                "supported_claims": ["solution", "bound", "infeasible", "unbounded", "method", "retract"],
                 "evidence_option": "--evidence",
                 "usage": {
                     "solution": "solution <file>",
                     "bound": "bound --value <value> --evidence <file>",
                     "infeasible": "infeasible --evidence <file>",
                     "unbounded": "unbounded --evidence <file>",
+                    "method":"method <file>",
                     "retract": "retract --claim-id <claim-id>",
                 },
             },
@@ -327,10 +383,7 @@ impl Adaptive {
             "python_environment": self.environment.python_context(path),
             "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
-            "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
-                "path": path(&source.path),
-                "version": source.version,
-            })),
+            "finish":["rift","finish"],
             "relative_gap": self.config.gap_limit,
         });
         let context_path = self.paths.input.join("context.md");
@@ -343,10 +396,6 @@ impl Adaptive {
         let mut prompt = ADAPTIVE.replace("{{context_path}}", &context_path.display().to_string());
         prompt.push_str("\n\n");
         prompt.push_str(ENVIRONMENT);
-        if self.environment.highs_source.is_some() {
-            prompt.push_str("\n\n");
-            prompt.push_str(HIGHS_SOURCE);
-        }
         prompt
     }
 }
@@ -357,7 +406,6 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
         ("adaptive.md", ADAPTIVE),
         ("adaptive-goal.md", GOAL),
         ("environment.md", ENVIRONMENT),
-        ("highs-source.md", HIGHS_SOURCE),
         ("context.md", CONTEXT),
         ("feedback.md", FEEDBACK),
     ] {
@@ -406,7 +454,7 @@ pub fn token_usage(params: &Value) -> Result<TokenUsage> {
     })
 }
 
-fn turn_changed(error: &anyhow::Error) -> bool {
+pub(super) fn turn_changed(error: &anyhow::Error) -> bool {
     error.downcast_ref::<RpcError>().is_some_and(|rpc| {
         let detail = rpc.message.to_ascii_lowercase();
         detail.contains("no active turn")

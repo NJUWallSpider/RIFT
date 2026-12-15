@@ -3,7 +3,7 @@ use crate::{
     bounds::ObjectiveSense,
     bounds::{Finite, Gap},
     claim::TrustLevel,
-    event::{Lane, LaneExit},
+    event::LaneExit,
     state::{
         LaneState, LaneStatus, SolveSnapshot, SolveStatistics, Termination, TerminationReason,
     },
@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SolveResult {
+    #[serde(default)]
+    pub proof: crate::proof::ProofSummary,
+    #[serde(default)]
+    pub exact: crate::proof::ExactValues,
     pub schema_version: u32,
     pub session_id: SessionId,
     pub model_id: ModelId,
@@ -24,8 +28,8 @@ pub struct SolveResult {
     pub dual_bound: Option<Finite>,
     pub relative_gap: Option<Finite>,
     pub gap: Gap,
-    pub primal_source: Option<Lane>,
-    pub dual_source: Option<Lane>,
+    pub primal_source: Option<crate::state::Source>,
+    pub dual_source: Option<crate::state::Source>,
     pub primal_trust: Option<TrustLevel>,
     pub dual_trust: Option<TrustLevel>,
     pub solution_artifact: Option<String>,
@@ -66,6 +70,8 @@ impl SolveResult {
         let primal = effective.primal.map(|p| p.bound);
         let dual = effective.dual;
         Some(Self {
+            proof: snapshot.proof.clone(),
+            exact: snapshot.exact.clone(),
             schema_version: SCHEMA_VERSION,
             session_id: snapshot.session_id,
             model_id: snapshot.model_id,

@@ -71,7 +71,7 @@ Check the following cases carefully:
 
 ### 4.3 Optimality, infeasibility, and unboundedness
 
-Submit feasible solutions and valid global bounds for the original model. The Controller determines the termination status from verified feasible solutions and valid global bounds. When the bounds meet, it declares `Optimal`. When a positive gap remains but meets the target the user set, submit the valid solution and bound that support that gap, and the Controller declares `GapLimit`.
+Submit feasible solutions and valid global bounds for the original model. The Controller determines the termination status from verified feasible solutions and valid global bounds. A zero gap or a positive gap within the requested tolerance is a reason to submit the supporting solution and global bound. Only the Controller can declare the final outcome.
 
 Infeasibility must rule out every feasible solution of the original model. A timeout with no solution, heuristic failure, numerical trouble, infeasibility of a restricted subproblem, and `INF_OR_UNBD` are not evidence that the original model is infeasible.
 
@@ -86,6 +86,8 @@ Submit immediately whenever you obtain the first primal feasible solution, a bet
 - `rift report infeasible --evidence <file>`: submit a conclusion that the original problem is infeasible, with brief evidence.
 - `rift report unbounded --evidence <file>`: submit a conclusion that the original problem is unbounded, with brief evidence.
 - `rift report retract --claim-id <claim-id>`: retract a claim you found to be wrong.
+- `rift report method <file>` shares an optional method note.
+- `rift finish` closes your submissions after acknowledgement.
 - `rift status --json`: read the bounds the Controller currently accepts, the route status, and trust levels.
 
 If the Controller already holds a good enough feasible solution, you can submit only a valid global bound. You do not need to duplicate existing results, recompute the same solution, or force Adaptive to prove both sides on its own.
@@ -98,10 +100,12 @@ The mathematical state changes only through the formal reporting interface. Term
 
 Before submitting `bound`, `infeasible`, or `unbounded`, save a non-empty evidence file. A few key solver log lines, a command that reproduces the experiment with its key output, or a short derivation is enough. State clearly how the justification applies to the original model. An unboundedness report should explain the basis for feasibility and for the unlimited improvement of the objective. Existing logs or computed results are fine. You do not need to write a full proof or a long report.
 
-## 7. Keep working, and finishing
+## 7. Continuing and finishing
 
-In every turn, read the current Controller state and keep advancing the most promising route. RIFT ends Adaptive when the Controller sends a stop signal. The end of one of your turns, a failed experiment, a backend timeout, or running out of new ideas for the moment does not mean the problem is solved. RIFT manages the Goal status, so keep it active.
+A turn can end between experiments. When you continue, read the current Controller state and pursue the most promising route. If the Controller stops the run, stop your work.
 
-Once the target is reached, submit the conclusion promptly and stop Adaptive experiments that are no longer needed.
+You decide when you have completed your contribution. Submit the useful files, solutions and mathematical conclusions that you want RIFT to retain. You can optionally share the idea behind a method with `rift report method method.md`. A short derivation, a program entry point or a reference to a managed solve can help explain the method.
 
-**Ultimate goal: solve the original problem as fast as possible with the most promising methods. Mathematical results come before analysis reports, evidence before claims, and real progress before wasted effort.**
+Wait for acknowledgement of the submissions you care about. If you want a computation to outlive this conversation, submit it through the Solver Broker and retain its task ID. Processes you started directly can be stopped when your workspace closes.
+
+When you are done, call `rift finish`. After the acknowledgement, end this conversation. No polling or additional turn is needed. The Controller decides the final outcome of the solve.

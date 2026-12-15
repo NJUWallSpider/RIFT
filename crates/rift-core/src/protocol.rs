@@ -20,8 +20,12 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
+    Proof { command: ProofCommand },
+    Broker { command: BrokerCommand },
     PrimalSolution { solution_bytes: u64 },
-    DualBound { value: Finite, evidence_bytes: u64 },
+    DualBound { value: String, evidence_bytes: u64 },
+    Method { evidence_bytes: u64 },
+    Finish,
     Infeasible { evidence_bytes: u64 },
     Unbounded { evidence_bytes: u64 },
     Retract { claim_id: ClaimId },
@@ -78,4 +82,60 @@ pub enum WorkerStatus {
     Limit,
     Interrupted,
     Other,
+}
+
+/// Untrusted restrictions on a draft. The server supplies the model,
+/// installation, issuer, allowed contracts, build identities and storage.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftScope {
+    pub expected: serde_json::Value,
+    pub policy: serde_json::Value,
+    pub reuse: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ProofCommand {
+    Status,
+    Draft {
+        bytes: u64,
+        digest: crate::ArtifactId,
+        solve: bool,
+        check: bool,
+        managed: Option<Box<DraftScope>>,
+    },
+    Events {
+        after: u64,
+        wait: bool,
+    },
+    Submit {
+        goal: u64,
+        bytes: u64,
+        digest: crate::ArtifactId,
+    },
+    Refute {
+        claim: ClaimId,
+        bytes: u64,
+    },
+    Result {
+        attempt: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BrokerCommand {
+    Submit {
+        bytes: u64,
+        digest: crate::ArtifactId,
+    },
+    Result {
+        task: String,
+    },
+    Model {
+        task: String,
+        offset: u64,
+    },
+    List,
 }

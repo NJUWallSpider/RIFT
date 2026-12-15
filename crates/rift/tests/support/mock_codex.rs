@@ -139,6 +139,10 @@ fn serve(
                         "observer thread has dynamic tools"
                     );
                 } else {
+                    ensure!(
+                        params["ephemeral"] == false,
+                        "Codex goals require persistent threads"
+                    );
                     adaptive_instructions = Some(
                         params["developerInstructions"]
                             .as_str()
@@ -258,7 +262,30 @@ fn serve(
                 }
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
-                if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
+                if scenario == "formal" {
+                    let proof = environment.contains_key("RIFT_VERIFT_SKILL");
+                    let prompt = adaptive_instructions.as_deref().context("role prompt")?;
+                    if proof {
+                        ensure!(
+                            prompt.contains("Installed VERIFT skill reference")
+                                && prompt.contains("Everything in between is open to discovery."),
+                            "missing proof brief"
+                        );
+                        submit_formal(&environment)?;
+                    } else {
+                        ensure!(
+                            !prompt.contains("VERIFT") && !prompt.contains("Proof Agent"),
+                            "private disclosure"
+                        );
+                        submit_candidate(&environment)?;
+                    }
+                    goal_turn(&mut output, "turn-1", "completed")?;
+                    adaptive_turn = None;
+                    send(
+                        &mut output,
+                        json!({"method":"thread/goal/updated","params":{"threadId":"test-thread","goal":{"status":"complete"}}}),
+                    )?;
+                } else if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
                     let prompt = adaptive_instructions.as_deref().context("initial prompt")?;
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
@@ -312,14 +339,11 @@ fn serve(
                             && context.get("wheelhouse_path").is_none(),
                         "expected the prepared Python environment in context.md"
                     );
-                    let source = &context["highs_source"];
                     ensure!(
                         !context_md.contains("c_cpp_source:")
-                            && (source.is_null() || source["path"] == "highs-source")
-                            && context_md.matches("highs-source").count() <= 1
                             && context["status"]["command"] == json!(["rift", "status", "--json"])
                             && context["report"]["command_prefix"] == json!(["rift", "report"]),
-                        "expected one HiGHS source path and PATH-based Controller commands"
+                        "expected PATH-based Controller commands"
                     );
                     let path = PathBuf::from(
                         context["report"]["command_prefix"][0]
@@ -384,6 +408,13 @@ fn serve(
                 }
             }
             "turn/steer" => {
+                if scenario == "formal" {
+                    send(
+                        &mut output,
+                        json!({"id":id,"result":{"turnId":params["expectedTurnId"]}}),
+                    )?;
+                    continue;
+                }
                 ensure!(scenario == "steer", "unexpected steering request");
                 if params["expectedTurnId"].as_str() != adaptive_turn {
                     send(
@@ -512,4 +543,103 @@ fn wait_for_primal(report: &Path, env: &toml::Table) -> Result<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
     bail!("baseline primal was not verified")
+}
+
+fn submit_candidate(env: &toml::Table) -> Result<()> {
+    let rift = Path::new("rift");
+    std::fs::write("candidate.sol", b"=obj= 4\nX 2\nY 1\n")?;
+    std::fs::write("method.md", b"Demand and X <= 2 imply X + 2Y >= 4.\n")?;
+    run_report(rift, env, &["report", "method", "method.md"], true)?;
+    let submit = || {
+        command(rift, env)
+            .env("RIFT_REQUEST_ID", "46110721-af81-49a9-8292-34c8abffe25e")
+            .args(["report", "bound", "--value", "4", "--evidence", "method.md"])
+            .output()
+    };
+    let original = submit()?;
+    let retry = submit()?;
+    ensure!(
+        original.status.success() && retry.stdout == original.stdout,
+        "report retry changed ACK"
+    );
+    run_report(rift, env, &["report", "solution", "candidate.sol"], true)?;
+    run_report(rift, env, &["finish"], true)
+}
+
+fn submit_formal(env: &toml::Table) -> Result<()> {
+    let invoke = |args: &[&str]| -> Result<Value> {
+        let out = command(Path::new("rift-proof"), env).args(args).output()?;
+        ensure!(
+            out.status.success(),
+            "proof command: {} {}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let events = invoke(&["events", "--after", "0"])?;
+        if events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"] == "adaptive_finished")
+        {
+            let text = events.to_string();
+            ensure!(
+                text.contains("Mathematical goal G1")
+                    && text.contains("global lower bound")
+                    && text.contains("completed its work"),
+                "incomplete event projection: {text}"
+            );
+            break;
+        }
+        ensure!(Instant::now() < deadline, "no finish");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let status = invoke(&["status", "--json"])?;
+    ensure!(status["goal"]["id"] == 1, "missing proof goal {status}");
+    let path = std::env::var("RIFT_TEST_SUBMISSION")?;
+    let verify = command(Path::new("verift"), env)
+        .args([
+            "--json",
+            "verify",
+            "--case",
+            &format!("{path}/case/case.json"),
+            "--proof-dir",
+            &format!("{path}/proof"),
+            "--out",
+            "verified.json",
+        ])
+        .output()?;
+    ensure!(
+        verify.status.success(),
+        "delegation failed: {} {}",
+        String::from_utf8_lossy(&verify.stdout),
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let result: Value = serde_json::from_slice(&verify.stdout)?;
+    ensure!(
+        result["rift_draft"].is_string() && result["cache_hit"] == false,
+        "not a cold managed draft"
+    );
+    ensure!(
+        invoke(&["status", "--json"])?["goal"]["id"] == 1,
+        "draft wrongly closed goal"
+    );
+    let reply = invoke(&[
+        "submit",
+        "--goal",
+        "G1",
+        "--case",
+        &format!("{path}/case"),
+        "--proof",
+        &format!("{path}/proof"),
+    ])?;
+    ensure!(
+        reply["attempt_id"].is_string(),
+        "missing verification attempt"
+    );
+    Ok(())
 }

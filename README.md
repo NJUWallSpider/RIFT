@@ -11,18 +11,20 @@
 
 ## What is RIFT?
 
-RIFT solves linear and mixed-integer programs in MPS format by running a native solver alongside a Codex agent that writes and executes instance-specific solution methods during the solve.
+RIFT solves linear and mixed-integer programs in MPS format by running a native solver alongside two independent Codex agents. Adaptive develops solution methods. Proof studies the same model and can submit a formal bound or infeasibility proof through VERIFT. The native solver can finish independently.
 
 > [!IMPORTANT]
-> **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. The `baseline-only` backend policy limits which solver Adaptive can use. Adaptive still runs. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
+> **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. Both agents can read the model. Proof can also read Adaptive’s workspace and filtered activity. The `baseline-only` policy limits solver tools while the agents still run. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
 
 ## Demo
 
 [![Actual RIFT terminal after solving first.mps. The primal and dual bounds are both 4, the gap is zero, and the terminal marks the solution MIPLIB verified.](docs/assets/first-tui.png)](docs/assets/first-tui.png)
 
-On the small example, HiGHS supplies the incumbent and the Controller verifies it before stopping at objective **4**. On a larger instance, Adaptive generated a C++ enumerator during the solve, screened more than 2.5 billion subsets, and supplied the bound that closed the gap. [See the terminal run and the method](docs/reproducibility.md#algorithm-design-on-rmatr200-p5)
+On the small example, HiGHS supplies the incumbent and the Controller verifies it before stopping at objective **4**. In a historical v0.1.0 run on a larger instance, Adaptive generated a C++ enumerator during the solve, screened more than 2.5 billion subsets, and supplied the bound that closed the gap. [See the terminal run and the method](docs/reproducibility.md#algorithm-design-on-rmatr200-p5)
 
 ## Benchmark Results
+
+These are the paper’s historical results. The v0.2.0 decision rule is stricter. [Upgrade checks](docs/verification.md#validation)
 
 MIPLIB 2017 Benchmark v2 · 240 instances · 3,600 s per instance · 0.01% target relative gap
 
@@ -39,7 +41,7 @@ All systems used the same anonymized and permuted inputs and the same local limi
 
 ## Installation
 
-RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With uv 0.13.12 on `PATH`, extract the matching release archive and add its `bin/` directory to `PATH`. The archive includes the example below. The installation guide covers checksum verification, building from source, and getting a CI artifact. [GitHub Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Installation guide](docs/installation.md)
+RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With uv 0.13.12 on `PATH`, extract the matching release archive and add its `bin/` directory to `PATH`. Full Proof setup also uses Rustup, elan, Git and the platform sandbox. Run `rift doctor` to see which components are available. The installation guide covers checksum verification, building from source, and getting a CI artifact. [GitHub Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Installation guide](docs/installation.md)
 
 ## Quick Start
 
@@ -47,6 +49,7 @@ With `rift` on `PATH`, open an extracted release or a source checkout and run th
 
 ```sh
 rift setup
+rift doctor
 rift login
 rift solve examples/first.mps
 ```
@@ -59,6 +62,11 @@ Look for `OPTIMAL`, objective **4**, and a 0% gap. Press `q` to close the finish
 flowchart TD
   M["MPS model"] --> B["Baseline solver"]
   M --> A["Adaptive · Codex"]
+  M --> P["Proof · Codex"]
+  A -->|Read-only work| P
+  C -->|Frozen request| P
+  P -->|Case and Lean proof| H["Host VERIFT"]
+  H -->|Receipt| C
   B --> C["Controller"]
   A --> C
   C <-->|Check solutions| V["MIPLIB Checker"]
@@ -73,7 +81,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the objective. A runtime status of `optimal` or `gap_limit` can depend on an Adaptive bound. Inspect `termination.trust`, `dual_trust`, and the supporting claims before relying on a global conclusion. For critical decisions, independently validate the bound or proof under your own acceptance criteria. [Result semantics and verification](docs/result-semantics.md)
+RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the objective. A sufficiently strong native bound can close the gap. Other global claims require an independently checked VERIFT receipt. A displayed candidate gap of zero can still be awaiting verification. Use `rift replay RUN/review --model ORIGINAL.mps` to recheck the decision. Inspect `termination.trust`, `dual_trust`, and the supporting claims before relying on a global conclusion. For critical decisions, independently validate the bound or proof under your own acceptance criteria. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

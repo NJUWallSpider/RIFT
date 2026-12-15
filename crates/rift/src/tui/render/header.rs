@@ -72,7 +72,11 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let second = Rect::new(area.x, area.y + 1, area.width, 1);
     let mut detail = vec![Span::styled("    ", cx.faint())];
     if let Some(termination) = &cx.state.termination {
-        let lane = proved_by(cx);
+        let lane = if termination.basis == rift_core::proof::Basis::Verift {
+            None
+        } else {
+            proved_by(cx)
+        };
         let mut text = String::new();
         if let Some(lane) = lane {
             text.push_str(&format!(
@@ -112,6 +116,9 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             info.threads,
             cx.t("cores per lane", "核/路线")
         ));
+        if cx.state.proof.goal.is_some() {
+            parts.push(cx.t("Proof pending", "证明尚未通过").into());
+        }
         if cx.state.pending_verifications > 0 {
             parts.push(format!(
                 "{} {}",
@@ -167,7 +174,7 @@ pub fn proved_by(cx: &Ctx<'_>) -> Option<Lane> {
     .into_iter()
     .flatten()
     .filter(|bound| supporting.contains(&bound.claim_id))
-    .map(|bound| bound.source)
+    .filter_map(|bound| bound.source.lane())
     .collect();
     let first = *lanes.first()?;
     lanes.iter().all(|&lane| lane == first).then_some(first)

@@ -26,6 +26,8 @@ struct Entry {
     envelope: EventEnvelope,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     effects: Vec<Effect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<rift_core::state::EffectiveBounds>,
 }
 
 #[derive(Serialize)]
@@ -45,7 +47,7 @@ struct Acceptance {
 type Progress = (Entry, Vec<Acceptance>);
 
 pub struct Journal {
-    sender: mpsc::Sender<Progress>,
+    sender: mpsc::Sender<(Progress, Option<oneshot::Sender<()>>)>,
     task: JoinHandle<Result<bool>>,
     output: Option<JsonlOutput>,
 }
@@ -56,14 +58,18 @@ impl Journal {
             .then(JsonlOutput::start)
             .transpose()?;
         let mut live = output.as_ref().map(|output| output.sender.clone());
-        let (sender, mut receiver) = mpsc::channel::<Progress>(64);
+        let (sender, mut receiver) = mpsc::channel::<(Progress, Option<oneshot::Sender<()>>)>(64);
         let task = tokio::task::spawn_blocking(move || {
             let mut file = BufWriter::new(File::create(&path)?);
             let mut skipped_updates = false;
-            while let Some((entry, accepted)) = receiver.blocking_recv() {
+            while let Some(((entry, accepted), ack)) = receiver.blocking_recv() {
                 write_line(&mut file, &entry)?;
                 // Expose complete records to readers during a running session.
                 file.flush()?;
+                if let Some(ack) = ack {
+                    file.get_ref().sync_data()?;
+                    let _ = ack.send(());
+                }
                 if let Some(sender) = &live
                     && !matches!(entry.envelope.event, Event::FinalizationCompleted)
                     && let Err(error) =
@@ -95,16 +101,49 @@ impl Journal {
         } else {
             Vec::new()
         };
+        let (tx, rx) = oneshot::channel();
+        let durable = matches!(
+            envelope.event,
+            Event::AdaptiveFinished { .. }
+                | Event::BoundReported { .. }
+                | Event::ClaimReceived {
+                    lane: Lane::Adaptive,
+                    ..
+                }
+                | Event::ProofChecked { .. }
+                | Event::ProofSubmitted { .. }
+                | Event::MethodReceived { .. }
+                | Event::CommitDecision
+        );
+        let progress = (matches!(
+            envelope.event,
+            Event::ClaimReceived { .. }
+                | Event::BoundReported { .. }
+                | Event::SolutionVerified { .. }
+                | Event::ProofChecked { .. }
+                | Event::CommitDecision
+        ) || effects
+            .iter()
+            .any(|e| matches!(e, Effect::ProofGoalIssued { .. })))
+        .then_some(controller.snapshot().effective);
         self.sender
             .send((
-                Entry {
-                    envelope,
-                    effects: audit_effects(effects),
-                },
-                accepted,
+                (
+                    Entry {
+                        progress,
+                        envelope,
+                        effects: audit_effects(effects),
+                    },
+                    accepted,
+                ),
+                durable.then_some(tx),
             ))
             .await
-            .context("session journal stopped accepting events")
+            .context("session journal stopped accepting events")?;
+        if durable {
+            rx.await.context("persist event")?;
+        }
+        Ok(())
     }
 
     pub async fn finish(mut self) -> Result<Option<JsonlOutput>> {

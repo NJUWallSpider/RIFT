@@ -24,7 +24,6 @@ use tokio_util::sync::CancellationToken;
 enum SandboxFixture {
     #[cfg(target_os = "linux")]
     LinuxTools(PathBuf),
-    HighsSource,
     Online,
     ResearchPackages,
     OpenPackages,
@@ -47,9 +46,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let (backends, network, backend) = match fixture.as_ref() {
         Some(SandboxFixture::OpenPackages) => ("open", "off", "highs"),
         Some(SandboxFixture::Online) => ("all", "on", "copt"),
-        Some(SandboxFixture::HighsSource | SandboxFixture::ResearchPackages) => {
-            ("baseline-only", "off", "highs")
-        }
+        Some(SandboxFixture::ResearchPackages) => ("baseline-only", "off", "highs"),
         #[cfg(target_os = "linux")]
         Some(SandboxFixture::LinuxTools(_)) => ("baseline-only", "off", "highs"),
         None => ("baseline-only", "off", "copt"),
@@ -158,9 +155,6 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             Some(SandboxFixture::LinuxTools(unapproved)) => {
                 probe_linux_toolchain(&environment, &client, unapproved).await?;
             }
-            Some(SandboxFixture::HighsSource) => {
-                probe_highs_source(&environment, &client, &model_path).await?;
-            }
             Some(SandboxFixture::ResearchPackages) => {
                 probe_research_packages(&environment, &client).await?;
             }
@@ -185,62 +179,6 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
         eprintln!("Sandbox fixture App Server stderr\n{stderr}");
     }
     verified
-}
-
-async fn probe_highs_source(
-    environment: &Environment,
-    client: &crate::agent::codex::Client,
-    model_file: &Path,
-) -> Result<()> {
-    let source = environment
-        .highs_source
-        .as_ref()
-        .context("expected the HiGHS source")?;
-    let cmake_file = source.path.join("CMakeLists.txt");
-    environment
-        .probe(
-            client,
-            &[
-                "sandbox-probe",
-                "write",
-                cmake_file.to_str().context("source path is not UTF-8")?,
-            ],
-            true,
-        )
-        .await?;
-    environment
-        .probe_command_until(
-            client,
-            Path::new("/bin/sh"),
-            &[
-                "-ec",
-                r#"
-printf '\n# sandbox writable\n' >> "$1/CMakeLists.txt"
-cmake -S "$1" -B build \
-    -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON \
-    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF > configure.log 2>&1 || {
-    tail -20 configure.log >&2
-    exit 1
-}
-cmake --build build --target highs-bin --parallel 2 > build.log 2>&1 || {
-    tail -20 build.log >&2
-    exit 1
-}
-./build/bin/highs --version
-./build/bin/highs "$2" > solve.log 2>&1 || {
-    tail -12 solve.log >&2
-    exit 1
-}
-grep -Ei 'model status[[:space:]]*:[[:space:]]*optimal' solve.log
-"#,
-                "build-highs",
-                source.path.to_str().context("source path is not UTF-8")?,
-                model_file.to_str().context("model path is not UTF-8")?,
-            ],
-            true,
-            600_000,
-        )
-        .await
 }
 
 async fn probe_research_packages(
@@ -399,8 +337,225 @@ async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned Codex binary, C/C++ toolchain, CMake and the locked HiGHS source"]
-async fn real_codex_builds_a_writable_copy_of_the_frozen_highs_source() -> Result<()> {
-    probe_sandbox_inner(Some(SandboxFixture::HighsSource)).await?;
+#[ignore = "requires a real Codex sandbox, the VERIFT deployment and locked RIFT wheels"]
+async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
+    use crate::{agent::codex::Client, verification::Engine};
+    use clap::Parser;
+    use std::fs;
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let id = SessionId(uuid::Uuid::new_v4());
+    let paths = SessionPaths::create(temp.path(), id, false)?;
+    let private = paths.proof_paths()?;
+    fs::create_dir(paths.root.join("public"))?;
+    let history = paths.root.join("public/adaptive.jsonl");
+    fs::write(&history, b"{}\n")?;
+    fs::write(
+        paths.model(),
+        include_bytes!("../../../../examples/first.mps"),
+    )?;
+    let model = ModelId::of(&fs::read(paths.model())?);
+    let args = crate::cli::Cli::try_parse_from([
+        "rift",
+        paths.model().to_str().unwrap(),
+        "--agent-backends",
+        "open",
+        "--network",
+        "off",
+        "--no-tui",
+    ])?;
+    let config = crate::config::Settings::default().resolve(args.solve)?;
+    let resources = Resources::prepare(id, 2);
+    let install = Installation::locate_in(temp.path().join("codex")).await?;
+    let state = paths.root.join("private-state");
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&state)?;
+    let secret = state.join("secret");
+    fs::write(&secret, "private test marker")?;
+    let engine = Engine::load(&config.settings.verification, resources.clone(), state)?;
+    let scratch = paths.workspace.join("note");
+    fs::write(&scratch, "public")?;
+    let goal = private.workspace.join("goal");
+    fs::write(&goal, "private")?;
+    let uv = crate::bootstrap::local_uv().await?;
+    let stop = CancellationToken::new();
+    for (is_proof, lane) in [(true, &private), (false, &paths)] {
+        let socket = ReportSocket::bind()?;
+        #[cfg(target_os = "linux")]
+        let relay =
+            crate::ipc_relay::Relay::create(lane.report_mailbox(), socket.path().to_owned())?;
+        let mut env = Environment::adaptive(lane, &config, model, socket.path(), &uv, &stop)?;
+        if is_proof {
+            env.proof_access(&paths, &engine)?;
+            let controller = Controller::new(
+                id,
+                ControllerConfig {
+                    model_id: model,
+                    objective_sense: ObjectiveSense::Minimize,
+                    relative_gap_limit: config.gap_limit,
+                    time_limit_ms: 240000,
+                },
+            )?;
+            let (_snapshots, view) = watch::channel(controller.snapshot().clone());
+            let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
+            let broker = Arc::new(crate::broker::Broker::new(
+                engine.clone(),
+                paths.root.join("broker"),
+                &config,
+            ));
+            let service = crate::proof_service::Service::new(
+                paths.clone(),
+                engine.clone(),
+                broker,
+                Arc::new(ArtifactStore::new(&paths.artifacts)?),
+                sink,
+                view,
+            );
+            tokio::spawn(service.serve(socket, stop.clone()));
+            #[cfg(target_os = "linux")]
+            tokio::spawn(relay.serve(stop.clone()));
+        }
+        env.prepare_python().await?;
+        if is_proof {
+            env.link_verift()?;
+        }
+        let client = Client::start(
+            env.command(&install)?,
+            &lane.adaptive.join("app.log"),
+            &lane.adaptive.join("err.log"),
+            &resources,
+            if is_proof {
+                Role::Proof
+            } else {
+                Role::Adaptive
+            },
+        )
+        .await?;
+        client.initialize().await?;
+        let shell = Path::new("/bin/sh");
+        for p in [
+            &secret,
+            &private.root.join("capabilities.json"),
+            &install.home.join("auth.json"),
+        ] {
+            if !p.exists() {
+                fs::write(p, "private test marker")?;
+            }
+            env.probe_command(
+                &client,
+                shell,
+                &["-c", "cat \"$1\"", "sh", p.to_str().unwrap()],
+                false,
+            )
+            .await?;
+        }
+        if is_proof {
+            for p in [&scratch, &history] {
+                env.probe_command(
+                    &client,
+                    shell,
+                    &["-c", "cat \"$1\"", "sh", p.to_str().unwrap()],
+                    true,
+                )
+                .await?;
+                env.probe_command(
+                    &client,
+                    shell,
+                    &["-c", "echo x >> \"$1\"", "sh", p.to_str().unwrap()],
+                    false,
+                )
+                .await?;
+            }
+            env.probe_command_until(
+                &client,
+                shell,
+                &[
+                    "-ec",
+                    r#"
+test -n "$RIFT_VERIFT_SKILL"
+test -r "$RIFT_VERIFT_SKILL/SKILL.md"
+test -r "$RIFT_VERIFT_SKILL/references/dual-bound.md"
+test -f "$RIFT_SOURCE"
+rift-proof --help | grep submit
+lean --version
+python -I -c 'import verift as v; assert v.__version__=="0.3.0"'
+python -I "$RIFT_VERIFT_SKILL/prepare.py" draft --bound 4 --lp
+test -f draft/case/case.json
+test -f draft/proof/Solution.lean
+verift --json verify --case draft/case/case.json --proof-dir draft/proof --out cold.json 1>&2
+verift --json prepare --case draft/case/case.json --out sealed >/dev/null
+verift --reuse only verify --job sealed --out warm.json --proof-dir draft/proof 1>&2
+python -I - <<'PY'
+import json, os, runpy
+from pathlib import Path
+import verift as v
+cold, warm = [json.loads(Path(p).read_bytes()) for p in ("cold.json","warm.json")]
+assert cold["status"] == "accepted" and not cold["cache_hit"] and cold["rift_draft"]
+assert warm["cache_hit"] and warm["fact_hits"] == 1 and warm["metrics"]["solver_run_us"] == 0
+assert warm["rift_draft"] != cold["rift_draft"] and Path(warm["bundle"],"bundle.json").is_file()
+source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))
+case = v.Case.dual_bound(source, "4")
+case.bound(case.source, "4", solver="highs-lp-exact", name="relaxation")
+expected, claim, policy = v.ExpectedInputs(source), v.Claim.dual_bound("4"), v.TrustPolicy()
+with v.Session(expected_inputs=expected, expected_claim=claim, policy=policy) as session:
+    proof = v.LeanProof.from_directory("draft/proof")
+    result = session.verify(session.prepare(case), proof=proof, reuse="only")
+    result.require_accepted()
+    result.require_inputs(expected)
+    result.require_claim(claim)
+    result.require_policy(policy)
+    assert result.cache_hit and result.rift_draft and result.fact_hits == 1
+    result.export("sdk")
+assert Path("sdk/bundle/bundle.json").is_file()
+for name in ("cover", "schedule", "slack"):
+    root = Path(os.environ["RIFT_VERIFT_SKILL"])/"assets"/name
+    case, expected = runpy.run_path(str(root/"prove.py"))["build"]()
+    with v.Session(expected_inputs=expected) as s:
+        job = s.prepare(case)
+        assert job.binding_status == "matched" and job.goal_text
+        job.export_json(name)
+        assert v.LeanProof.from_directory(root/"proof").sources
+PY
+"#,
+                ],
+                true,
+                240_000,
+            )
+            .await?;
+            env.probe_command(
+                &client,
+                shell,
+                &["-c", "echo x > \"$RIFT_DRAFT_RECEIPTS/forged.json\""],
+                false,
+            )
+            .await?;
+            env.probe_command(
+                &client,
+                shell,
+                &["-c", "echo x >> \"$RIFT_VERIFT_SKILL/SKILL.md\""],
+                false,
+            )
+            .await?;
+        } else {
+            env.probe_command(
+                &client,
+                shell,
+                &["-c", "cat \"$1\"", "sh", goal.to_str().unwrap()],
+                false,
+            )
+            .await?;
+            env.probe_command(
+                &client,
+                shell,
+                &[
+                    "-c",
+                    "test -z \"$RIFT_VERIFT_SKILL\" && ! command -v rift-proof",
+                ],
+                true,
+            )
+            .await?;
+        }
+        client.stop().await?;
+    }
+    stop.cancel();
     Ok(())
 }

@@ -1,0 +1,630 @@
+use crate::{
+    artifact::{ArtifactKind, ArtifactStore},
+    broker::Broker,
+    framing,
+    ipc::ReportSocket,
+    report,
+    runtime::EventSink,
+    session::SessionPaths,
+    verification::{Engine, Job, Mode, snapshot},
+};
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Parser, Subcommand};
+use rift_core::{
+    ClaimId,
+    claim::ClaimDisposition,
+    event::Event,
+    proof::Attempt,
+    protocol::{PROTOCOL_VERSION, ProofCommand as Op, ReportOperation, ReportRequest},
+    state::SolveSnapshot,
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt},
+    net::UnixStream,
+    sync::{Mutex, watch},
+    task::JoinSet,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Parser)]
+#[command(name = "rift-proof")]
+struct Cli {
+    #[command(subcommand)]
+    command: Action,
+}
+#[derive(Subcommand)]
+enum Action {
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Events {
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Private transport for the authoring copy of VERIFT.
+    #[command(hide = true)]
+    ManagedVerify {
+        #[arg(long)]
+        case: PathBuf,
+        #[arg(long)]
+        proof: PathBuf,
+        #[arg(long)]
+        scope: String,
+    },
+    /// Prepare an independent draft, optionally resolving its facts or checking Lean.
+    Draft {
+        #[arg(long)]
+        case: PathBuf,
+        #[arg(long)]
+        proof: Option<PathBuf>,
+        #[arg(long)]
+        solve: bool,
+    },
+    Submit {
+        #[arg(long)]
+        goal: String,
+        #[arg(long)]
+        case: PathBuf,
+        #[arg(long)]
+        proof: PathBuf,
+    },
+    Refute {
+        #[arg(long)]
+        claim: String,
+        #[arg(long)]
+        solution: PathBuf,
+    },
+    Result {
+        #[arg(long)]
+        attempt: String,
+    },
+    Broker {
+        #[command(subcommand)]
+        command: crate::broker::Action,
+    },
+}
+pub async fn client() -> Result<()> {
+    let (command, body) = match Cli::parse().command {
+        Action::Broker { command } => return crate::broker::client(command).await,
+        Action::Status { .. } => (Op::Status, None),
+        Action::Events { after, wait } => (Op::Events { after, wait }, None),
+        Action::Result { attempt } => (Op::Result { attempt }, None),
+        Action::Refute { claim, solution } => {
+            let (file, bytes) = report::open(&solution).await?;
+            (
+                Op::Refute {
+                    claim: ClaimId(claim.trim_start_matches('C').parse()?),
+                    bytes,
+                },
+                Some((file, bytes)),
+            )
+        }
+        Action::ManagedVerify { case, proof, scope } => {
+            let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
+            let command = Op::Draft {
+                bytes,
+                digest,
+                solve: false,
+                check: true,
+                managed: Some(serde_json::from_str(&scope)?),
+            };
+            let request = report::request(ReportOperation::Proof { command })?;
+            let reply: Value =
+                report::exchange(&request, Some((tokio::fs::File::from_std(file), bytes))).await?;
+            let attempt = reply["attempt_id"]
+                .as_str()
+                .with_context(|| format!("draft unavailable: {reply}"))?;
+            ensure!(
+                attempt.len() == 33
+                    && attempt.starts_with('D')
+                    && attempt[1..].bytes().all(|c| c.is_ascii_hexdigit()),
+                "invalid draft ID"
+            );
+            loop {
+                let command = Op::Result {
+                    attempt: attempt.to_owned(),
+                };
+                let response: Value =
+                    report::exchange(&report::request(ReportOperation::Proof { command })?, None)
+                        .await?;
+                if response["status"] == "preparing" {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue;
+                }
+                if response["status"] == "accepted" {
+                    let root = PathBuf::from(
+                        std::env::var_os("RIFT_DRAFT_RECEIPTS").context("no draft projection")?,
+                    );
+                    let receipt = crate::verification::read(&root.join(format!("{attempt}.json")))?;
+                    ensure!(
+                        receipt["rift_draft"] == attempt
+                            && response["digest"]
+                                == crate::verification::digest(&serde_json::to_vec(&receipt)?),
+                        "draft projection changed"
+                    );
+                    println!("{receipt}");
+                } else {
+                    println!("{response}")
+                }
+                return Ok(());
+            }
+        }
+        Action::Draft { case, proof, solve } => {
+            let (file, bytes, digest) = snapshot::pack_inputs(&case, proof.as_deref())?;
+            (
+                Op::Draft {
+                    bytes,
+                    digest,
+                    solve,
+                    check: proof.is_some(),
+                    managed: None,
+                },
+                Some((tokio::fs::File::from_std(file), bytes)),
+            )
+        }
+        Action::Submit { goal, case, proof } => {
+            let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
+            (
+                Op::Submit {
+                    goal: goal.trim_start_matches('G').parse()?,
+                    bytes,
+                    digest,
+                },
+                Some((tokio::fs::File::from_std(file), bytes)),
+            )
+        }
+    };
+    let response: Value =
+        report::exchange(&report::request(ReportOperation::Proof { command })?, body).await?;
+    println!("{response}");
+    ensure!(
+        response.get("error").is_none() && response["accepted"] != false,
+        "request rejected"
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct Index {
+    replies: BTreeMap<String, Value>,
+    accepted: BTreeMap<String, (String, Value)>,
+    attempts: BTreeMap<String, Value>,
+    workers: JoinSet<()>,
+}
+impl Index {
+    fn retry(&self, id: &str, fingerprint: &str) -> Result<Option<Value>> {
+        let Some((previous, reply)) = self.accepted.get(id) else {
+            return Ok(None);
+        };
+        ensure!(
+            previous == fingerprint,
+            "request ID reused for different material"
+        );
+        Ok(Some(reply.clone()))
+    }
+}
+pub struct Service {
+    paths: SessionPaths,
+    engine: Engine,
+    broker: Arc<Broker>,
+    artifacts: Arc<ArtifactStore>,
+    sink: EventSink,
+    view: watch::Receiver<SolveSnapshot>,
+    index: Mutex<Index>,
+    offsets: std::sync::Mutex<BTreeMap<u64, u64>>,
+}
+impl Service {
+    pub fn new(
+        paths: SessionPaths,
+        engine: Engine,
+        broker: Arc<Broker>,
+        artifacts: Arc<ArtifactStore>,
+        sink: EventSink,
+        view: watch::Receiver<SolveSnapshot>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            paths,
+            engine,
+            broker,
+            artifacts,
+            sink,
+            view,
+            index: Mutex::default(),
+            offsets: Default::default(),
+        })
+    }
+    pub async fn serve(self: Arc<Self>, socket: ReportSocket, stop: CancellationToken) {
+        let mut clients = JoinSet::new();
+        loop {
+            tokio::select! {
+                biased;
+                _=stop.cancelled()=>break,
+                _=clients.join_next(),if !clients.is_empty()=>{},
+                stream=socket.listener.accept(),if clients.len()<12=>{
+                    let Ok((mut stream,_))=stream else{break};
+                    if !stream.peer_cred().is_ok_and(|c|c.uid()==rustix::process::geteuid().as_raw()){continue}
+                    let server=self.clone();
+                    clients.spawn(async move{
+                        // Never time out between Controller admission and starting
+                        // the independent verification task. Only IO is timed.
+                        let response=server.request(&mut stream).await.unwrap_or_else(|e|json!({"error":format!("{e:#}")}));
+                        let _=tokio::time::timeout(crate::ipc::CONNECTION_TIMEOUT,framing::write(&mut stream,&response)).await;
+                    });
+                }
+            }
+        }
+        clients.shutdown().await;
+        let mut tasks = std::mem::take(&mut self.index.lock().await.workers);
+        tasks.shutdown().await;
+    }
+
+    async fn request(self: &Arc<Self>, socket: &mut UnixStream) -> Result<Value> {
+        let req = tokio::time::timeout(
+            crate::ipc::CONNECTION_TIMEOUT,
+            framing::read::<ReportRequest>(socket),
+        )
+        .await??
+        .context("empty request")?;
+        let state = self.view.borrow().clone();
+        ensure!(
+            req.protocol_version == PROTOCOL_VERSION
+                && req.model_id == state.model_id
+                && !req.request_id.is_empty()
+                && req.request_id.len() <= 128,
+            "wrong protocol, model or request ID"
+        );
+        let op = match req.operation {
+            ReportOperation::Proof { command } => command,
+            ReportOperation::Broker { command } => {
+                let body = tokio::time::timeout(
+                    crate::ipc::CONNECTION_TIMEOUT,
+                    Broker::receive(&command, socket),
+                )
+                .await??;
+                return self.broker.handle(true, command, body).await;
+            }
+            _ => bail!("operation unavailable on this channel"),
+        };
+        match op {
+            Op::Status => {
+                let index = self.index.lock().await;
+                Ok(
+                    json!({"session_id":state.session_id,"model_id":state.model_id,"sense":state.objective_sense,
+                    "progress":state.effective,"goal":state.proof.goal,"policy":self.engine.settings,
+                    "attempts":index.attempts.keys().rev().take(100).collect::<Vec<_>>() }),
+                )
+            }
+            Op::Events { after, wait } => self.events(after, wait).await,
+            Op::Result { attempt } => self
+                .index
+                .lock()
+                .await
+                .attempts
+                .get(&attempt)
+                .cloned()
+                .context("unknown attempt"),
+            Op::Refute { claim, bytes } => {
+                ensure!(bytes > 0 && bytes <= 256 << 20, "invalid solution size");
+                let solution = tokio::time::timeout(
+                    crate::ipc::CONNECTION_TIMEOUT,
+                    self.artifacts
+                        .receive(ArtifactKind::Solution, bytes, socket),
+                )
+                .await??;
+                let mut index = self.index.lock().await;
+                let fingerprint = format!("refute:{}:{solution}", claim.0);
+                if let Some(r) = index.retry(&req.request_id, &fingerprint)? {
+                    return Ok(r);
+                }
+                let r = self
+                    .sink
+                    .request(Event::RefutationSubmitted {
+                        claim_id: claim,
+                        solution,
+                    })
+                    .await?
+                    .await?;
+                let reply = json!({"claim_id":r.id,"accepted":r.disposition==ClaimDisposition::Accepted,"detail":r.detail});
+                index
+                    .accepted
+                    .insert(req.request_id, (fingerprint, reply.clone()));
+                Ok(reply)
+            }
+            Op::Draft {
+                bytes,
+                digest,
+                solve,
+                check,
+                managed,
+            } => {
+                ensure!(
+                    managed.is_none() || (check && !solve),
+                    "invalid verify request"
+                );
+                let file = tokio::time::timeout(
+                    crate::ipc::CONNECTION_TIMEOUT,
+                    receive_snapshot(socket, bytes),
+                )
+                .await??;
+                let mut index = self.index.lock().await;
+                let key = if let Some(scope) = &managed {
+                    format!(
+                        "managed:{}:{digest}:{}",
+                        req.request_id,
+                        crate::verification::digest(&serde_json::to_vec(scope)?)
+                    )
+                } else {
+                    format!("draft:{digest}:{solve}:{check}")
+                };
+                if let Some(r) = index.replies.get(&key) {
+                    return Ok(r.clone());
+                }
+                let id = format!("D{}", uuid::Uuid::new_v4().simple());
+                let path = self.paths.root.join("drafts").join(&id);
+                std::fs::create_dir_all(path.parent().unwrap())?;
+                let destination = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    snapshot::unpack_inputs(file, &destination, digest, check)
+                })
+                .await??;
+                let reply = json!({"attempt_id":id,"status":"preparing","draft":true});
+                index.replies.insert(key, reply.clone());
+                index.attempts.insert(id.clone(), reply.clone());
+                let server = self.clone();
+                let job = Job {
+                    model: self.paths.model(),
+                    id: state.model_id,
+                    sense: state.objective_sense,
+                    requested: None,
+                    attempt: Attempt {
+                        id: id.clone(),
+                        goal: 0,
+                        snapshot: digest,
+                    },
+                };
+                while index.workers.try_join_next().is_some() {}
+                index.workers.spawn(async move {
+                    let result = match managed {
+                        Some(scope) => {
+                            server
+                                .engine
+                                .managed_draft(
+                                    job,
+                                    &path,
+                                    &scope,
+                                    &server.paths.root.join("proof-agent/draft-receipts"),
+                                )
+                                .await
+                        }
+                        None => server.engine.draft(job, &path, solve, check).await,
+                    };
+                    let mut outcome = result.unwrap_or_else(|e| {
+                        json!({
+                            "status":"unverified","draft":true,"diagnostic":format!("{e:#}")
+                        })
+                    });
+                    if outcome.to_string().len() > 50000 {
+                        outcome["uses"] = Value::Null;
+                    }
+                    outcome["attempt_id"] = json!(id);
+                    server.index.lock().await.attempts.insert(id, outcome);
+                });
+                Ok(reply)
+            }
+            Op::Submit {
+                goal,
+                bytes,
+                digest,
+            } => {
+                let file = tokio::time::timeout(
+                    crate::ipc::CONNECTION_TIMEOUT,
+                    receive_snapshot(socket, bytes),
+                )
+                .await??;
+                let mut index = self.index.lock().await;
+                let fingerprint = format!("submit:{goal}:{digest}");
+                if let Some(r) = index.retry(&req.request_id, &fingerprint)? {
+                    return Ok(r);
+                }
+                let active = state
+                    .proof
+                    .goal
+                    .filter(|g| g.id == goal)
+                    .context("stale goal")?;
+                let id = format!("A{}", uuid::Uuid::new_v4().simple());
+                let path = self.paths.root.join("submissions").join(&id);
+                std::fs::create_dir_all(path.parent().unwrap())?;
+                let destination = path.clone();
+                tokio::task::spawn_blocking(move || snapshot::unpack(file, &destination, digest))
+                    .await??;
+                let attempt = Attempt {
+                    id: id.clone(),
+                    goal,
+                    snapshot: digest,
+                };
+                let ack = self
+                    .sink
+                    .request(Event::ProofSubmitted {
+                        attempt: attempt.clone(),
+                    })
+                    .await?
+                    .await?;
+                ensure!(
+                    ack.disposition == ClaimDisposition::Accepted,
+                    "goal has closed"
+                );
+                let reply = json!({"attempt_id":id,"status":"verifying"});
+                index
+                    .accepted
+                    .insert(req.request_id, (fingerprint, reply.clone()));
+                index.attempts.insert(id.clone(), reply.clone());
+                let server = self.clone();
+                let job = Job {
+                    model: self.paths.model(),
+                    id: state.model_id,
+                    sense: state.objective_sense,
+                    requested: active.requested,
+                    attempt: attempt.clone(),
+                };
+                while index.workers.try_join_next().is_some() {}
+                index.workers.spawn(async move{
+                    let mut watch=server.view.clone();
+                    let mut runner=JoinSet::new();
+                    let host=server.clone();
+                    runner.spawn(async move{host.engine.verify(&job,&host.paths.root,Mode::Verify(&path)).await});
+                    let outcome=tokio::select!{
+                        r=runner.join_next()=>r.unwrap().map_err(anyhow::Error::from).and_then(|r|r),
+                        _=watch.wait_for(|s|s.proof.goal.as_ref().is_none_or(|g|g.id!=goal))=>Err(anyhow::anyhow!("goal invalidated")),
+                    };
+                    let (receipt,diagnostic)=match outcome{Ok(r)=>(Some(Box::new(r)),None),Err(e)=>(None,Some(format!("{e:#}")))};
+                    let result=json!({"attempt_id":id,"status":if receipt.is_some(){"accepted"}else{"unverified"},"diagnostic":diagnostic,"receipt":receipt.as_ref().map(|r|&r.receipt)});
+                    let _=server.sink.event(Event::ProofChecked{attempt,receipt,diagnostic}).await;
+                    server.index.lock().await.attempts.insert(id,result);
+                });
+                Ok(reply)
+            }
+        }
+    }
+}
+
+impl Service {
+    pub(crate) async fn events(&self, after: u64, wait: bool) -> Result<Value> {
+        let path = self.paths.root.join("events.jsonl");
+        let start = tokio::time::Instant::now();
+        let mut file = tokio::io::BufReader::new(tokio::fs::File::open(path).await?);
+        // Sparse bounded offsets accelerate long waits without replacing the
+        // source of truth. Any older cursor can still replay from the journal.
+        let mut offset = self
+            .offsets
+            .lock()
+            .unwrap()
+            .range(..=after)
+            .next_back()
+            .map_or(0, |(_, p)| *p);
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        let mut items = Vec::new();
+        let mut total = 0;
+        let mut line = String::new();
+        loop {
+            if file.read_line(&mut line).await? == 0 {
+                if !items.is_empty() || !wait || start.elapsed() > Duration::from_secs(60) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            if !line.ends_with('\n') {
+                continue;
+            }
+            offset += line.len() as u64;
+            let mut v: Value = serde_json::from_str(&line)?;
+            line.clear();
+            let seq = v["id"].as_u64().context("missing host sequence")?;
+            if seq.is_multiple_of(128) {
+                let mut offsets = self.offsets.lock().unwrap();
+                offsets.insert(seq, offset);
+                if offsets.len() > 4096 {
+                    offsets.pop_first();
+                }
+            }
+            if seq <= after {
+                continue;
+            }
+            self.describe(&mut v);
+            let n = v.to_string().len();
+            if n > 48000 {
+                v = json!({"id":v["id"],"type":v["type"],"detail":"large event archived"})
+            }
+            if total + n > 60000 && !items.is_empty() {
+                break;
+            }
+            total += n;
+            items.push(v);
+        }
+        Ok(json!({"events":items}))
+    }
+
+    fn describe(&self, v: &mut Value) {
+        let view = self.view.borrow();
+        let min = view.objective_sense == rift_core::bounds::ObjectiveSense::Minimize;
+        let mut messages = Vec::<String>::new();
+        match v["type"].as_str().unwrap_or_default() {
+        "session_started"=> {
+            messages.push("The solving session has started. No specific mathematical goal has been published yet.".into());
+            v["model"]=json!(self.paths.model());
+            v["sense"]=json!(view.objective_sense);
+        }
+        "adaptive_finished"=>messages.push("The Adaptive Agent has completed its work. Its workspace, materials, computations and available history remain accessible.".into()),
+        "proof_checked"=> {
+            let id=v["attempt"]["id"].as_str().unwrap_or_default();
+            let goal=&v["attempt"]["goal"];
+            let status=if v["receipt"].is_null(){"did not establish the conclusion"}else{"established the conclusion"};
+            messages.push(format!("Verification attempt {id} for G{goal} {status} with this submission."));
+            v["receipt"] = v["receipt"]["receipt_id"].clone();
+        }
+        "observer_report"|"token_usage_updated"|"runtime_failed"|"proof_exited"=>{
+            *v=json!({"id":v["id"],"type":v["type"],"elapsed_ms":v["elapsed_ms"]});
+        }
+        _=>{}
+    }
+        if v["type"] == "lane_exited" {
+            v["exit"]["detail"] = Value::Null;
+        }
+        for effect in v["effects"].as_array().into_iter().flatten() {
+            match effect["type"].as_str().unwrap_or_default() {
+                "bound_submitted" => {
+                    let id = &effect["claim_id"];
+                    let source = effect["lane"].as_str().unwrap_or_default();
+                    let value = effect["value"].as_str().unwrap_or_default();
+                    let direction = if min { "lower" } else { "upper" };
+                    messages.push(format!(
+                        "A global {direction} bound of {value} was submitted by {source} as C{id}."
+                    ));
+                }
+                "proof_goal_issued" => {
+                    let goal = &effect["goal"];
+                    let id = &goal["id"];
+                    let statement = match goal["requested"].as_str() {
+                        None => "The original model has no feasible solution.".into(),
+                        Some(t) => format!(
+                            "For every feasible x in the original model, f(x) {} {t}. Any stronger global bound in the same direction is sufficient.",
+                            if min { ">=" } else { "<=" }
+                        ),
+                    };
+                    messages.push(format!("Mathematical goal G{id} is available. {statement} The goal is fixed for its lifetime."));
+                }
+                "proof_goal_invalidated" => messages.push(format!(
+                    "Goal G{} was invalidated by witness C{}.",
+                    effect["goal"], effect["witness"]
+                )),
+                _ => {}
+            }
+        }
+        if let Some(id) = v["evidence"]
+            .as_str()
+            .or_else(|| v["claim"]["evidence"].as_str())
+            .or_else(|| v["artifact"].as_str())
+        {
+            v["material"] = json!(self.paths.artifacts.join("evidence").join(id));
+        }
+        if !messages.is_empty() {
+            v["messages"] = json!(messages);
+        }
+    }
+}
+
+async fn receive_snapshot(socket: &mut UnixStream, bytes: u64) -> Result<std::fs::File> {
+    ensure!(bytes > 0 && bytes <= 512 << 20, "invalid snapshot size");
+    let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+    ensure!(
+        tokio::io::copy(&mut socket.take(bytes), &mut file).await? == bytes,
+        "incomplete submission"
+    );
+    file.rewind().await?;
+    Ok(file.into_std().await)
+}
