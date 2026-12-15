@@ -7,6 +7,7 @@
 - A native Baseline decision or an accepted original-model VERIFT receipt is required for success. Adaptive reports remain visible as research progress.
 - Run an independent Proof Agent with the pinned VERIFT skill. Continue accepted checks after either agent finishes. Store exact objective and threshold values, authenticated facts and proof dependencies.
 - Use RIFT's HiGHS and OR-Tools builds for managed computation. Direct VERIFT CLI and Python verification in the Proof workspace can warm the same session's authorized cache.
+- Observer follows Proof research, draft checks and formal attempts independently of Adaptive and records the verified conclusion when Proof closes a solve.
 - Use `rift replay RUN --model ORIGINAL` for a full record or its smaller `review/` directory. Inspect the shared runtime with `rift solver-env`.
 - Migrate readers to schema and protocol 3. Version 2 preserves historical `agent_reported` results. Old TOML settings remain valid. Re-run setup for the new dependency lock. The writable HiGHS source tree has been removed.
 

@@ -1,0 +1,186 @@
+//! Lossy, read-only progress for Observer. Nothing on this path can
+//! acknowledge an attempt, change a decision or backpressure the workers.
+use rift_core::{controller::Effect, event::Event};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use tokio::sync::watch;
+
+const LIMIT: usize = 32;
+
+#[derive(Default)]
+pub struct Updates {
+    count: u64,
+    recent: VecDeque<Value>,
+}
+
+impl Updates {
+    pub fn since(&self, cursor: &mut u64) -> Vec<Value> {
+        let pending = self.count.saturating_sub(*cursor) as usize;
+        *cursor = self.count;
+        let mut batch = Vec::new();
+        if pending > LIMIT {
+            batch.push(json!({"type":"updates_skipped","count":pending-LIMIT}));
+        }
+        batch.extend(
+            self.recent
+                .iter()
+                .skip(self.recent.len().saturating_sub(pending))
+                .cloned(),
+        );
+        batch
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Publisher(watch::Sender<Updates>);
+
+impl Publisher {
+    pub fn subscribe(&self) -> watch::Receiver<Updates> {
+        self.0.subscribe()
+    }
+
+    fn send(&self, elapsed: u64, mut update: Value) {
+        update["elapsed_ms"] = json!(elapsed);
+        self.0.send_modify(|updates| {
+            updates.count += 1;
+            if updates.recent.len() == LIMIT {
+                updates.recent.pop_front();
+            }
+            updates.recent.push_back(update);
+        });
+    }
+
+    pub fn draft(&self, elapsed: u64, result: &Value) {
+        if self.0.receiver_count() > 0 {
+            self.send(
+                elapsed,
+                json!({"type":"draft","attempt_id":result["attempt_id"],
+                "status":result["status"],"theorem_hit":result["theorem_hit"],
+                "fact_hits":result["fact_hits"],"solver_run_us":result["solver_run_us"]}),
+            );
+        }
+    }
+
+    pub(super) fn project(&self, event: &Event, accepted: bool) -> Option<Value> {
+        if self.0.receiver_count() == 0 {
+            return None;
+        }
+        match event {
+            Event::ProofStarted => Some(json!({"type":"proof_started"})),
+            Event::ProofExited { detail } => {
+                Some(json!({"type":"proof_exited","error":detail.is_some()}))
+            }
+            Event::ProofSubmitted { attempt } if accepted => {
+                Some(json!({"type":"proof_submitted","goal":attempt.goal,"attempt_id":attempt.id}))
+            }
+            Event::ProofChecked {
+                attempt, receipt, ..
+            } => {
+                let mut row = json!({"type":"proof_checked","goal":attempt.goal,"attempt_id":attempt.id,"verified":receipt.is_some()});
+                if let Some(r) = receipt {
+                    row["level"] = json!(r.level);
+                    for k in ["theorem_hit", "fact_hits", "solver_run_us"] {
+                        row[k] = r.dependencies[k].clone();
+                    }
+                }
+                Some(row)
+            }
+            Event::RefutationSubmitted { claim_id, .. } => {
+                Some(json!({"type":"refutation_submitted","claim_id":claim_id}))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn controller(&self, elapsed: u64, update: Option<Value>, effects: &[Effect]) {
+        if self.0.receiver_count() == 0 {
+            return;
+        }
+        if let Some(row) = update {
+            self.send(elapsed, row);
+        }
+        for effect in effects {
+            if matches!(
+                effect,
+                Effect::ProofGoalIssued { .. }
+                    | Effect::ProofGoalInvalidated { .. }
+                    | Effect::ClaimRefuted { .. }
+            ) {
+                self.send(elapsed, json!(effect));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rift_core::{ArtifactId, ClaimId, proof::Attempt};
+
+    #[test]
+    fn only_accepted_submissions_and_results_reach_observer_without_feedback() {
+        let feed = Publisher::default();
+        let mut reader = feed.subscribe();
+        let mut cursor = 0;
+        let attempt = Attempt {
+            goal: 1,
+            id: "A1".into(),
+            snapshot: ArtifactId::of(b"draft"),
+        };
+        let submission = Event::ProofSubmitted {
+            attempt: attempt.clone(),
+        };
+        assert!(feed.project(&submission, false).is_none());
+        let report = Event::ObserverReport {
+            text: "comment".into(),
+            source: "observer".into(),
+        };
+        feed.controller(1, feed.project(&report, true), &[]);
+        assert!(!reader.has_changed().unwrap());
+        feed.controller(2, feed.project(&submission, true), &[]);
+        let failed = Event::ProofChecked {
+            attempt,
+            receipt: None,
+            diagnostic: Some("private log".into()),
+        };
+        feed.controller(3, feed.project(&failed, true), &[]);
+        let events = reader.borrow_and_update().since(&mut cursor);
+        assert_eq!(events[0]["type"], "proof_submitted");
+        assert_eq!(events[1]["type"], "proof_checked");
+        assert_eq!(events[1]["verified"], false);
+        assert!(events[1].get("diagnostic").is_none());
+        assert!(reader.borrow().since(&mut cursor).is_empty());
+        feed.controller(
+            4,
+            None,
+            &[Effect::ProofGoalInvalidated {
+                goal: 1,
+                witness: ClaimId(9),
+            }],
+        );
+        assert_eq!(
+            reader.borrow().since(&mut cursor)[0]["type"],
+            "proof_goal_invalidated"
+        );
+    }
+
+    #[test]
+    fn burst_keeps_recent_draft_results_and_reports_skipped_count() {
+        let feed = Publisher::default();
+        let reader = feed.subscribe();
+        for i in 0..LIMIT + 2 {
+            feed.draft(i as u64,&json!({"attempt_id":format!("D{i}"), "status":"accepted",
+                "theorem_hit":true,"fact_hits":1,"solver_run_us":0,"diagnostic":"private","uses":[{}]}));
+        }
+        let mut cursor = 0;
+        let events = reader.borrow().since(&mut cursor);
+        assert_eq!(events.len(), LIMIT + 1);
+        assert_eq!(events[0]["count"], 2);
+        assert_eq!(
+            events[1],
+            json!({"type":"draft","attempt_id":"D2","status":"accepted",
+            "theorem_hit":true,"fact_hits":1,"solver_run_us":0,"elapsed_ms":2})
+        );
+        assert!(reader.borrow().since(&mut cursor).is_empty());
+    }
+}

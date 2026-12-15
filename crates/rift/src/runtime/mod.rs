@@ -2,6 +2,7 @@ mod driver;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod process;
+pub mod proof_updates;
 pub mod resources;
 #[cfg(test)]
 mod sandbox_tests;
@@ -122,6 +123,11 @@ pub async fn solve(
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sink, mut inbox) = EventSink::channel(clock, 64);
+    let proof_updates = config
+        .settings
+        .observer
+        .enabled
+        .then(|| sink.proof_updates.subscribe());
     let stop_verifying = cancel.child_token();
     let journal = Journal::start(paths.root.join("events.jsonl"), config.format)?;
     let verifier = Verifier::new(
@@ -233,9 +239,10 @@ pub async fn solve(
         cancel.clone(),
     ));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
-    if config.settings.observer.enabled {
+    if let Some(proof_updates) = proof_updates {
         tasks.spawn(
             Observer {
+                proof_updates,
                 install: codex.clone(),
                 paths: paths.clone(),
                 config: Arc::clone(&config),

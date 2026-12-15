@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::{self, Permissions},
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -244,8 +244,7 @@ impl Environment {
             "VERIFT_RIFT_CLIENT".into(),
             string(&bin.join("rift-proof"))?,
         );
-        let receipts = paths.root.join("proof-agent/draft-receipts");
-        fs::create_dir_all(&receipts)?;
+        let receipts = paths.draft_receipts();
         self.access.insert(string(&receipts)?, "read");
         self.environment
             .insert("RIFT_DRAFT_RECEIPTS".into(), string(&receipts)?);
@@ -288,10 +287,13 @@ impl Environment {
         }
         self.environment
             .insert("LEAN_PATH".into(), libraries.join(":"));
-        self.environment.insert(
-            "VERIFT_STATE_DIR".into(),
-            string(&self.cwd.join("draft-state"))?,
-        );
+        // Keep even the author's default local state outside the workspace
+        // shared read-only with Observer. The managed cache is host-only.
+        let state = paths.root.join("proof-agent/draft-state");
+        fs::DirBuilder::new().mode(0o700).create(&state)?;
+        self.access.insert(string(&state)?, "write");
+        self.environment
+            .insert("VERIFT_STATE_DIR".into(), string(&state)?);
         Ok(())
     }
 

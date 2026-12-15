@@ -58,14 +58,28 @@ impl SessionPaths {
         Ok(paths)
     }
 
+    pub fn proof_research(&self) -> PathBuf {
+        self.root.join("proof-agent/research.jsonl")
+    }
+
+    pub fn draft_receipts(&self) -> PathBuf {
+        self.root.join("proof-agent/draft-receipts")
+    }
+
+    pub fn proof_workspace(&self) -> PathBuf {
+        self.root.join("proof-agent/workspace")
+    }
+
     pub fn proof_paths(&self) -> Result<Self> {
         let mut paths = self.clone();
         paths.root = self.root.join("proof-agent");
         paths.adaptive = paths.root.clone();
-        paths.workspace = paths.root.join("workspace");
-        for p in [&paths.root, &paths.workspace] {
+        paths.workspace = self.proof_workspace();
+        for p in [&paths.root, &paths.workspace, &self.draft_receipts()] {
             DirBuilder::new().mode(0o700).create(p)?;
         }
+        // The observer may start before the Proof conversation does.
+        File::create_new(self.proof_research())?;
         Ok(paths)
     }
 

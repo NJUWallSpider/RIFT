@@ -84,6 +84,7 @@ pub struct EventSink {
     admission: watch::Sender<Admission>,
     dispatch: Arc<std::sync::Mutex<()>>,
     pub clock: Clock,
+    pub proof_updates: super::proof_updates::Publisher,
 }
 
 pub struct ClaimReceipt {
@@ -133,6 +134,7 @@ impl EventSink {
                 sender,
                 admission,
                 dispatch: Default::default(),
+                proof_updates: Default::default(),
                 clock,
             },
             inbox,
@@ -359,6 +361,7 @@ impl Running {
                     && self.controller.snapshot().remaining_ms > 0
             }
         };
+        let update = self.sink.proof_updates.project(&envelope.event, accepted);
         self.journal
             .append(envelope, &effects, &self.controller)
             .await?;
@@ -367,6 +370,10 @@ impl Running {
         }
         self.snapshots
             .send_replace(self.controller.snapshot().clone());
+        // Wake Observer only after the corresponding state has been published.
+        self.sink
+            .proof_updates
+            .controller(elapsed, update, &effects);
         if let Some(reply) = respond {
             if ack.is_some() {
                 let _ = reply.send(ClaimReceipt {

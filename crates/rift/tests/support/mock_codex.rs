@@ -80,7 +80,11 @@ fn serve(
                     "observer must read log excerpts in its own sandbox"
                 );
                 let path = params["command"][3].as_str().context("observer log path")?;
-                let text = if path.ends_with("/baseline.log") {
+                let research;
+                let text = if path.ends_with("/proof-agent/research.jsonl") {
+                    research = std::fs::read_to_string(path)?;
+                    &research
+                } else if path.ends_with("/baseline.log") {
                     "Baseline log fixture"
                 } else if path.ends_with("/adaptive/transcript.jsonl") {
                     "Adaptive log fixture"
@@ -209,11 +213,39 @@ fn serve(
                         && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture",
                     "observer update missing log excerpts: {update_json}"
                 );
+                let mut message = "Observed solver progress.";
+                if scenario == "formal" {
+                    ensure!(
+                        readable["proof_workspace"].is_string()
+                            && readable["proof_transcript"].is_string()
+                            && readable["draft_receipts"].is_string(),
+                        "missing Proof paths"
+                    );
+                    if update_json["trigger"] == "proof_progress"
+                        && excerpts["proof_transcript"]["text"]
+                            .as_str()
+                            .is_some_and(|log| log.contains("Solution.lean"))
+                        && update_json["snapshot"]["adaptive_cutoff"].is_number()
+                        && update_json["proof_progress"]
+                            .as_array()
+                            .is_some_and(|rows| {
+                                rows.iter().any(|row| {
+                                    row["type"] == "draft"
+                                        && (row["status"] == "preparing"
+                                            || (row["status"] == "accepted"
+                                                && row["theorem_hit"] == false
+                                                && row["fact_hits"] == 0))
+                                })
+                            })
+                    {
+                        message = "Proof draft activity after Adaptive finished.";
+                    }
+                }
                 if scenario != "observer_silent" {
                     send(
                         &mut output,
                         json!({"method":"item/completed","params":{
-                            "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
+                            "threadId":"test-thread","item":{"type":"agentMessage","text":message}
                         }}),
                     )?;
                 }
@@ -271,6 +303,12 @@ fn serve(
                                 && prompt.contains("Everything in between is open to discovery."),
                             "missing proof brief"
                         );
+                        send(
+                            &mut output,
+                            json!({"method":"item/started","params":{
+                                "threadId":"test-thread","item":{"type":"commandExecution","command":"lean Solution.lean"}
+                            }}),
+                        )?;
                         submit_formal(&environment)?;
                     } else {
                         ensure!(

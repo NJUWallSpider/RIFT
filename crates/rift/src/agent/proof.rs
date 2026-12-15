@@ -109,8 +109,15 @@ impl Proof {
             thread = Some(tid.to_owned());
             let goal=client.request("thread/goal/set",json!({"threadId":tid,"objective":GOAL.trim(),"status":"active","origin":"user"})).await?;
             ensure!(goal["goal"]["status"] == "active", "inactive proof goal");
-            // A cursor, rather than the most recent snapshot, also delivers
-            // repeated and non-improving submissions. No new turn is started.
+            let mut research = if self.config.settings.observer.enabled {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(self.paths.proof_research())
+                    .ok()
+            } else {
+                None
+            };
+            // Replay repeated and non-improving submissions in cursor order.
             let mut cursor = 0;
             let mut updates = tokio::task::JoinSet::new();
             let mut poll = tokio::time::interval(Duration::from_secs(2));
@@ -152,6 +159,14 @@ impl Proof {
                 let params = &msg.params;
                 if params["threadId"].as_str().is_some_and(|t| t != tid) {
                     continue;
+                }
+                if let Some(log) = &mut research
+                    && let Some(row) = research_entry(&msg.method, params)
+                {
+                    use std::io::Write;
+                    if writeln!(log, "{row}").is_err() {
+                        research = None;
+                    }
                 }
                 match msg.method.as_str() {
                     "turn/started" => turn = Some(id(params, "turn")?.to_owned()),
@@ -195,5 +210,72 @@ impl Proof {
         }
         client.stop().await?;
         result
+    }
+}
+
+/// Keep prompts, hidden reasoning, provider metadata and raw RPC frames out
+/// of the Observer's research log. Only project visible work on this thread.
+fn research_entry(method: &str, params: &serde_json::Value) -> Option<serde_json::Value> {
+    if !matches!(method, "item/started" | "item/completed") {
+        return None;
+    }
+    let item = &params["item"];
+    let kind = item["type"].as_str()?;
+    let mut entry = json!({"type":method,"kind":kind});
+    let fields: &[&str] = match kind {
+        "agentMessage" if method == "item/completed" => &["text"],
+        "commandExecution" => &["command", "aggregatedOutput"],
+        "fileChange" => {
+            entry["paths"] = json!(
+                item["changes"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|change| change["path"].as_str())
+                    .take(32)
+                    .collect::<Vec<_>>()
+            );
+            &[]
+        }
+        _ => return None,
+    };
+    for &key in fields {
+        if let Some(text) = item[key].as_str() {
+            let text = super::public_text(text);
+            let start = text.ceil_char_boundary(text.len().saturating_sub(4096));
+            entry[key] = json!(&text[start..]);
+        }
+    }
+    if let Some(code) = item["exitCode"].as_i64() {
+        entry["exit_code"] = json!(code);
+    }
+    Some(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn research_log_only_contains_visible_work_and_bounded_output() {
+        for kind in ["userMessage", "reasoning", "developerMessage"] {
+            assert!(
+                research_entry(
+                    "item/completed",
+                    &json!({"item":{"type":kind,"text":"private"}})
+                )
+                .is_none()
+            );
+        }
+        let message = json!({"item":{"type":"agentMessage","text":"A new lemma\nAuthorization: test","extra":"private"}});
+        let row = research_entry("item/completed", &message).unwrap();
+        assert_eq!(
+            row,
+            json!({"type":"item/completed","kind":"agentMessage","text":"A new lemma"})
+        );
+        let command = json!({"item":{"type":"commandExecution","command":"lean Solution.lean","exitCode":1,
+            "aggregatedOutput":format!("{}\npassword=hide\nerror", "中".repeat(3000))}});
+        let row = research_entry("item/completed", &command).unwrap();
+        let tail = row["aggregatedOutput"].as_str().unwrap();
+        assert!(tail.len() <= 4096 && tail.ends_with("error") && !tail.contains("hide"));
+        assert_eq!(row["exit_code"], 1);
     }
 }

@@ -14,7 +14,7 @@
 RIFT solves linear and mixed-integer programs in MPS format by running a native solver alongside two independent Codex agents. Adaptive develops solution methods. Proof studies the same model and can submit a formal bound or infeasibility proof through VERIFT. The native solver can finish independently.
 
 > [!IMPORTANT]
-> **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. Both agents can read the model. Proof can also read Adaptive’s workspace and filtered activity. The `baseline-only` policy limits solver tools while the agents still run. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
+> **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. Both agents can read the model. Proof can also read Adaptive’s workspace and filtered activity. Observer has read-only access to both workspaces, visible research activity and public draft receipts. Use `--no-observer` to disable its reports. The `baseline-only` policy limits solver tools while the agents still run. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
 
 ## Demo
 
@@ -73,7 +73,7 @@ flowchart TD
   C --> R["Result, journal, and TUI"]
 ```
 
-Baseline runs conventional search. Adaptive can inspect the model and Baseline progress, develop a specialized method, and submit solutions or global claims. The Controller checks candidate solutions, aggregates active bounds, and applies the termination rules. Observer explains progress for the user. [Architecture](docs/architecture.md)
+Baseline runs conventional search. Adaptive can inspect the model and Baseline progress, develop a specialized method, and submit solutions or global claims. The Controller checks candidate solutions, aggregates active bounds, and applies the termination rules. Observer reports solver and proof progress, including checks that continue after Adaptive finishes. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 

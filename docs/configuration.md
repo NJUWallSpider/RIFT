@@ -109,7 +109,7 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows the primal and dual bounds, the current gap, each solving track, progress over time, and key events. Observer provides periodic reports when it is enabled and the run lasts long enough. After a solve finishes, the TUI keeps the final state on screen.
+In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows the primal and dual bounds, the current gap, each solving track, progress over time, and key events. Observer starts after `start_delay_seconds` (default 7). New activity in the Proof research log, draft checks, formal attempts and changes to a proof goal can trigger a report independently of Baseline and Adaptive. Updates are grouped during `min_interval_seconds` (default 15) between turns. An idle session triggers a heartbeat after `max_interval_seconds` (default 60). Inference takes additional time. If a verified proof ends the solve while Observer is active, RIFT records the Controller's decision directly without waiting for the next model turn. Reports are saved in `observer/reports.jsonl`. After a solve finishes, the TUI keeps the final state on screen.
 
 | Key | Action |
 | --- | --- |

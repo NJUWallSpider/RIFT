@@ -373,6 +373,9 @@ impl Service {
                 })
                 .await??;
                 let reply = json!({"attempt_id":id,"status":"preparing","draft":true});
+                self.sink
+                    .proof_updates
+                    .draft(self.sink.clock.elapsed(), &reply);
                 index.replies.insert(key, reply.clone());
                 index.attempts.insert(id.clone(), reply.clone());
                 let server = self.clone();
@@ -393,12 +396,7 @@ impl Service {
                         Some(scope) => {
                             server
                                 .engine
-                                .managed_draft(
-                                    job,
-                                    &path,
-                                    &scope,
-                                    &server.paths.root.join("proof-agent/draft-receipts"),
-                                )
+                                .managed_draft(job, &path, &scope, &server.paths.draft_receipts())
                                 .await
                         }
                         None => server.engine.draft(job, &path, solve, check).await,
@@ -412,6 +410,10 @@ impl Service {
                         outcome["uses"] = Value::Null;
                     }
                     outcome["attempt_id"] = json!(id);
+                    server
+                        .sink
+                        .proof_updates
+                        .draft(server.sink.clock.elapsed(), &outcome);
                     server.index.lock().await.attempts.insert(id, outcome);
                 });
                 Ok(reply)

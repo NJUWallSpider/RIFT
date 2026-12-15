@@ -5,7 +5,9 @@
 RIFT v0.2.0 同时运行原生求解器、Adaptive 和 Proof。Adaptive 针对当前 MPS 编写并执行算法，Proof 独立研究原模型的全局界或不可行性。Controller 用 MIPLIB Checker 检查候选解。只有 Baseline 自身的依据足够，或 VERIFT 正式核验通过，才会报告成功。
 
 > [!IMPORTANT]
-> 模型内容和工具输出可能进入远端模型上下文。`--network off` 限制工具访问公网并关闭网页搜索。Codex 仍需连接远端模型服务。两名 Agent 均可读取模型，Proof 还可只读访问 Adaptive 的工作区和经过过滤的活动记录。`baseline-only` 限制求解工具，两名 Agent 仍会运行。
+> 模型内容和工具输出可能进入远端模型上下文。`--network off` 限制工具访问公网并关闭网页搜索。Codex 仍需连接远端模型服务。两名 Agent 均可读取模型，Proof 还可只读访问 Adaptive 的工作区和经过过滤的活动记录。Observer 可只读查看两名 Agent 的工作区、公开研究活动和草稿回执。`baseline-only` 限制求解工具，两名 Agent 仍会运行。
+
+Observer 默认开启。即使 Adaptive 已结束，Proof 的研究、Lean 检查、正式提交和核验结果仍可触发汇报。默认在求解开始 7 秒后启动，两次模型汇报之间至少间隔 15 秒，60 秒无更新时触发心跳。可在 `[observer]` 调整间隔，或用 `--no-observer` 关闭。草稿通过与正式结案会分开显示。
 
 ## 开始使用
 

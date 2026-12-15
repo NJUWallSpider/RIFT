@@ -259,26 +259,7 @@ impl Adaptive {
                 ("delta", &params["delta"]),
             ] {
                 if let Some(text) = v.as_str() {
-                    entry[k] = json!(
-                        text.lines()
-                            .filter(|l| {
-                                let s = l.to_ascii_lowercase();
-                                ![
-                                    "authorization",
-                                    "bearer ",
-                                    "token",
-                                    "api_key",
-                                    "password",
-                                    "sk-",
-                                    "cookie",
-                                    "secret",
-                                ]
-                                .iter()
-                                .any(|k| s.contains(k))
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    );
+                    entry[k] = json!(super::public_text(text));
                 }
             }
             let mut file = fs::OpenOptions::new()

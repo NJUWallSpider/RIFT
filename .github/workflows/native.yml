@@ -122,6 +122,7 @@ jobs:
           "$RIFT_VERIFT_HOME/.venv/bin/python" -I -B scripts/check-verification.py \
             --rift "$RIFT_RELEASE/bin/rift" --verift tmp/VERIFT --out "$RUNNER_TEMP/verift-checks" --negative
           cargo test --locked -p rift --all-features --test runtime accepted_work_survives_both_agents_and_replays -- --ignored
+          cargo test --locked -p rift --bin rift real_observer_reads_session_logs_and_workspace -- --ignored --nocapture
       - name: Test packaged workers and checker
         run: |
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"

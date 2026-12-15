@@ -707,8 +707,29 @@ fn accepted_work_survives_both_agents_and_replays() {
         "{}",
         String::from_utf8_lossy(&prep.stderr)
     );
+    fs::write(
+        fixture.temp.path().join("config.toml"),
+        "[observer]
+start_delay_seconds=0
+min_interval_seconds=1
+max_interval_seconds=360
+",
+    )
+    .unwrap();
     let output = fixture
-        .solve("uncertain", 360., true, "json")
+        .rift()
+        .arg("solve")
+        .arg(&fixture.model)
+        .args([
+            "--no-tui",
+            "--format",
+            "json",
+            "--time-limit",
+            "360",
+            "--language",
+            "en",
+        ])
+        .env("RIFT_TEST_SCENARIO", "uncertain")
         .env("RIFT_TEST_CODEX_SCENARIO", "formal")
         .env("RIFT_TEST_SUBMISSION", &draft)
         .output()
@@ -747,7 +768,19 @@ fn accepted_work_survives_both_agents_and_replays() {
         journal.find("\"type\":\"proof_exited\"").unwrap()
             < journal.find("\"type\":\"proof_checked\"").unwrap()
     );
+    let reports = fs::read_to_string(root.join("observer/reports.jsonl")).unwrap();
+    assert!(
+        reports.contains("Proof draft activity after Adaptive finished."),
+        "{reports}"
+    );
+    assert!(reports.contains("passed VERIFT (KERNEL)"), "{reports}");
     let review = root.join("review");
+    assert!(!review.join("proof-agent").exists());
+    assert!(
+        !fs::read_to_string(review.join("events.jsonl"))
+            .unwrap()
+            .contains("Proof draft activity")
+    );
     let replay = |run: &Path| {
         fixture
             .rift()

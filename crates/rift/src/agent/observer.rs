@@ -16,12 +16,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::state::{EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot};
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, sync::watch};
 use tokio_util::sync::CancellationToken;
 
@@ -64,6 +59,7 @@ pub struct Observer {
     pub config: Arc<SolveConfig>,
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub events: ObserverSink,
+    pub proof_updates: watch::Receiver<crate::runtime::proof_updates::Updates>,
     pub clock: Clock,
     pub cancel: CancellationToken,
     pub resources: Arc<Resources>,
@@ -106,10 +102,14 @@ impl Observer {
         };
         let mut previous_snapshot = None::<SolveSnapshot>;
         let mut turn_index = 0_u64;
+        let mut proof_cursor = 0;
         let mut trigger = "initial";
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
         while self.running() {
+            // Capture stamps before reading. Work arriving while a report is
+            // being generated must remain eligible for the next turn.
+            let logs = LogStamps::read(&self.paths);
             let excerpts = match &conversation {
                 Some(active) => tokio::select! {
                     _ = self.cancel.cancelled() => break,
@@ -120,19 +120,17 @@ impl Observer {
             if !self.running() {
                 break;
             }
+            let proof_progress = self
+                .proof_updates
+                .borrow_and_update()
+                .since(&mut proof_cursor);
             let snapshot = self.snapshots.borrow().clone();
             let signature = Signature::from(&snapshot);
             let context = json!({
                 "language": language,
                 "trigger": trigger,
-                "readable_paths": {
-                    "status": self.paths.status(),
-                    "events": self.paths.root.join("events.jsonl"),
-                    "manifest": self.paths.root.join("manifest.json"),
-                    "baseline_log": self.paths.input.join("baseline.log"),
-                    "adaptive_workspace": self.paths.workspace,
-                    "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
-                },
+                "readable_paths": readable_paths(&self.paths),
+                "proof_progress": proof_progress,
                 "log_excerpts": excerpts,
                 "snapshot": snapshot,
                 "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
@@ -154,40 +152,64 @@ impl Observer {
                         if let Some(active) = conversation.take() {
                             active.stop().await;
                         }
-                        Some((summary(&snapshot, &language), "controller_summary"))
+                        Some((
+                            summary(&snapshot, &language, &proof_progress),
+                            "controller_summary",
+                        ))
                     }
                 }
             } else {
-                Some((summary(&snapshot, &language), "controller_summary"))
+                Some((
+                    summary(&snapshot, &language, &proof_progress),
+                    "controller_summary",
+                ))
             }
             .unzip();
             if !self.running() {
                 break;
             }
             if let (Some(text), Some(source)) = (text, source) {
-                let text: String = text
-                    .chars()
-                    .filter(|&ch| ch == '\n' || ch == '\t' || !ch.is_control())
-                    .collect();
-                let mut record = serde_json::to_vec(&json!({
-                    "elapsed_ms": self.clock.elapsed(), "source": source, "text": text,
-                }))?;
-                record.push(b'\n');
-                output.write_all(&record).await?;
-                output.flush().await?;
-                if !self.terminal && self.config.format == Format::Text {
-                    eprintln!("{text}");
-                }
-                self.events.report(text, source).await?;
+                self.publish(&mut output, text, source).await?;
             }
-            let Some(next_trigger) = self.wait_for_progress(signature, min, max).await? else {
+            let Some(next_trigger) = self.wait_for_progress(signature, logs, min, max).await?
+            else {
                 break;
             };
             trigger = next_trigger;
         }
+        // Verification can end a solve before the next model turn. Use
+        // only the frozen outcome and never delay it for a closing turn.
+        let final_text = verified_summary(&self.snapshots.borrow(), &language);
+        if let Some(text) = final_text {
+            self.publish(&mut output, text, "controller_summary")
+                .await?;
+        }
         if let Some(active) = conversation {
             active.stop().await;
         }
+        Ok(())
+    }
+
+    async fn publish(
+        &self,
+        output: &mut tokio::fs::File,
+        text: String,
+        source: &str,
+    ) -> Result<()> {
+        let text: String = text
+            .chars()
+            .filter(|&ch| ch == '\n' || ch == '\t' || !ch.is_control())
+            .collect();
+        let mut record = serde_json::to_vec(&json!({
+            "elapsed_ms": self.clock.elapsed(), "source": source, "text": text,
+        }))?;
+        record.push(b'\n');
+        output.write_all(&record).await?;
+        output.flush().await?;
+        if !self.terminal && self.config.format == Format::Text {
+            eprintln!("{text}");
+        }
+        self.events.report(text, source).await?;
         Ok(())
     }
 
@@ -200,31 +222,44 @@ impl Observer {
     async fn wait_for_progress(
         &mut self,
         previous: Signature,
+        logs: LogStamps,
         min: Duration,
         max: Duration,
     ) -> Result<Option<&'static str>> {
-        let started = Instant::now();
-        let min = tokio::time::sleep(min);
-        let max = tokio::time::sleep(max);
-        tokio::pin!(min, max);
-        let mut min_elapsed = false;
+        let mut poll =
+            tokio::time::interval_at(tokio::time::Instant::now() + min, Duration::from_secs(1));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let heartbeat = tokio::time::sleep(max);
+        tokio::pin!(heartbeat);
+        let mut ready = false;
         loop {
             if !self.running() {
                 return Ok(None);
             }
-            if min_elapsed && Signature::from(&*self.snapshots.borrow()) != previous {
-                return Ok(Some("progress"));
+            if ready {
+                if self.proof_updates.has_changed()? {
+                    return Ok(Some("proof_progress"));
+                }
+                if Signature::from(&*self.snapshots.borrow()) != previous {
+                    return Ok(Some("progress"));
+                }
             }
             tokio::select! {
                 _ = self.cancel.cancelled() => return Ok(None),
-                _ = &mut max => return Ok(Some("heartbeat")),
-                _ = &mut min, if !min_elapsed => {
-                    min_elapsed = true;
-                    if log_modified(&self.paths.adaptive.join("transcript.jsonl"), started)
-                        || log_modified(&self.paths.input.join("baseline.log"), started)
-                    {
+                _ = &mut heartbeat => return Ok(Some("heartbeat")),
+                _ = poll.tick() => {
+                    ready = true;
+                    let current = LogStamps::read(&self.paths);
+                    if current.proof != logs.proof || self.proof_updates.has_changed()? {
+                        return Ok(Some("proof_progress"));
+                    }
+                    if current != logs {
                         return Ok(Some("progress"));
                     }
+                }
+                changed = self.proof_updates.changed(), if ready => {
+                    changed?;
+                    return Ok(Some("proof_progress"));
                 }
                 changed = self.snapshots.changed() => changed?,
             }
@@ -361,15 +396,44 @@ fn observer_command(
     Ok(command)
 }
 
+fn readable_paths(paths: &SessionPaths) -> Value {
+    let mut result = json!({
+        "status": paths.status(),
+        "events": paths.root.join("events.jsonl"),
+        "manifest": paths.root.join("manifest.json"),
+        "baseline_log": paths.input.join("baseline.log"),
+        "adaptive_workspace": paths.workspace,
+        "adaptive_transcript": paths.adaptive.join("transcript.jsonl"),
+    });
+    if paths.proof_research().is_file() {
+        result["proof_workspace"] = json!(paths.proof_workspace());
+        result["proof_transcript"] = json!(paths.proof_research());
+        result["draft_receipts"] = json!(paths.draft_receipts());
+    }
+    result
+}
+
 async fn log_excerpts(client: &Client, paths: &SessionPaths) -> Value {
     let cwd = paths.observer.join("work");
     let baseline = paths.input.join("baseline.log");
     let adaptive = paths.adaptive.join("transcript.jsonl");
-    let (baseline, adaptive) = tokio::join!(
+    let proof = paths.proof_research();
+    let (baseline, adaptive, proof) = tokio::join!(
         read_log(client, &cwd, &baseline),
-        read_log(client, &cwd, &adaptive)
+        read_log(client, &cwd, &adaptive),
+        async {
+            if proof.is_file() {
+                Some(read_log(client, &cwd, &proof).await)
+            } else {
+                None
+            }
+        }
     );
-    json!({"baseline_log": baseline, "adaptive_transcript": adaptive})
+    let mut excerpts = json!({"baseline_log": baseline, "adaptive_transcript": adaptive});
+    if let Some(proof) = proof {
+        excerpts["proof_transcript"] = proof;
+    }
+    excerpts
 }
 
 async fn read_log(client: &Client, cwd: &Path, path: &Path) -> Value {
@@ -526,13 +590,29 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
     events
 }
 
-fn log_modified(path: &Path, since: Instant) -> bool {
-    let now = std::time::SystemTime::now();
-    path.metadata()
-        .and_then(|entry| entry.modified())
-        .ok()
-        .and_then(|stamp| now.duration_since(stamp).ok())
-        .is_some_and(|age| age <= since.elapsed())
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+#[derive(PartialEq)]
+struct LogStamps {
+    baseline: Stamp,
+    adaptive: Stamp,
+    proof: [Stamp; 2],
+}
+impl LogStamps {
+    fn read(paths: &SessionPaths) -> Self {
+        let stamp = |path: std::path::PathBuf| {
+            let metadata = path.symlink_metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len()))
+        };
+        Self {
+            baseline: stamp(paths.input.join("baseline.log")),
+            adaptive: stamp(paths.adaptive.join("transcript.jsonl")),
+            proof: [
+                stamp(paths.proof_research()),
+                stamp(paths.proof_workspace()),
+            ],
+        }
+    }
 }
 
 pub(crate) fn language(config: &str) -> String {
@@ -550,7 +630,32 @@ pub(crate) fn language(config: &str) -> String {
     }
 }
 
-fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
+fn verified_summary(snapshot: &SolveSnapshot, language: &str) -> Option<String> {
+    if snapshot.termination.as_ref()?.basis != rift_core::proof::Basis::Verift
+        || snapshot.proof.status != rift_core::proof::ProofStatus::Verified
+    {
+        return None;
+    }
+    let evidence = snapshot.proof.evidence.as_ref()?;
+    let id = evidence.attempt.goal;
+    let level = &evidence.level;
+    let zh = is_chinese(language);
+    let claim = match (&evidence.proved, zh) {
+        (None, true) => "原模型不可行".to_string(),
+        (None, false) => "infeasibility of the original model".to_string(),
+        (Some(bound), true) => format!("原模型的对偶界 {bound}"),
+        (Some(bound), false) => format!("a dual bound of {bound} for the original model"),
+    };
+    Some(if zh {
+        format!("目标 G{id} 的正式证明通过 VERIFT（{level}）核验，Controller 已据此确认{claim}。")
+    } else {
+        format!(
+            "The formal proof for G{id} passed VERIFT ({level}). The Controller confirmed {claim}."
+        )
+    })
+}
+
+fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> String {
     let primal = snapshot
         .effective
         .primal
@@ -560,11 +665,55 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
         .dual
         .map_or("—".into(), |d| d.value.get().to_string());
     let seconds = snapshot.elapsed_ms / 1_000;
-    if is_chinese(language) {
-        format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，对偶界 {dual}。")
+    let zh = is_chinese(language);
+    let mut text = if zh {
+        format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，当前对偶界 {dual}。")
     } else {
         format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
+    };
+    if let Some(goal) = &snapshot.proof.goal {
+        let id = goal.id;
+        text += &if zh {
+            format!(" 证明目标 G{id} 仍在处理。")
+        } else {
+            format!(" Proof goal G{id} is active.")
+        };
     }
+    for event in updates.iter().rev() {
+        let (cn, en) = match event["type"].as_str() {
+            Some("proof_submitted") => (
+                "正式证明已提交核验。",
+                "A formal proof was submitted for verification.",
+            ),
+            Some("proof_checked") if event["verified"] == true => (
+                "本次提交通过核验，结案以 Controller 裁决为准。",
+                "This attempt passed verification. The Controller determines the outcome.",
+            ),
+            Some("proof_checked") => (
+                "本次提交未通过核验。",
+                "This attempt did not pass verification.",
+            ),
+            Some("proof_goal_invalidated") => (
+                "反例使先前证明目标失效。",
+                "A witness invalidated the previous goal.",
+            ),
+            Some("draft") => match event["status"].as_str() {
+                Some("preparing") => ("正在检查证明草稿。", "A draft check is running."),
+                Some("unverified" | "rejected") => {
+                    ("本次草稿检查未通过。", "A draft check did not pass.")
+                }
+                _ => (
+                    "草稿检查已完成，仍需正式提交核验。",
+                    "A draft check completed. Formal submission is separate.",
+                ),
+            },
+            _ => continue,
+        };
+        text.push(' ');
+        text += if zh { cn } else { en };
+        break;
+    }
+    text
 }
 
 pub fn freeze_prompt(paths: &SessionPaths, language_setting: &str) -> Result<String> {
@@ -605,6 +754,17 @@ fn filesystem_access(
     ] {
         access.insert(string(path)?, "read");
     }
+    // Never grant the proof-agent root, which also holds a mailbox,
+    // local VERIFT state, prompts and the complete RPC transcript.
+    if paths.proof_research().is_file() {
+        for path in [
+            paths.proof_workspace(),
+            paths.proof_research(),
+            paths.draft_receipts(),
+        ] {
+            access.insert(string(&path)?, "read");
+        }
+    }
     for file in ["events.jsonl", "manifest.json", "config.toml"] {
         access.insert(string(&paths.root.join(file))?, "read");
     }
@@ -629,6 +789,47 @@ mod tests {
     use super::*;
     use rift_core::SessionId;
 
+    #[test]
+    fn proof_log_alone_changes_the_progress_stamp() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
+        paths.proof_paths()?;
+        let before = LogStamps::read(&paths);
+        std::fs::write(paths.proof_research(), "Lean checked a lemma")?;
+        let after = LogStamps::read(&paths);
+        assert_ne!(before.proof, after.proof);
+        assert_eq!(before.adaptive, after.adaptive);
+        assert_eq!(before.baseline, after.baseline);
+        assert!(after == LogStamps::read(&paths));
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_distinguishes_drafts_and_failed_attempts_from_success() -> Result<()> {
+        use rift_core::{
+            ModelId,
+            bounds::{Finite, ObjectiveSense},
+            controller::Controller,
+            state::ControllerConfig,
+        };
+        let controller = Controller::new(
+            SessionId(uuid::Uuid::new_v4()),
+            ControllerConfig {
+                model_id: ModelId::of(b"fixture"),
+                objective_sense: ObjectiveSense::Minimize,
+                relative_gap_limit: Finite::ZERO,
+                time_limit_ms: 5000,
+            },
+        )?;
+        let snapshot = controller.snapshot();
+        let draft = json!({"type":"draft","status":"accepted","theorem_hit":true});
+        let checked = json!({"type":"proof_checked","verified":false});
+        assert!(summary(snapshot, "zh", &[draft]).contains("仍需正式提交"));
+        assert!(summary(snapshot, "en", &[checked]).contains("did not pass"));
+        assert!(verified_summary(snapshot, "zh").is_none());
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires the pinned real Codex binary and OS sandbox support"]
     async fn real_observer_reads_session_logs_and_workspace() -> Result<()> {
@@ -639,6 +840,25 @@ mod tests {
         std::fs::create_dir_all(&cwd)?;
         let baseline = paths.input.join("baseline.log");
         let workspace = paths.workspace.join("progress.txt");
+        let proof = paths.proof_paths()?;
+        let lean = proof.workspace.join("Solution.lean");
+        let receipt = paths.draft_receipts().join("D1.json");
+        std::fs::write(&lean, "import Generated.Spec")?;
+        std::fs::write(&receipt, "public draft")?;
+        std::fs::write(paths.proof_research(), "Proof fixture")?;
+        let forbidden = [
+            proof.root.join("draft-state/key"),
+            proof.root.join("reports/message"),
+            proof.root.join("transcript.jsonl"),
+            paths.root.join("private-state/issuer"),
+            paths.root.join("proof/A1/policy.json"),
+        ];
+        for file in &forbidden {
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(file, "internal fixture")?;
+        }
+        let link = proof.workspace.join("hidden");
+        std::os::unix::fs::symlink(&forbidden[0], &link)?;
         std::fs::write(&baseline, "Baseline fixture\n")?;
         std::fs::write(
             paths.adaptive.join("transcript.jsonl"),
@@ -661,6 +881,36 @@ mod tests {
         client.initialize().await?;
         let excerpts = log_excerpts(&client, &paths).await;
         let workspace = read_log(&client, &cwd, &workspace).await;
+        assert_eq!(
+            excerpts["proof_transcript"]["text"], "Proof fixture",
+            "{excerpts}"
+        );
+        assert_eq!(
+            read_log(&client, &cwd, &lean).await["text"],
+            "import Generated.Spec"
+        );
+        assert_eq!(
+            read_log(&client, &cwd, &receipt).await["text"],
+            "public draft"
+        );
+        for file in forbidden.iter().chain([&link]) {
+            let result = read_log(&client, &cwd, file).await;
+            assert!(
+                result["exit_code"].as_i64().is_some_and(|code| code != 0),
+                "{file:?} {result}"
+            );
+        }
+        let write = client
+            .request(
+                "command/exec",
+                json!({
+                    "command":["/bin/sh","-c",r#"echo modified >> "$1""#,"probe",lean],
+                    "cwd":cwd,"permissionProfile":PROFILE,"timeoutMs":3000
+                }),
+            )
+            .await?;
+        assert_ne!(write["exitCode"], 0, "{write}");
+        assert_eq!(std::fs::read_to_string(&lean)?, "import Generated.Spec");
         let denied = read_log(&client, &cwd, &private).await;
         client.stop().await?;
         assert_eq!(
@@ -688,6 +938,8 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let id = SessionId(uuid::Uuid::new_v4());
         let paths = SessionPaths::create(temp.path(), id, false)?;
+        assert!(readable_paths(&paths).get("proof_workspace").is_none());
+        let proof = paths.proof_paths()?;
         let codex_home = temp.path().join("codex-home");
         let work = paths.observer.join("work");
         #[cfg(target_os = "linux")]
@@ -705,7 +957,11 @@ mod tests {
             access.values().all(|mode| *mode != "write"),
             "observer sandbox must never grant write access: {access:?}"
         );
+        assert!(!access.contains_key(proof.root.to_str().unwrap()));
         for readable in [
+            &paths.proof_research(),
+            &paths.draft_receipts(),
+            proof.workspace.as_path(),
             paths.input.as_path(),
             paths.baseline.as_path(),
             paths.adaptive.as_path(),

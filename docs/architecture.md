@@ -40,7 +40,7 @@ The Controller maintains one live progress view. It tests native sufficiency ind
 
 ## Observer and terminal UI
 
-Observer reads solving progress and reports it to the user. The Controller owns the mathematical state and termination decisions. The TUI displays both tracks, the active bounds, the gap, convergence history, and major events. JSON and JSON Lines provide the same result provenance for automation.
+Observer follows Baseline, Adaptive and Proof. Its sandbox can read the Proof workspace, filtered research log and published draft receipts. The raw Proof transcript, local state, IPC mailbox and host verification state remain outside those grants. A separate in-memory feed carries up to 32 recent proof updates per report and marks skipped entries. Formal events remain in the Controller journal. Draft events include cache hits and solver time when available. They carry no decision authority. Observer can continue reporting while accepted checks run after the agents exit. The Controller owns the mathematical state and termination decisions. The TUI displays both tracks, the active bounds, the gap, convergence history, and major events. JSON and JSON Lines provide the same result provenance for automation.
 
 ## Repository map
 
