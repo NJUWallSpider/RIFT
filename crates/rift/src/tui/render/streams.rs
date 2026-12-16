@@ -14,7 +14,13 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 /// Draws bottom-anchored lines with the app's scroll offset (rows up from the end).
-fn scrolled(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lines: Vec<Line<'_>>, wrap: bool) {
+pub(super) fn scrolled(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    cx: &Ctx<'_>,
+    lines: Vec<Line<'_>>,
+    wrap: bool,
+) {
     if area.height == 0 {
         return;
     }
@@ -346,16 +352,17 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         )
     });
     super::section(frame, area, cx, cx.t("Observer", "观察员"), note);
+    let inset = if area.height < 8 { 1 } else { 2 };
     let body = Rect::new(
         area.x + 1,
-        area.y + 2,
+        area.y + inset,
         area.width.saturating_sub(2),
-        area.height.saturating_sub(2),
+        area.height.saturating_sub(inset),
     );
     if reports.is_empty() {
         let text = cx.t(
-            "The observer reports once the run has been going for a few seconds. It summarises what both lanes are doing, including the agent's commands and their results.",
-            "求解持续几秒后，观察员开始汇报，总结两条路线的进展，包括 Agent 执行的命令及其结果。",
+            "Waiting for the first summary of solver progress and proof checks…",
+            "等待观察员首次汇报求解与证明进展…",
         );
         frame.render_widget(
             Paragraph::new(Line::styled(text, cx.faint())).wrap(Wrap { trim: true }),
@@ -394,7 +401,7 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 }
 
 /// Wraps at spaces for Latin text and at any character for CJK, by display width.
-fn word_wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn word_wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     // Tokens: runs of non-space narrow characters, single spaces, or single wide characters.
     let mut tokens: Vec<String> = Vec::new();

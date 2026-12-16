@@ -161,11 +161,16 @@ impl Proof {
                 if params["threadId"].as_str().is_some_and(|t| t != tid) {
                     continue;
                 }
-                if let Some(log) = &mut research
+                if (research.is_some() || params["item"]["type"] == "agentMessage")
                     && let Some(row) = research_entry(&msg.method, params)
                 {
                     use std::io::Write;
-                    if writeln!(log, "{row}").is_err() {
+                    self.sink
+                        .proof_updates
+                        .research(self.sink.clock.elapsed(), &row);
+                    if let Some(log) = &mut research
+                        && writeln!(log, "{row}").is_err()
+                    {
                         research = None;
                     }
                 }

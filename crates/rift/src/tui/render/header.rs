@@ -32,6 +32,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         Span::styled(info.model.clone(), cx.fg().add_modifier(Modifier::BOLD)),
         Span::styled(format!("  {sense}"), cx.muted()),
     ];
+    let model_width = left.len();
     if area.width >= 110 {
         left.push(Span::styled("    ", cx.faint()));
         left.push(Span::styled(info.baseline.clone(), Style::new().fg(p.old)));
@@ -44,8 +45,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             .unwrap_or_else(|| "Codex".into());
         left.push(Span::styled(agent, Style::new().fg(p.rift)));
     }
-    frame.render_widget(Paragraph::new(Line::from(left)), row);
-
     let (status, color) = status(cx);
     let spent = cx.spent();
     let limit = info.time_limit_ms.max(1);
@@ -63,11 +62,29 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             cx.fg(),
         ),
     ];
-    right.extend(bar(filled, bar_width, p.muted, p.hairline));
-    right.push(Span::raw(" "));
-    if area.width >= 64 {
-        frame.render_widget(Paragraph::new(Line::from(right).right_aligned()), row);
+    if area.width >= 90 {
+        right.extend(bar(filled, bar_width, p.muted, p.hairline));
+    } else if area.width < 64 {
+        right.truncate(2);
     }
+    right.push(Span::raw(" "));
+    let right = Line::from(right);
+    let available = area.width.saturating_sub(right.width() as u16 + 1);
+    // Preserve the run state even with a long model name or a narrow window.
+    if left.iter().map(Span::width).sum::<usize>() > available as usize {
+        left.truncate(model_width);
+        if left.iter().map(Span::width).sum::<usize>() > available as usize {
+            left.pop();
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(left)),
+        Rect {
+            width: available,
+            ..row
+        },
+    );
+    frame.render_widget(Paragraph::new(right.right_aligned()), row);
 
     let second = Rect::new(area.x, area.y + 1, area.width, 1);
     let mut detail = vec![Span::styled("    ", cx.faint())];
@@ -116,9 +133,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             info.threads,
             cx.t("cores per lane", "核/路线")
         ));
-        if cx.state.proof.goal.is_some() {
-            parts.push(cx.t("Proof pending", "证明尚未通过").into());
-        }
         if cx.state.pending_verifications > 0 {
             parts.push(format!(
                 "{} {}",

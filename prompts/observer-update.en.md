@@ -1,6 +1,6 @@
 # Observer · Trigger for This Report
 
-Use the new events and previous reports to explain the most important development or bottleneck. When `trigger` is `proof_progress`, give priority to changes in Proof.
+Use the new events and previous reports to explain the most important development or bottleneck. Read Proof's public statements in `proof_messages` before commands and drafts. If Proof questions Adaptive's argument (`proof_review` is a hint), name Adaptive in the first sentence and identify the specific omission, assumption or calculation and its impact. Explain why the old method falls short and what the new one must rule out. Correct any earlier overstatement. A gap in the argument alone does not refute the conclusion. Use only supported details.
 
 ```json
 {{observer_json}}

@@ -90,10 +90,10 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let rows = [
         (
-            "1 – 4",
+            "1 – 5",
             cx.t(
-                "Overview, Observer, Baseline, Timeline",
-                "总览、观察员、基线、时间线",
+                "Overview, Observer, Baseline, Timeline, Proof",
+                "总览、观察员、基线、时间线、证明",
             ),
         ),
         ("Tab", cx.t("Next view", "下一个视图")),

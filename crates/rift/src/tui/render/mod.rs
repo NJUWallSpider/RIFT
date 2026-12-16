@@ -1,11 +1,11 @@
 //! Drawing. The screen is organised around the rift between the native solver lane
 //! (the old paradigm) and the agent lane (the new one).
 
-mod chart;
 pub mod format;
 mod header;
 mod lanes;
 mod overlay;
+mod proof;
 mod rift;
 mod streams;
 
@@ -96,6 +96,7 @@ pub fn draw(
             View::Baseline => streams::baseline(frame, body, &cx),
             View::Observer => streams::observer(frame, body, &cx),
             View::Timeline => streams::timeline(frame, body, &cx, true),
+            View::Proof => proof::draw(frame, body, &cx, true),
         }
     }
     footer_bar(frame, footer, &cx);
@@ -105,65 +106,74 @@ pub fn draw(
 }
 
 fn overview(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let wide = area.width >= 120;
-    let medium = area.width >= 80;
-    let gauge_height = if area.height >= 26 { 5 } else { 4 };
+    let wide = area.width >= 110;
+    let medium = area.width >= 80 && area.height >= 23;
     let lane_height = if medium { 6 } else { 2 };
-    let [gauge, _, lanes_area, _, rest] = Layout::vertical([
-        Constraint::Length(gauge_height),
+    let [bounds, _, lanes_area, _, rest] = Layout::vertical([
+        Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(lane_height),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    rift::draw(frame, gauge, cx);
-    rule(frame, area_row(area, gauge.bottom()), cx);
+    rift::draw(frame, bounds, cx);
+    rule(frame, area_row(area, bounds.bottom()), cx);
     if medium {
         lanes::cards(frame, lanes_area, cx);
     } else {
         lanes::compact(frame, lanes_area, cx);
     }
     rule(frame, area_row(area, lanes_area.bottom()), cx);
-    // The lower band is split between the observer's narrative and the record
-    // (chart + timeline). The observer gets the larger share: it explains what
-    // the numbers above cannot.
     let observer = cx.app.info.observer;
     if wide {
         let [left, _, right] = Layout::horizontal([
-            Constraint::Percentage(55),
+            Constraint::Percentage(53),
             Constraint::Length(2),
             Constraint::Fill(1),
         ])
         .areas(rest);
         if observer {
             streams::observer_panel(frame, left, cx);
+            let height = if right.height < 8 {
+                right.height
+            } else {
+                (right.height / 2 + 1).min(10)
+            };
+            let [progress, timeline] =
+                Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(right);
+            proof::draw(frame, progress, cx, false);
+            streams::timeline(frame, timeline, cx, false);
         } else {
-            chart::draw(frame, left, cx);
+            proof::draw(frame, left, cx, false);
+            streams::timeline(frame, right, cx, false);
         }
-        let chart_height = if observer && right.height >= 20 {
-            right.height * 2 / 5
+    } else {
+        let h = rest.height;
+        let proof_height = if h < 8 {
+            h
+        } else if observer {
+            (h / 3 + 2).clamp(4, 8)
         } else {
-            0
+            (h / 2).min(10)
         };
-        let [chart_area, timeline] =
-            Layout::vertical([Constraint::Length(chart_height), Constraint::Fill(1)]).areas(right);
-        if chart_height > 0 {
-            chart::draw(frame, chart_area, cx);
-        }
-        streams::timeline(frame, timeline, cx, false);
-    } else if observer {
-        let [panel, timeline] =
-            Layout::vertical([Constraint::Percentage(60), Constraint::Fill(1)]).areas(rest);
+        let remaining = h - proof_height;
+        let observer_height = if !observer {
+            0
+        } else if remaining < 8 {
+            remaining
+        } else {
+            remaining * 3 / 5
+        };
+        let [progress, panel, timeline] = Layout::vertical([
+            Constraint::Length(proof_height),
+            Constraint::Length(observer_height),
+            Constraint::Fill(1),
+        ])
+        .areas(rest);
+        proof::draw(frame, progress, cx, false);
         streams::observer_panel(frame, panel, cx);
         streams::timeline(frame, timeline, cx, false);
-    } else if medium && rest.height >= 14 {
-        let [chart_area, timeline] =
-            Layout::vertical([Constraint::Percentage(50), Constraint::Fill(1)]).areas(rest);
-        chart::draw(frame, chart_area, cx);
-        streams::timeline(frame, timeline, cx, false);
-    } else {
-        streams::timeline(frame, rest, cx, false);
     }
 }
 
@@ -201,7 +211,7 @@ pub fn section(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, title: &str, not
         ])),
         row,
     );
-    let title_width = spaced(title).chars().count() as u16 + 3;
+    let title_width = unicode_width::UnicodeWidthStr::width(spaced(title).as_str()) as u16 + 3;
     if note.width() as u16 + title_width <= area.width {
         frame.render_widget(Paragraph::new(note.right_aligned()), row);
     }
@@ -222,7 +232,12 @@ pub fn spaced(text: &str) -> String {
 }
 
 fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let names = cx.app.lang.views();
+    let compact = area.width < 60;
+    let names = if compact && cx.app.lang == super::text::Lang::En {
+        ["Main", "Obs", "Base", "Log", "Proof"]
+    } else {
+        cx.app.lang.views()
+    };
     let mut spans = vec![Span::raw(" ")];
     for (index, (view, name)) in View::ALL.iter().zip(names).enumerate() {
         let active = *view == cx.app.view;
@@ -235,7 +250,11 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             },
         ));
         spans.push(Span::styled(
-            format!(" {name}  "),
+            if compact {
+                format!(" {name} ")
+            } else {
+                format!(" {name}  ")
+            },
             if active {
                 Style::new()
                     .fg(cx.p.foreground)

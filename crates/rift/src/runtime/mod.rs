@@ -143,6 +143,7 @@ pub async fn solve(
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sink, mut inbox) = EventSink::channel(clock, 64);
+    let tui_proof = history.as_ref().map(|_| sink.proof_updates.subscribe());
     let proof_updates = config
         .settings
         .observer
@@ -282,12 +283,13 @@ pub async fn solve(
     // The display is not part of the solve: it outlives it until the user closes it.
     let close_display = CancellationToken::new();
     let _close_display = close_display.clone().drop_guard();
-    let display = history.map(|history| {
+    let display = history.zip(tui_proof).map(|(history, proof_updates)| {
         let live = crate::tui::Live {
             paths: paths.clone(),
             config: Arc::clone(&config),
             snapshots: view.clone(),
             history,
+            proof_updates,
             clock,
             stop: close_display.clone(),
             request_cancel: requested_cancel.clone(),

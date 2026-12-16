@@ -95,14 +95,16 @@ pub enum View {
     Observer,
     Baseline,
     Timeline,
+    Proof,
 }
 
 impl View {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Overview,
         Self::Observer,
         Self::Baseline,
         Self::Timeline,
+        Self::Proof,
     ];
 
     fn index(self) -> usize {
@@ -168,6 +170,7 @@ pub struct App {
     pub follow: bool,
     pub help: bool,
     pub feeds: Feeds,
+    pub proof: super::proof::ProofFeed,
 }
 
 impl App {
@@ -196,6 +199,7 @@ impl App {
             follow: true,
             help: false,
             feeds: Feeds::new(lang, paths),
+            proof: Default::default(),
         }
     }
 
@@ -218,7 +222,7 @@ impl App {
             KeyCode::BackTab => {
                 self.select(View::ALL[(self.view.index() + View::ALL.len() - 1) % View::ALL.len()])
             }
-            KeyCode::Char(c @ '1'..='4') => self.select(View::ALL[c as usize - '1' as usize]),
+            KeyCode::Char(c @ '1'..='5') => self.select(View::ALL[c as usize - '1' as usize]),
             KeyCode::Esc if self.help => self.help = false,
             KeyCode::Esc => self.select(View::Overview),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_by(-1),

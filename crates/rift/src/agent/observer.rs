@@ -9,6 +9,7 @@ use crate::{
     config::SolveConfig,
     runtime::{
         Clock, ObserverSink,
+        proof_updates::ProofMessage,
         resources::{Resources, Role},
     },
     session::SessionPaths,
@@ -103,6 +104,7 @@ impl Observer {
         let mut previous_snapshot = None::<SolveSnapshot>;
         let mut turn_index = 0_u64;
         let mut proof_cursor = 0;
+        let mut message_cursor = 0;
         let mut trigger = "initial";
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
@@ -120,15 +122,21 @@ impl Observer {
             if !self.running() {
                 break;
             }
-            let proof_progress = self
-                .proof_updates
-                .borrow_and_update()
-                .since(&mut proof_cursor);
+            let mut next_cursor = message_cursor;
+            let (proof_progress, proof_messages) = {
+                let updates = self.proof_updates.borrow_and_update();
+                (
+                    updates.since(&mut proof_cursor),
+                    updates.messages_since(&mut next_cursor),
+                )
+            };
+            let review = proof_messages.iter().rev().find(|m| m.questions_adaptive());
             let snapshot = self.snapshots.borrow().clone();
             let signature = Signature::from(&snapshot);
             let context = json!({
                 "language": language,
-                "trigger": trigger,
+                "trigger": if review.is_some() { "proof_review" } else { trigger },
+                "proof_messages": proof_messages,
                 "readable_paths": readable_paths(&self.paths),
                 "proof_progress": proof_progress,
                 "log_excerpts": excerpts,
@@ -143,7 +151,7 @@ impl Observer {
             };
             turn_index += 1;
             previous_snapshot = Some(snapshot.clone());
-            let (text, source) = if let Some(active) = &mut conversation {
+            let report = if let Some(active) = &mut conversation {
                 match self.summarize(active, prompt).await {
                     Ok(Some(text)) => Some((text, "observer")),
                     Ok(None) => None,
@@ -163,19 +171,33 @@ impl Observer {
                     summary(&snapshot, &language, &proof_progress),
                     "controller_summary",
                 ))
-            }
-            .unzip();
+            };
             if !self.running() {
                 break;
             }
-            if let (Some(text), Some(source)) = (text, source) {
+            if let Some((text, source)) = prioritize_review(report, review, &language) {
                 self.publish(&mut output, text, source).await?;
             }
+            message_cursor = next_cursor;
             let Some(next_trigger) = self.wait_for_progress(signature, logs, min, max).await?
             else {
                 break;
             };
             trigger = next_trigger;
+        }
+        // A correction can arrive during generation or the minimum interval.
+        // Preserve its attribution even if the solve ends before another turn.
+        let pending = self
+            .proof_updates
+            .borrow()
+            .messages_since(&mut message_cursor);
+        if let Some(message) = pending.iter().rev().find(|m| m.questions_adaptive()) {
+            self.publish(
+                &mut output,
+                review_summary(message, &language),
+                "proof_message",
+            )
+            .await?;
         }
         // Verification can end a solve before the next model turn. Use
         // only the frozen outcome and never delay it for a closing turn.
@@ -634,6 +656,38 @@ pub(crate) fn language(config: &str) -> String {
     }
 }
 
+fn prioritize_review(
+    report: Option<(String, &'static str)>,
+    review: Option<&ProofMessage>,
+    language: &str,
+) -> Option<(String, &'static str)> {
+    if let Some(message) = review
+        && !matches!(&report, Some((text, "observer")) if ProofMessage::mentions_review(text))
+    {
+        return Some((review_summary(message, language), "proof_message"));
+    }
+    report
+}
+
+fn review_summary(message: &ProofMessage, language: &str) -> String {
+    // Quote only the already filtered, completed public message. Don't infer
+    // that a flaw in an argument is a counterexample to its conclusion.
+    let text = message
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let quote: String = text.chars().take(360).collect();
+    let end = if quote.len() < text.len() { "…" } else { "" };
+    if is_chinese(language) {
+        format!("Proof 报告「{quote}{end}」这一步需要补证，尚不能据此否定原结论。")
+    } else {
+        format!(
+            "Proof reports “{quote}{end}” This step needs further justification. The concern alone does not refute the conclusion."
+        )
+    }
+}
+
 fn proof_subject(zh: bool, goal: Option<u64>) -> String {
     match (zh, goal) {
         (true, Some(id)) => format!("目标 G{id} 的正式证明"),
@@ -826,6 +880,43 @@ fn filesystem_access(
 mod tests {
     use super::*;
     use rift_core::SessionId;
+
+    #[test]
+    fn a_missed_correction_is_reported_and_attributed_without_refuting_the_bound() {
+        let message = ProofMessage {
+            elapsed_ms: 130_000,
+            text: "Adaptive 漏掉了工期为 1 的矩形 16。原面积计算不成立，需要检查剩余两种延迟组合。"
+                .into(),
+        };
+        assert!(message.questions_adaptive());
+        for report in [
+            None,
+            Some(("正在编译 Lean。".into(), "observer")),
+            Some(("Adaptive 的候选下界仍待核验。".into(), "observer")),
+            Some(("仍在求解。".into(), "controller_summary")),
+        ] {
+            let (text, source) = prioritize_review(report, Some(&message), "zh").unwrap();
+            assert_eq!(source, "proof_message");
+            for detail in [
+                "Proof",
+                "Adaptive",
+                "矩形 16",
+                "两种延迟组合",
+                "尚不能据此否定原结论",
+            ] {
+                assert!(text.contains(detail));
+            }
+        }
+        let explanation = Some((
+            "Adaptive 漏算了矩形 16，需要重新检查延迟组合。".into(),
+            "observer",
+        ));
+        assert_eq!(
+            prioritize_review(explanation.clone(), Some(&message), "zh"),
+            explanation
+        );
+        assert!(prioritize_review(None, None, "zh").is_none());
+    }
 
     #[test]
     fn proof_log_alone_changes_the_progress_stamp() -> Result<()> {

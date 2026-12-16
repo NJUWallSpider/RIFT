@@ -1,4 +1,4 @@
-//! Lossy, read-only progress for Observer. Nothing on this path can
+//! Lossy, read-only progress for Observer and the TUI. Nothing on this path can
 //! acknowledge an attempt, change a decision or backpressure the workers.
 use rift_core::{controller::Effect, event::Event};
 use serde_json::{Value, json};
@@ -6,11 +6,79 @@ use std::collections::{BTreeSet, VecDeque};
 use tokio::sync::watch;
 
 const LIMIT: usize = 32;
+const MESSAGE_LIMIT: usize = 8;
+
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct ProofMessage {
+    pub elapsed_ms: u64,
+    pub text: String,
+}
+
+impl ProofMessage {
+    /// A hint for highlighting explicit corrections. All messages, including
+    /// unfamiliar phrasings, reach Observer. This never changes a claim.
+    pub fn questions_adaptive(&self) -> bool {
+        Self::mentions_review(&self.text)
+    }
+
+    pub fn mentions_review(text: &str) -> bool {
+        let s = text.to_ascii_lowercase();
+        s.contains("adaptive")
+            && [
+                "漏掉",
+                "漏了",
+                "漏算",
+                "漏计",
+                "未计入",
+                "未包含",
+                "遗漏",
+                "忽略了",
+                "算错",
+                "有误",
+                "推导错误",
+                "计算错误",
+                "未考虑",
+                "没有考虑",
+                "不充分",
+                "不成立",
+                "有漏洞",
+                "有缺口",
+                "有问题",
+                "不足以",
+                "不能推出",
+                "无法推出",
+                "未覆盖",
+                "missed ",
+                "misses ",
+                "missing ",
+                "overlooks ",
+                "omits ",
+                "overlooked ",
+                "left out ",
+                "failed to account for",
+                "does not hold",
+                "omitted ",
+                "incorrect",
+                "is invalid",
+                "is flawed",
+                "gap in ",
+                "does not imply",
+                "does not cover",
+                "is insufficient",
+            ]
+            .iter()
+            .any(|phrase| s.contains(phrase))
+    }
+}
 
 #[derive(Default)]
 pub struct Updates {
     count: u64,
     recent: VecDeque<Value>,
+    // An explanation of a change of plan must survive bursts of draft checks
+    // and long tool outputs in the file-based research log.
+    message_count: u64,
+    messages: VecDeque<ProofMessage>,
     // Keep only the IDs of Controller-issued goals beyond the lossy window.
     // Independent attempts have private journal keys in the same numeric space.
     issued: BTreeSet<u64>,
@@ -19,6 +87,16 @@ pub struct Updates {
 impl Updates {
     pub fn issued_id(&self, id: u64) -> Option<u64> {
         self.issued.get(&id).copied()
+    }
+
+    pub(crate) fn messages_since(&self, cursor: &mut u64) -> Vec<ProofMessage> {
+        let pending = self.message_count.saturating_sub(*cursor) as usize;
+        *cursor = self.message_count;
+        self.messages
+            .iter()
+            .skip(self.messages.len().saturating_sub(pending))
+            .cloned()
+            .collect()
     }
 
     pub fn since(&self, cursor: &mut u64) -> Vec<Value> {
@@ -57,6 +135,34 @@ impl Publisher {
                 updates.recent.pop_front();
             }
             updates.recent.push_back(update);
+        });
+    }
+
+    /// Accept only completed messages from the public research projection.
+    /// Do not forward tool output, partial deltas or private RPC fields.
+    pub(crate) fn research(&self, elapsed_ms: u64, row: &Value) {
+        if self.0.receiver_count() == 0
+            || row["type"] != "item/completed"
+            || row["kind"] != "agentMessage"
+        {
+            return;
+        }
+        let Some(text) = row["text"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        self.0.send_modify(|updates| {
+            updates.message_count += 1;
+            if updates.messages.len() == MESSAGE_LIMIT {
+                updates.messages.pop_front();
+            }
+            updates.messages.push_back(ProofMessage {
+                elapsed_ms,
+                text: text.to_owned(),
+            });
         });
     }
 
@@ -142,6 +248,45 @@ impl Publisher {
 mod tests {
     use super::*;
     use rift_core::{ArtifactId, ClaimId, proof::Attempt};
+
+    #[test]
+    fn completed_notes_survive_tool_and_draft_bursts_for_both_readers() {
+        let feed = Publisher::default();
+        let mut observer = feed.subscribe();
+        let mut ui = feed.subscribe();
+        for (method, kind) in [
+            ("item/started", "agentMessage"),
+            ("item/completed", "reasoning"),
+            ("item/completed", "commandExecution"),
+        ] {
+            feed.research(1, &json!({"type":method,"kind":kind,"text":"private"}));
+        }
+        assert!(!observer.has_changed().unwrap());
+        feed.research(42, &json!({"type":"item/completed","kind":"agentMessage","text":"Adaptive overlooked rectangle 16.","extra":"private"}));
+        assert!(observer.has_changed().unwrap());
+        for i in 0..LIMIT + 2 {
+            feed.research(44,&json!({"type":"item/completed","kind":"commandExecution","aggregatedOutput":"a".repeat(4096)}));
+            feed.draft(
+                45 + i as u64,
+                &json!({"operation":"check_lean","status":"checked"}),
+            );
+        }
+        for reader in [&mut ui, &mut observer] {
+            let mut cursor = 0;
+            let batch = reader.borrow_and_update().messages_since(&mut cursor);
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].elapsed_ms, 42);
+            assert!(batch[0].questions_adaptive());
+            assert!(!json!(batch).to_string().contains("private"));
+            assert!(reader.borrow().messages_since(&mut cursor).is_empty());
+        }
+        for i in 0..MESSAGE_LIMIT + 2 {
+            feed.research(i as u64,&json!({"type":"item/completed","kind":"agentMessage","text":"Checking Adaptive's idea."}));
+        }
+        let recent = observer.borrow().messages_since(&mut 0);
+        assert_eq!(recent.len(), MESSAGE_LIMIT);
+        assert!(!recent.iter().any(ProofMessage::questions_adaptive));
+    }
 
     #[test]
     fn only_accepted_submissions_and_results_reach_observer_without_feedback() {

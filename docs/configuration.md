@@ -109,11 +109,13 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows the primal and dual bounds, the current gap, each solving track, progress over time, and key events. Observer starts after `start_delay_seconds` (default 7). New activity in the Proof research log, draft checks, formal attempts and changes to a proof goal can trigger a report independently of Baseline and Adaptive. Updates are grouped during `min_interval_seconds` (default 15) between turns. An idle session triggers a heartbeat after `max_interval_seconds` (default 60). Inference takes additional time. If a verified proof ends the solve while Observer is active, RIFT records the Controller's decision directly without waiting for the next model turn. Reports are saved in `observer/reports.jsonl`. After a solve finishes, the TUI keeps the final state on screen.
+In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows the primal and dual bounds, the current gap, both solving tracks, Proof progress, and key events. Press `5` to review public Proof messages, Lean checks, reused solver facts, and formal verification separately. This view remains available with `--no-observer` and refreshes independently of Observer reports.
+
+Observer starts after `start_delay_seconds` (default 7). New activity in the Proof research log, draft checks, formal attempts and changes to a proof goal can trigger a report independently of Baseline and Adaptive. When Proof identifies a gap in Adaptive's argument, Observer prioritizes the specific mistake and why the proof strategy needs to change. Updates are grouped during `min_interval_seconds` (default 15) between turns. An idle session triggers a heartbeat after `max_interval_seconds` (default 60). Inference takes additional time. If a verified proof ends the solve while Observer is active, RIFT records the Controller's decision directly without waiting for the next model turn. Reports are saved in `observer/reports.jsonl`. After a solve finishes, the TUI keeps the final state on screen.
 
 | Key | Action |
 | --- | --- |
-| `1`–`4` or Tab | Browse the overview, Observer reports, Baseline log, and timeline. |
+| `1`–`5` or Tab | Browse the overview, Observer reports, Baseline log, timeline, and Proof history. |
 | Esc | Return to the overview. |
 | ↑ / ↓, Page Up / Page Down, Home / End, `f` | Browse output or toggle following the latest entry. |
 | `t` or `?` | Toggle the theme or show help, respectively. |

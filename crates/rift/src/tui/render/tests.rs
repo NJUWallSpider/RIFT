@@ -128,6 +128,70 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn proof_notes_and_checks_are_visible_without_observer() -> anyhow::Result<()> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use serde_json::json;
+    let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps", "--no-observer"])?;
+    let config = Settings::default().resolve(args.solve)?;
+    let temp = tempfile::tempdir()?;
+    let paths = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
+    let mut app = App::new(&paths, &config, Mode::Dark);
+    app.lang = Lang::Zh;
+    let (mut state, _) = scenario(&mut app);
+    let feed = crate::runtime::proof_updates::Publisher::default();
+    let mut reader = feed.subscribe();
+    feed.research(
+        130_000,
+        &json!({"type":"item/completed", "kind":"agentMessage",
+            "text":"Adaptive 漏算了矩形 16，需重新枚举。"}),
+    );
+    feed.draft(
+        132_000,
+        &json!({"operation":"prefetch","status":"resolved","fact_hits":5}),
+    );
+    feed.draft(133_000, &json!({"operation":"verify","status":"accepted"}));
+    assert!(app.proof.poll(&mut reader, app.lang, state.objective_sense));
+    assert!(!app.proof.poll(&mut reader, app.lang, state.objective_sense));
+    for (width, height) in [(76, 24), (100, 32), (160, 45)] {
+        let (overview, _) = screen(&app, &state, width, height);
+        for text in ["Proof", "矩形 16", "草稿核验", "5 证明"] {
+            assert!(overview.contains(text), "{overview}");
+        }
+        assert!(!overview.contains("正式核验通过"));
+    }
+    state.effective.gap = rift_core::bounds::Gap::Finite(Finite::ZERO);
+    state.effective.dual.as_mut().unwrap().trust = rift_core::claim::TrustLevel::AgentReported;
+    let (overview, _) = screen(&app, &state, 76, 24);
+    assert!(overview.contains("0 %  候选") && !overview.contains("0 %  ✓"));
+    app.key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+    assert_eq!(app.view, View::Proof);
+    let (log, _) = screen(&app, &state, 100, 32);
+    assert!(
+        log.contains("论证复核") && log.contains("复用 5 条求解事实"),
+        "{log}"
+    );
+    state.proof.goal = Some(rift_core::proof::ProofGoal {
+        session_id: state.session_id,
+        policy_id: None,
+        id: 1,
+        model_id: state.model_id,
+        issued_seq: rift_core::EventId(116),
+        trigger: rift_core::ClaimId(102),
+        anchor: None,
+        requested: Some("14708529/10000".into()),
+    });
+    assert!(
+        screen(&app, &state, 76, 24)
+            .0
+            .contains("G1 · 目标值 ≥ 1470.8529")
+    );
+    state.objective_sense = ObjectiveSense::Maximize;
+    state.proof.goal.as_mut().unwrap().requested = Some("1/3".into());
+    assert!(screen(&app, &state, 76, 24).0.contains("G1 · 目标值 ≤ 1/3"));
+    Ok(())
+}
+
 /// Builds a mid-run snapshot: both lanes improving, the agent holding the incumbent.
 pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     use rift_core::{

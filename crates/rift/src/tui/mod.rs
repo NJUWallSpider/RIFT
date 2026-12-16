@@ -1,5 +1,6 @@
 mod app;
 mod feed;
+mod proof;
 mod render;
 pub(crate) mod setup;
 mod text;
@@ -34,13 +35,14 @@ pub struct Live {
     pub config: Arc<SolveConfig>,
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub history: Arc<History>,
+    pub proof_updates: watch::Receiver<crate::runtime::proof_updates::Updates>,
     pub clock: Clock,
     /// Closes the display without a key press, e.g. when the solve fails.
     pub stop: CancellationToken,
     pub request_cancel: CancellationToken,
 }
 
-pub fn run(live: Live) -> Result<()> {
+pub fn run(mut live: Live) -> Result<()> {
     let mode = theme::Mode::resolve(live.config.settings.ui.theme);
     let mut screen = Screen::enter()?;
     let mut app = app::App::new(&live.paths, &live.config, mode);
@@ -58,6 +60,9 @@ pub fn run(live: Live) -> Result<()> {
         dirty |= Some(snapshot.last_event) != last_event || elapsed / 1_000 != last_clock;
         if last_draw.elapsed() >= refresh {
             dirty |= app.poll()?;
+            dirty |= app
+                .proof
+                .poll(&mut live.proof_updates, app.lang, snapshot.objective_sense);
             if dirty {
                 let points = live.history.points();
                 screen
