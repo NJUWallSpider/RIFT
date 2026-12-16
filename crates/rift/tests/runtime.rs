@@ -673,6 +673,16 @@ fn observer_skips_silent_turns_without_falling_back_to_controller_summary() {
 #[test]
 #[ignore = "requires rift setup and RIFT_VERIFT_HOME"]
 fn accepted_work_survives_both_agents_and_replays() {
+    formal_submission(false);
+}
+
+#[test]
+#[ignore = "requires rift setup and RIFT_VERIFT_HOME"]
+fn concurrent_draft_and_submission_compile_once() {
+    formal_submission(true);
+}
+
+fn formal_submission(concurrent: bool) {
     let fixture = Fixture::new();
     let home = PathBuf::from(std::env::var_os("RIFT_VERIFT_HOME").unwrap());
     let deps = rift_core::dependencies::root()
@@ -727,11 +737,15 @@ max_interval_seconds=360
             "--time-limit",
             "360",
             "--language",
-            "en",
+            if concurrent { "zh" } else { "en" },
         ])
         .env("RIFT_TEST_SCENARIO", "uncertain")
         .env("RIFT_TEST_CODEX_SCENARIO", "formal")
         .env("RIFT_TEST_SUBMISSION", &draft)
+        .env(
+            "RIFT_TEST_CONCURRENT_SUBMIT",
+            if concurrent { "1" } else { "0" },
+        )
         .output()
         .unwrap();
     let root = fixture.root();
@@ -762,6 +776,29 @@ max_interval_seconds=360
     assert_eq!(deps["theorem_hit"], true);
     assert_eq!(deps["fact_hits"], 1);
     assert_eq!(deps["solver_run_us"], 0);
+    if concurrent {
+        let read_receipt = |dir: &str| -> serde_json::Value {
+            let first = fs::read_dir(root.join(dir))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let path = if dir == "drafts" {
+                first.path().join("managed")
+            } else {
+                first.path()
+            };
+            serde_json::from_slice(&fs::read(path.join("receipt.json")).unwrap()).unwrap()
+        };
+        let draft = read_receipt("drafts");
+        let formal = read_receipt("proof");
+        assert_eq!(draft["status"], "accepted");
+        assert_eq!(draft["cache_hit"], false);
+        assert_eq!(formal["proof_id"], draft["proof_id"]);
+        assert_eq!(formal["metrics"]["compile_us"], 0);
+        assert_eq!(formal["metrics"]["compare_us"], 0);
+        return;
+    }
     let journal = fs::read_to_string(root.join("events.jsonl")).unwrap();
     assert_eq!(journal.matches("\"type\":\"bound_reported\"").count(), 1);
     assert!(

@@ -639,7 +639,23 @@ fn submit_formal(env: &toml::Table) -> Result<()> {
     let status = invoke(&["status", "--json"])?;
     ensure!(status["goal"]["id"] == 1, "missing proof goal {status}");
     let path = std::env::var("RIFT_TEST_SUBMISSION")?;
-    let verify = command(Path::new("verift"), env)
+    let submit = || -> Result<()> {
+        let reply = invoke(&[
+            "submit",
+            "--goal",
+            "G1",
+            "--case",
+            &format!("{path}/case"),
+            "--proof",
+            &format!("{path}/proof"),
+        ])?;
+        ensure!(
+            reply["attempt_id"].is_string(),
+            "missing verification attempt"
+        );
+        Ok(())
+    };
+    let mut verify = command(Path::new("verift"), env)
         .args([
             "--json",
             "verify",
@@ -650,7 +666,31 @@ fn submit_formal(env: &toml::Table) -> Result<()> {
             "--out",
             "verified.json",
         ])
-        .output()?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let concurrent = std::env::var("RIFT_TEST_CONCURRENT_SUBMIT").as_deref() == Ok("1");
+    if concurrent {
+        let limit = Instant::now() + Duration::from_secs(30);
+        loop {
+            let status = invoke(&["status", "--json"])?;
+            if let Some(id) = status["attempts"][0].as_str() {
+                let draft = invoke(&["result", "--attempt", id])?;
+                ensure!(
+                    draft["operation"] == "verify" && draft["status"] == "preparing",
+                    "draft already finished: {draft}"
+                );
+                submit()?;
+                break;
+            }
+            ensure!(
+                Instant::now() < limit && verify.try_wait()?.is_none(),
+                "no active draft"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let verify = verify.wait_with_output()?;
     ensure!(
         verify.status.success(),
         "delegation failed: {} {}",
@@ -662,22 +702,12 @@ fn submit_formal(env: &toml::Table) -> Result<()> {
         result["rift_draft"].is_string() && result["cache_hit"] == false,
         "not a cold managed draft"
     );
-    ensure!(
-        invoke(&["status", "--json"])?["goal"]["id"] == 1,
-        "draft wrongly closed goal"
-    );
-    let reply = invoke(&[
-        "submit",
-        "--goal",
-        "G1",
-        "--case",
-        &format!("{path}/case"),
-        "--proof",
-        &format!("{path}/proof"),
-    ])?;
-    ensure!(
-        reply["attempt_id"].is_string(),
-        "missing verification attempt"
-    );
+    if !concurrent {
+        ensure!(
+            invoke(&["status", "--json"])?["goal"]["id"] == 1,
+            "draft wrongly closed goal"
+        );
+        submit()?;
+    }
     Ok(())
 }

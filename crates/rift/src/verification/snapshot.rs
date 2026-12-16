@@ -114,8 +114,7 @@ pub fn pack_inputs(case: &Path, proof: Option<&Path>) -> Result<(File, u64, Arti
 pub fn unpack(input: File, root: &Path, id: ArtifactId) -> Result<()> {
     unpack_inputs(input, root, id, true)
 }
-
-pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, with_proof: bool) -> Result<()> {
+pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, proof: bool) -> Result<()> {
     let size = input.metadata()?.len();
     ensure!(size <= MAX && size > 0, "invalid snapshot size");
     input.rewind()?;
@@ -139,7 +138,7 @@ pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, with_proof: b
         input.read_exact(&mut name)?;
         let name = String::from_utf8(name)?;
         ensure!(
-            allowed(&name) && files.insert(name.clone()),
+            allowed(&name) && (proof || name.starts_with("case/")) && files.insert(name.clone()),
             "invalid or duplicate entry"
         );
         let path = root.join(name);
@@ -153,7 +152,7 @@ pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, with_proof: b
         file.sync_all()?;
     }
     ensure!(
-        files.contains("case/case.json") && (!with_proof || files.contains("proof/Solution.lean")),
+        files.contains("case/case.json") && (!proof || files.contains("proof/Solution.lean")),
         "missing case or proof"
     );
     Ok(())

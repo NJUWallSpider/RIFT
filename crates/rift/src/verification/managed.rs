@@ -1,8 +1,11 @@
-//! A managed draft is a full VERIFT check with zero decision authority.
+//! Managed Lean checks and verification have no decision authority.
 //! The caller can narrow policy, never replace pins, libraries or state.
 use super::{Engine, Job, read, receipt};
 use anyhow::{Context, Result, bail, ensure};
-use rift_core::{exact::rational, protocol::DraftScope};
+use rift_core::{
+    exact::rational,
+    protocol::{DraftScope, ManagedOperation},
+};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -28,7 +31,7 @@ fn restrict(scope: &DraftScope, approved: &Value, reuse: &str) -> Result<()> {
         "unapproved reuse mode"
     );
     let solvers = p["solvers"].as_array().context("expected solver list")?;
-    ensure!(solvers.len() <= 2, "too many solver authorizations");
+    ensure!(solvers.len() <= 3, "too many solver authorizations");
     for s in solvers {
         ensure!(
             s.as_object().is_some_and(|o| o.len() == 3)
@@ -50,6 +53,7 @@ impl Engine {
         &self,
         mut job: Job,
         path: &Path,
+        operation: ManagedOperation,
         scope: &DraftScope,
         public: &Path,
     ) -> Result<Value> {
@@ -78,6 +82,81 @@ impl Engine {
         restrict(scope, &approved, &self.settings.reuse)?;
         crate::session::write_json(&policy, &scope.policy)?;
         let mut cmd = self.verift(&dir)?;
+        if operation == ManagedOperation::Prefetch {
+            let options = scope
+                .prefetch
+                .as_ref()
+                .context("missing prefetch options")?;
+            ensure!(
+                (1..=self.resources.threads).contains(&options.workers)
+                    && (1..=86400).contains(&options.seconds),
+                "prefetch exceeds host limits"
+            );
+            ensure!(
+                (1..=64).contains(&options.facts.len())
+                    && options.facts.iter().all(|n| !n.is_empty()
+                        && n.len() <= 128
+                        && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')),
+                "invalid fact slots"
+            );
+            cmd.args(["--reuse", &scope.reuse, "solve", "--case"])
+                .arg(path.join("case/case.json"))
+                .arg("--workers")
+                .arg(options.workers.to_string())
+                .arg("--time-limit")
+                .arg(options.seconds.to_string())
+                .arg("--facts")
+                .arg(options.facts.join(","));
+            let outcome = self.execute(cmd, &dir, "prefetch").await;
+            let report = read(&dir.join("prefetch.log"))?;
+            ensure!(
+                report.get("receipt_id").is_none() && report.get("bundle").is_none(),
+                "unexpected prefetch output"
+            );
+            if !matches!(report["status"].as_str(), Some("rejected" | "unverified")) {
+                outcome?;
+                ensure!(
+                    report["status"] == "resolved"
+                        && report["format"] == "verift-solve-v3"
+                        && report["statement_id"].is_string()
+                        && report["snapshot_id"].is_string()
+                        && report["uses"]
+                            .as_array()
+                            .is_some_and(|uses| uses.len() == options.facts.len()),
+                    "invalid fact response"
+                );
+                check_builds(&approved, &report)?;
+            }
+            let mut summary = json!({"status":report["status"],"draft":true,"fact_hits":report["fact_hits"],
+                "fact_count":options.facts.len(),"code":report["code"],
+                "solver_run_us":report["metrics"]["solver_run_us"]});
+            summary["digest"] = project(public, &job.attempt.id, report)?;
+            return Ok(summary);
+        }
+        if operation == ManagedOperation::CheckLean {
+            cmd.args(["check-case", "--case"])
+                .arg(path.join("case/case.json"))
+                .arg("--proof-dir")
+                .arg(path.join("proof"));
+            let outcome = self.execute(cmd, &dir, "check-lean").await;
+            let report = read(&dir.join("check-lean.log"))?;
+            if report["status"] != "rejected" {
+                outcome?;
+            }
+            ensure!(
+                matches!(report["status"].as_str(), Some("checked" | "rejected"))
+                    && report["toolchain_id"] == self.doctor["kernel"]["toolchain_id"]
+                    && report["statement_id"].is_string()
+                    && report["network"] == false
+                    && report.get("receipt_id").is_none()
+                    && report.get("bundle").is_none(),
+                "invalid Lean editor response: {}",
+                report["detail"]
+            );
+            let mut summary = json!({"status":report["status"],"draft":true});
+            summary["digest"] = project(public, &job.attempt.id, report)?;
+            return Ok(summary);
+        }
         cmd.args(["--reuse", &scope.reuse, "verify", "--case"])
             .arg(path.join("case/case.json"))
             .arg("--proof-dir")
@@ -94,37 +173,46 @@ impl Engine {
         }
         receipt::validate(&dir, &job, &self.doctor["kernel"]["toolchain_id"], false)?;
         ensure!(report["evidence_reuse"] == scope.reuse, "wrong draft reuse");
-        for fact in report["uses"].as_array().context("missing fact list")? {
-            if fact["method"] != "exact_checked" {
-                ensure!(
-                    approved["solvers"]
-                        .as_array()
-                        .context("invalid server policy")?
-                        .iter()
-                        .any(|s| s["backend"] == fact["solver"]
-                            && s["contract"] == fact["contract"]
-                            && s["build"] == fact["build_id"]),
-                    "wrong installed solver"
-                );
-            }
-        }
+        check_builds(&approved, &report)?;
         // Large receipts are returned through the read-only projection. The
         // author reconstructs its replay bundle from its own frozen snapshot.
         report
             .as_object_mut()
             .context("invalid report")?
             .remove("bundle");
-        report["rift_draft"] = json!(job.attempt.id);
-        let bytes = serde_json::to_vec(&report)?;
-        ensure!(bytes.len() <= 16 << 20, "oversized receipt");
-        fs::create_dir_all(public)?;
-        crate::session::write_json(&public.join(format!("{}.json", job.attempt.id)), &report)?;
-        Ok(
-            json!({"status":"accepted","draft":true,"receipt_id":report["receipt_id"],
-            "digest":super::digest(&bytes),"theorem_hit":report["cache_hit"],
-            "fact_hits":report["fact_hits"],"solver_run_us":report["metrics"]["solver_run_us"]}),
-        )
+        let mut summary = json!({"status":"accepted","draft":true,"receipt_id":report["receipt_id"],
+            "theorem_hit":report["cache_hit"],"fact_hits":report["fact_hits"],
+            "solver_run_us":report["metrics"]["solver_run_us"]});
+        summary["digest"] = project(public, &job.attempt.id, report)?;
+        Ok(summary)
     }
+}
+
+fn check_builds(approved: &Value, report: &Value) -> Result<()> {
+    for fact in report["uses"].as_array().context("missing fact list")? {
+        if fact["method"] != "exact_checked" {
+            ensure!(
+                approved["solvers"]
+                    .as_array()
+                    .context("invalid server policy")?
+                    .iter()
+                    .any(|s| s["backend"] == fact["solver"]
+                        && s["contract"] == fact["contract"]
+                        && s["build"] == fact["build_id"]),
+                "wrong installed solver"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn project(public: &Path, id: &str, mut report: Value) -> Result<Value> {
+    report["rift_draft"] = json!(id);
+    let bytes = serde_json::to_vec(&report)?;
+    ensure!(bytes.len() <= 16 << 20, "oversized worker response");
+    fs::create_dir_all(public)?;
+    crate::session::write_json(&public.join(format!("{id}.json")), &report)?;
+    Ok(json!(super::digest(&bytes)))
 }
 
 #[cfg(test)]
@@ -138,6 +226,7 @@ mod tests {
             expected: Value::Null,
             policy: approved.clone(),
             reuse: "authorized".into(),
+            prefetch: None,
         };
         s.policy["native"] = json!(false);
         s.policy["solvers"][0]["build"] = json!("installed");

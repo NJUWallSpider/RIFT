@@ -11,15 +11,22 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use rift_core::{
-    ClaimId,
+    ArtifactId, ClaimId,
     claim::ClaimDisposition,
     event::Event,
     proof::Attempt,
-    protocol::{PROTOCOL_VERSION, ProofCommand as Op, ReportOperation, ReportRequest},
+    protocol::{
+        ManagedOperation, PROTOCOL_VERSION, ProofCommand as Op, ReportOperation, ReportRequest,
+    },
     state::SolveSnapshot,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt},
     net::UnixStream,
@@ -48,22 +55,15 @@ enum Action {
     },
     /// Private transport for the authoring copy of VERIFT.
     #[command(hide = true)]
-    ManagedVerify {
-        #[arg(long)]
-        case: PathBuf,
-        #[arg(long)]
-        proof: PathBuf,
-        #[arg(long)]
-        scope: String,
-    },
-    /// Prepare an independent draft, optionally resolving its facts or checking Lean.
-    Draft {
+    Managed {
+        #[arg(value_parser = parse_operation)]
+        operation: ManagedOperation,
         #[arg(long)]
         case: PathBuf,
         #[arg(long)]
         proof: Option<PathBuf>,
         #[arg(long)]
-        solve: bool,
+        scope: String,
     },
     Submit {
         #[arg(long)]
@@ -88,6 +88,15 @@ enum Action {
         command: crate::broker::Action,
     },
 }
+fn parse_operation(s: &str) -> Result<ManagedOperation, String> {
+    match s {
+        "prefetch" => Ok(ManagedOperation::Prefetch),
+        "check-lean" => Ok(ManagedOperation::CheckLean),
+        "verify" => Ok(ManagedOperation::Verify),
+        _ => Err("unsupported VERIFT operation".into()),
+    }
+}
+
 pub async fn client() -> Result<()> {
     let (command, body) = match Cli::parse().command {
         Action::Broker { command } => return crate::broker::client(command).await,
@@ -104,14 +113,22 @@ pub async fn client() -> Result<()> {
                 Some((file, bytes)),
             )
         }
-        Action::ManagedVerify { case, proof, scope } => {
-            let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
-            let command = Op::Draft {
+        Action::Managed {
+            operation,
+            case,
+            proof,
+            scope,
+        } => {
+            ensure!(
+                proof.is_none() == (operation == ManagedOperation::Prefetch),
+                "invalid proof input for operation"
+            );
+            let (file, bytes, digest) = snapshot::pack_inputs(&case, proof.as_deref())?;
+            let command = Op::Managed {
                 bytes,
                 digest,
-                solve: false,
-                check: true,
-                managed: Some(serde_json::from_str(&scope)?),
+                operation,
+                scope: serde_json::from_str(&scope)?,
             };
             let request = report::request(ReportOperation::Proof { command })?;
             let reply: Value =
@@ -136,7 +153,7 @@ pub async fn client() -> Result<()> {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     continue;
                 }
-                if response["status"] == "accepted" {
+                if response["digest"].is_string() {
                     let root = PathBuf::from(
                         std::env::var_os("RIFT_DRAFT_RECEIPTS").context("no draft projection")?,
                     );
@@ -153,19 +170,6 @@ pub async fn client() -> Result<()> {
                 }
                 return Ok(());
             }
-        }
-        Action::Draft { case, proof, solve } => {
-            let (file, bytes, digest) = snapshot::pack_inputs(&case, proof.as_deref())?;
-            (
-                Op::Draft {
-                    bytes,
-                    digest,
-                    solve,
-                    check: proof.is_some(),
-                    managed: None,
-                },
-                Some((tokio::fs::File::from_std(file), bytes)),
-            )
         }
         Action::Submit { goal, case, proof } => {
             let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
@@ -191,12 +195,29 @@ pub async fn client() -> Result<()> {
 
 #[derive(Default)]
 struct Index {
-    replies: BTreeMap<String, Value>,
     accepted: BTreeMap<String, (String, Value)>,
     attempts: BTreeMap<String, Value>,
+    verifying: HashMap<ArtifactId, Weak<Mutex<()>>>,
     workers: JoinSet<()>,
 }
 impl Index {
+    // VERIFT's child releases its proof lock before the supervisor publishes
+    // the checked theorem. Keep identical submissions ordered through that
+    // publication. Each caller still gets its own policy, binding and receipt.
+    fn verification_lock(&mut self, digest: ArtifactId, reuse: &str) -> Arc<Mutex<()>> {
+        if reuse == "off" {
+            return Arc::default();
+        }
+        self.verifying.retain(|_, lock| lock.strong_count() > 0);
+        let slot = self.verifying.entry(digest).or_default();
+        if let Some(lock) = slot.upgrade() {
+            return lock;
+        }
+        let lock = Arc::default();
+        *slot = Arc::downgrade(&lock);
+        lock
+    }
+
     fn retry(&self, id: &str, fingerprint: &str) -> Result<Option<Value>> {
         let Some((previous, reply)) = self.accepted.get(id) else {
             return Ok(None);
@@ -335,48 +356,49 @@ impl Service {
                     .insert(req.request_id, (fingerprint, reply.clone()));
                 Ok(reply)
             }
-            Op::Draft {
+            Op::Managed {
                 bytes,
                 digest,
-                solve,
-                check,
-                managed,
+                operation,
+                scope,
             } => {
-                ensure!(
-                    managed.is_none() || (check && !solve),
-                    "invalid verify request"
-                );
                 let file = tokio::time::timeout(
                     crate::ipc::CONNECTION_TIMEOUT,
                     receive_snapshot(socket, bytes),
                 )
                 .await??;
                 let mut index = self.index.lock().await;
-                let key = if let Some(scope) = &managed {
-                    format!(
-                        "managed:{}:{digest}:{}",
-                        req.request_id,
-                        crate::verification::digest(&serde_json::to_vec(scope)?)
-                    )
-                } else {
-                    format!("draft:{digest}:{solve}:{check}")
-                };
-                if let Some(r) = index.replies.get(&key) {
-                    return Ok(r.clone());
+                let fingerprint = format!(
+                    "managed:{operation:?}:{digest}:{}",
+                    crate::verification::digest(&serde_json::to_vec(&scope)?)
+                );
+                if let Some(reply) = index.retry(&req.request_id, &fingerprint)? {
+                    return Ok(reply);
                 }
                 let id = format!("D{}", uuid::Uuid::new_v4().simple());
                 let path = self.paths.root.join("drafts").join(&id);
                 std::fs::create_dir_all(path.parent().unwrap())?;
                 let destination = path.clone();
+                ensure!(
+                    scope.prefetch.is_some() == (operation == ManagedOperation::Prefetch),
+                    "inconsistent solver request"
+                );
                 tokio::task::spawn_blocking(move || {
-                    snapshot::unpack_inputs(file, &destination, digest, check)
+                    snapshot::unpack_inputs(
+                        file,
+                        &destination,
+                        digest,
+                        operation != ManagedOperation::Prefetch,
+                    )
                 })
                 .await??;
-                let reply = json!({"attempt_id":id,"status":"preparing","draft":true});
+                let reply = json!({"attempt_id":id,"status":"preparing","draft":true,"operation":operation});
                 self.sink
                     .proof_updates
                     .draft(self.sink.clock.elapsed(), &reply);
-                index.replies.insert(key, reply.clone());
+                index
+                    .accepted
+                    .insert(req.request_id, (fingerprint, reply.clone()));
                 index.attempts.insert(id.clone(), reply.clone());
                 let server = self.clone();
                 let job = Job {
@@ -390,25 +412,31 @@ impl Service {
                         snapshot: digest,
                     },
                 };
+                let lock = (operation == ManagedOperation::Verify)
+                    .then(|| index.verification_lock(digest, &scope.reuse));
                 while index.workers.try_join_next().is_some() {}
                 index.workers.spawn(async move {
-                    let result = match managed {
-                        Some(scope) => {
-                            server
-                                .engine
-                                .managed_draft(job, &path, &scope, &server.paths.draft_receipts())
-                                .await
-                        }
-                        None => server.engine.draft(job, &path, solve, check).await,
+                    let guard = match lock {
+                        Some(lock) => Some(lock.lock_owned().await),
+                        None => None,
                     };
+                    let result = server
+                        .engine
+                        .managed_draft(
+                            job,
+                            &path,
+                            operation,
+                            &scope,
+                            &server.paths.draft_receipts(),
+                        )
+                        .await;
+                    drop(guard);
                     let mut outcome = result.unwrap_or_else(|e| {
                         json!({
                             "status":"unverified","draft":true,"diagnostic":format!("{e:#}")
                         })
                     });
-                    if outcome.to_string().len() > 50000 {
-                        outcome["uses"] = Value::Null;
-                    }
+                    outcome["operation"] = json!(operation);
                     outcome["attempt_id"] = json!(id);
                     server
                         .sink
@@ -473,12 +501,17 @@ impl Service {
                     requested: active.requested,
                     attempt: attempt.clone(),
                 };
+                let lock = index.verification_lock(digest, &self.engine.settings.reuse);
                 while index.workers.try_join_next().is_some() {}
                 index.workers.spawn(async move{
                     let mut watch=server.view.clone();
                     let mut runner=JoinSet::new();
                     let host=server.clone();
-                    runner.spawn(async move{host.engine.verify(&job,&host.paths.root,Mode::Verify(&path)).await});
+                    runner.spawn(async move {
+                        // Waiting is cancellable when this particular goal closes.
+                        let _guard = lock.lock().await;
+                        host.engine.verify(&job,&host.paths.root,Mode::Verify(&path)).await
+                    });
                     let outcome=tokio::select!{
                         r=runner.join_next()=>r.unwrap().map_err(anyhow::Error::from).and_then(|r|r),
                         _=watch.wait_for(|s|s.proof.goal.as_ref().is_none_or(|g|g.id!=goal))=>Err(anyhow::anyhow!("goal invalidated")),

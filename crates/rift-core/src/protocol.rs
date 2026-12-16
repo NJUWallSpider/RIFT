@@ -84,6 +84,14 @@ pub enum WorkerStatus {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedOperation {
+    Prefetch,
+    CheckLean,
+    Verify,
+}
+
 /// Untrusted restrictions on a draft. The server supplies the model,
 /// installation, issuer, allowed contracts, build identities and storage.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -92,18 +100,27 @@ pub struct DraftScope {
     pub expected: serde_json::Value,
     pub policy: serde_json::Value,
     pub reuse: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<Prefetch>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prefetch {
+    pub facts: Vec<String>,
+    pub workers: u32,
+    pub seconds: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ProofCommand {
     Status,
-    Draft {
+    Managed {
         bytes: u64,
         digest: crate::ArtifactId,
-        solve: bool,
-        check: bool,
-        managed: Option<Box<DraftScope>>,
+        operation: ManagedOperation,
+        scope: Box<DraftScope>,
     },
     Events {
         after: u64,
