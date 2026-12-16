@@ -754,13 +754,10 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
     for event in updates.iter().rev() {
         let (cn, en) = match event["type"].as_str() {
             Some("verification_progress") => {
-                let stage = crate::runtime::proof_updates::verification_stage(
-                    event["stage"].as_str().unwrap_or_default(),
-                    zh,
-                );
+                let stage = crate::runtime::proof_updates::verification_stage(event, zh);
                 let secs = event["verification_ms"].as_u64().unwrap_or_default() / 1000;
                 text += &if zh {
-                    format!(" VERIFT 核验已用 {secs} 秒，当前阶段为{stage}。")
+                    format!(" VERIFT 核验已用 {secs} 秒，{stage}。")
                 } else {
                     format!(" VERIFT · {stage} · {secs} s elapsed.")
                 };

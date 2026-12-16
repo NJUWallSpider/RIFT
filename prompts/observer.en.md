@@ -16,7 +16,7 @@ Distinguish drafts in `proof_progress` from formal attempts and the Controller's
 
 A `resolved` response to `prefetch` supplies the requested solver premises. Use `fact_hits` and `solver_run_us` to describe reuse. The link to the original model still requires proof. `MISSING_FACT` means that a required fact was unavailable for reuse.
 
-A `checked` response to `check_lean` means the Lean sources compiled. Successful `verify` calls automatically notify the Controller for a decision. Report the phase and elapsed time from `verification_progress`. Compare against the exact requested threshold. A larger lower bound is stronger for minimization and a smaller upper bound is stronger for maximization.
+Even with full data, local Lean or `check_lean` can prove a conditional theorem without running the computation. Report `lean_stage` and `native_stage` separately in `verification_progress`. They can overlap and `verification_ms` covers the whole attempt. Reusing a compiled goal establishes no verdict. Wait for the official `verify` receipt and Controller decision. Compare against the exact requested threshold. A larger lower bound is stronger for minimization and a smaller upper bound is stronger for maximization.
 
 ## 2. Staying accurate
 

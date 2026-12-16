@@ -28,7 +28,7 @@ pub struct Control {
 }
 struct State {
     last_poll: Instant,
-    stage: String,
+    phases: crate::runtime::proof_updates::Phases,
     paused: bool,
     last_update: Instant,
 }
@@ -42,7 +42,7 @@ impl Control {
             sink,
             state: Mutex::new(State {
                 last_poll: start,
-                stage: "queued".into(),
+                phases: Default::default(),
                 paused: false,
                 last_update: start,
             }),
@@ -56,8 +56,10 @@ impl Control {
         if poll {
             state.last_poll = Instant::now()
         }
-        json!({"attempt_id":self.id,"operation":"verify","status":"verifying","stage":state.stage,"paused":state.paused,
-            "elapsed_ms":self.start.elapsed().as_millis()})
+        let mut row = json!({"attempt_id":self.id,"operation":"verify","status":"verifying","paused":state.paused,
+            "elapsed_ms":self.start.elapsed().as_millis()});
+        state.phases.project(&mut row);
+        row
     }
     pub fn switch(&self, pause: bool) {
         self.pause.send_replace(pause);
@@ -91,16 +93,16 @@ impl Control {
         match stage {
             "paused" => state.paused = true,
             "resumed" => state.paused = false,
-            "pinning" | "challenge" | "solution" | "kernel" | "native_compile" | "native_run"
-            | "solving" | "proving" | "finalizing" => state.stage = stage.into(),
             "" => {}
+            _ if state.phases.update(stage) => {}
             _ => return,
         }
         state.last_update = Instant::now();
         self.sink.proof_updates.verification(
             self.sink.clock.elapsed(),
             &self.id,
-            if state.paused { "paused" } else { &state.stage },
+            &state.phases,
+            state.paused,
             self.start.elapsed().as_millis() as u64,
         );
     }

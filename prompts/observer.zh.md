@@ -16,7 +16,7 @@ Proof 可以在正式命题发布前开始研究。关注它正在证明的性�
 
 `prefetch` 返回 `resolved` 表示已取得所选辅助问题的求解事实。结合 `fact_hits` 和 `solver_run_us` 说明复用了多少已有计算。仅凭这些结果不能断言原模型的界已证明。`MISSING_FACT` 表示尚未命中所需事实，不能据此否定命题。
 
-宿主返回的 `check_lean` 结果为 `checked` 时，只能说明这份 Lean 源码通过编译。`verify` 通过会自动通知 Controller 裁决。根据 `verification_progress` 说明实际核验阶段和已用时间。比较目标时，最小化问题的下界越大越强，最大化问题的上界越小越强。以正式目标的精确数值为准。
+本地 Lean 或 `check_lean` 编译通过时，即使用了完整数据，也可能只是在计算前提成立的条件下证明了结论。仅凭编译成功不能宣称已执行枚举。按 `verification_progress` 中的 `lean_stage` 和 `native_stage` 分别说明进展，两者可以并行，`verification_ms` 是本次核验总用时。复用目标规格不代表证明通过。以 `verify` 的正式回执和 Controller 裁决为准。比较目标时，最小化问题的下界越大越强，最大化问题的上界越小越强。以正式目标的精确数值为准。
 
 ## 2. 如何保持准确
 

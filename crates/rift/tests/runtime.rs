@@ -722,7 +722,31 @@ fn independent_snowy_proof_and_replay() {
         case["claim"]["bound"].as_str()
     );
     assert_eq!(journal.matches("\"proof_checked\"").count(), 1);
-    assert!(solved.proof.evidence.is_some());
+    let evidence = solved.proof.evidence.as_ref().unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join(&evidence.receipt)).unwrap()).unwrap();
+    let metrics = &report["metrics"];
+    let elapsed = |name: &str| metrics[name].as_u64().unwrap() as f64 / 1e6;
+    let offered = journal
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["type"] == "proof_offered")
+        .unwrap();
+    let start = offered["elapsed_ms"].as_u64().unwrap() as f64 / 1000.;
+    eprintln!(
+        "Verification to decision {:.3}s, reuse {}, stages {}, parallel {}, Lean {:.3}s, Native {:.3}s, checks {:.3}s",
+        solved.elapsed_seconds - start,
+        report["reuse"],
+        report["validation"]["stages"],
+        metrics["parallel"],
+        elapsed("proof_us"),
+        elapsed("native_us"),
+        elapsed("checks_us")
+    );
+    if metrics["parallel"] == true {
+        assert!(elapsed("checks_us") < elapsed("proof_us") + elapsed("native_us"));
+        assert_eq!(report["cache_hit"], false);
+    }
     assert_eq!(solved.exact.primal, solved.exact.dual);
     assert!(solved.adaptive.dual_bound.is_none());
     assert!(journal.contains("\"proof_offered\"") && !journal.contains("\"proof_goal_issued\""));

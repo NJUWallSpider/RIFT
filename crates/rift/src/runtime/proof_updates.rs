@@ -8,10 +8,88 @@ use tokio::sync::watch;
 const LIMIT: usize = 32;
 const MESSAGE_LIMIT: usize = 8;
 
-pub fn verification_stage(stage: &str, zh: bool) -> &'static str {
+// Only host-supervisor stage labels reach the UI. Keep the single current
+// stage for existing CLI/SDK consumers, plus both branches for observers.
+#[derive(Default)]
+pub(crate) struct Phases {
+    current: String,
+    lean: Option<String>,
+    native: Option<String>,
+    reused: bool,
+}
+
+impl Phases {
+    pub fn update(&mut self, stage: &str) -> bool {
+        match stage {
+            "goal_wait" | "goal_reused" | "challenge" | "solution" | "kernel" | "lean_done"
+            | "lean_cached" => {
+                self.lean = Some(stage.into());
+                self.reused |= stage == "goal_reused";
+            }
+            "native_compile" | "native_run" | "native_done" | "native_cached" => {
+                self.native = Some(stage.into());
+            }
+            "pinning" | "solving" | "proving" | "finalizing" => {}
+            _ => return false,
+        }
+        let current = match stage {
+            "lean_done" | "lean_cached"
+                if matches!(
+                    self.native.as_deref(),
+                    Some("native_compile" | "native_run")
+                ) =>
+            {
+                self.native.as_deref().unwrap()
+            }
+            "native_done" | "native_cached" => self
+                .lean
+                .as_deref()
+                .filter(|s| !matches!(*s, "lean_done" | "lean_cached"))
+                .unwrap_or(stage),
+            _ => stage,
+        };
+        self.current = current.into();
+        true
+    }
+
+    pub fn project(&self, row: &mut Value) {
+        row["stage"] = json!(if self.current.is_empty() {
+            "queued"
+        } else {
+            self.current.as_str()
+        });
+        if let Some(v) = &self.lean {
+            row["lean_stage"] = json!(v);
+        }
+        if let Some(v) = &self.native {
+            row["native_stage"] = json!(v);
+        }
+        if self.reused {
+            row["goal_reused"] = json!(true);
+        }
+    }
+}
+
+pub fn verification_stage(row: &Value, zh: bool) -> String {
+    let stage = row["stage"].as_str().unwrap_or_default();
+    if !matches!(stage, "paused" | "solving" | "finalizing")
+        && let (Some(l), Some(n)) = (row["lean_stage"].as_str(), row["native_stage"].as_str())
+    {
+        return format!("{} · {}", phase_label(l, zh), phase_label(n, zh));
+    }
+    phase_label(stage, zh).into()
+}
+
+fn phase_label(stage: &str, zh: bool) -> &'static str {
     let (cn, en) = match stage {
         "queued" => ("等待同一证明的核验", "Waiting for matching proof"),
         "pinning" => ("核对原模型和授权", "Checking model and policy"),
+        "goal_wait" => ("等待目标预热", "Waiting for goal warmup"),
+        "goal_reused" => ("已复用目标规格", "Reused compiled goal"),
+        "lean_done" => ("Lean 证明检查通过", "Lean check passed"),
+        "lean_cached" => ("已复用 Lean 证明", "Reused checked theorem"),
+        "native_done" => ("Native 判定通过", "Native checks passed"),
+        "native_cached" => ("已复用 Native 判定", "Reused native checks"),
         "challenge" => ("编译目标规格", "Compiling specification"),
         "solution" => ("编译 Lean 证明", "Compiling Lean proof"),
         "kernel" => ("Lean 内核复核", "Checking Lean kernel"),
@@ -183,14 +261,21 @@ impl Publisher {
         });
     }
 
-    pub fn verification(&self, elapsed: u64, attempt: &str, stage: &str, wall_ms: u64) {
+    pub fn verification(
+        &self,
+        elapsed: u64,
+        attempt: &str,
+        phases: &Phases,
+        paused: bool,
+        wall_ms: u64,
+    ) {
         if self.0.receiver_count() > 0 {
-            self.send(
-                elapsed,
-                json!({"type":"verification_progress","attempt_id":attempt,
-                "stage":stage,"verification_ms":wall_ms}),
-                None,
-            );
+            let mut row = json!({"type":"verification_progress","attempt_id":attempt,"verification_ms":wall_ms});
+            phases.project(&mut row);
+            if paused {
+                row["stage"] = json!("paused");
+            }
+            self.send(elapsed, row, None);
         }
     }
 
@@ -403,18 +488,46 @@ mod tests {
         let feed = Publisher::default();
         let reader = feed.subscribe();
         let mut cursor = 0;
-        for (i, stage) in ["native_compile", "native_run", "paused", "native_run"]
-            .iter()
-            .enumerate()
-        {
-            feed.verification(500 + i as u64, "A1", stage, 100 + i as u64);
+        let mut phases = Phases::default();
+        assert!(phases.update("goal_wait"));
+        assert!(phases.update("native_compile"));
+        assert!(phases.update("goal_reused"));
+        assert!(phases.update("solution"));
+        assert!(phases.update("native_run"));
+        for (i, paused) in [false, true, false].into_iter().enumerate() {
+            feed.verification(500 + i as u64, "A1", &phases, paused, 100 + i as u64);
             let rows = reader.borrow().since(&mut cursor);
+            let row = &rows[0];
+            assert_eq!(row["attempt_id"], "A1");
+            assert_eq!(row["verification_ms"], 100 + i);
+            assert_eq!(row["goal_reused"], true);
             assert_eq!(
-                rows[0],
-                json!({"type":"verification_progress","attempt_id":"A1",
-                "stage":stage,"verification_ms":100+i,"elapsed_ms":500+i})
+                verification_stage(row, true),
+                if paused {
+                    "核验已暂停"
+                } else {
+                    "编译 Lean 证明 · 执行 Native 计算"
+                }
             );
         }
+        assert!(phases.update("lean_done"));
+        assert!(!phases.update("bogus stage from a proof"));
+        let mut row = json!({});
+        phases.project(&mut row);
+        assert_eq!(row["stage"], "native_run");
+        assert_eq!(
+            verification_stage(&row, false),
+            "Lean check passed · Running native code"
+        );
+        let mut other = Phases::default();
+        other.update("kernel");
+        other.update("native_cached");
+        other.project(&mut row);
+        assert_eq!(row["stage"], "kernel");
+        assert_eq!(
+            verification_stage(&row, true),
+            "Lean 内核复核 · 已复用 Native 判定"
+        );
     }
 
     #[test]

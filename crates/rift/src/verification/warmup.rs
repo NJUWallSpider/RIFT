@@ -1,6 +1,6 @@
 //! A bounded, best-effort queue outside the draft and Controller work queues.
-//! Only the trusted worker writes VERIFT's per-solve store. Readers can miss
-//! while a build is running, but never wait for the warmup task or its lock.
+//! The verifier joins an active build for the same goal through the private
+//! store. It never waits for an unrelated case in this queue.
 use super::{Engine, Job, private_temp, read, snapshot};
 use crate::runtime::process::GRACE;
 use anyhow::{Context, Result, ensure};

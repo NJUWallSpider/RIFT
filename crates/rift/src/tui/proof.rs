@@ -167,10 +167,8 @@ impl ProofFeed {
             }
             "verification_progress" => {
                 let label = self.pending.get(attempt).cloned().unwrap_or_else(subject);
-                let stage = row["stage"].as_str()?;
                 let secs = row["verification_ms"].as_u64()? / 1000;
-                let name =
-                    crate::runtime::proof_updates::verification_stage(stage, lang == Lang::Zh);
+                let name = crate::runtime::proof_updates::verification_stage(row, lang == Lang::Zh);
                 (Kind::Host, format!("{label} · {name} · {secs} s"))
             }
             "proof_checked" => {
