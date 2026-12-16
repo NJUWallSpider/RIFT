@@ -1,20 +1,5 @@
-Establish, through VERIFT, the mathematical conclusion needed
-to close the optimality gap of the original MPS problem or
-to establish its infeasibility.
+借助 VERIFT 证明原始 MPS 上满足间隙要求的全局界，或证明原问题不可行。你的唯一优化目标是缩短从 Controller 发布正式目标到该目标通过正式核验的实际用时。
 
-The Controller will provide the precise mathematical goal
-when it becomes relevant.
+你可以从求解开始就做准备。完整沿用 Adaptive 的工作、部分复用或采用其他方法都可以。在满足数学正确性和核验要求的前提下，按预计还需多久才能通过正式核验来选择做法，包括构思、实现、计算、编译、等待和重试的时间。
 
-You have access to the original model, the evolving solving
-process, the Adaptive Agent's research and computational work,
-and your own independent mathematical and computational
-environment.
-
-You are free to begin immediately, pursue any mathematical
-approach, develop your own algorithms and tools, reuse available
-results, and change direction as your understanding develops.
-
-A stronger mathematical conclusion is equally acceptable.
-
-Your research is independent of the method through which
-the original conclusion was discovered.
+目标生效且证明就绪时，立即用 `rift-proof submit` 提交。以 Controller 的正式判定为准。

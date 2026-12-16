@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     config::SolveConfig,
+    proof_service::EventView,
     runtime::{EventSink, resources::Role},
     session::SessionPaths,
     verification::Engine,
@@ -17,8 +18,9 @@ use rift_core::{
     ModelId,
     event::{AgentKind, Event},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const PROMPT: &str = include_str!("../../../../prompts/proof.md");
@@ -88,9 +90,10 @@ impl Proof {
             // supplies its own mathematical objective and method-neutral brief.
             let reference = guide.replace("优先尝试精确复核。", "");
             let prompt = format!(
-                "{INTERFACES}\n\n## Installed VERIFT skill reference\n\n{reference}\n\n## Live session\n{}\n\n{PROMPT}",
+                "{INTERFACES}\n\n## 已安装的 VERIFT Skill 参考资料\n\n{reference}\n\n## 当前会话\n{}\n\n{PROMPT}",
                 json!({
                     "source":self.paths.model(),"model_id":self.model,"skill":skill,
+                    "mathlib_root_available":self.engine.has_mathlib_root(),
                     "skill_sha256":crate::verification::digest(guide.as_bytes()),"adaptive_workspace":self.paths.workspace,
                     "history":self.paths.root.join("public/adaptive.jsonl"),"artifacts":self.paths.artifacts,
                     "relative_gap":self.config.settings.solver.gap_text.clone().unwrap_or_else(||self.config.gap_limit.get().to_string()),
@@ -117,8 +120,7 @@ impl Proof {
             } else {
                 None
             };
-            // Replay repeated and non-improving submissions in cursor order.
-            let mut cursor = 0;
+            let mut inbox = ControllerInbox::default();
             let mut updates = tokio::task::JoinSet::new();
             let mut poll = tokio::time::interval(Duration::from_secs(2));
             poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -126,33 +128,32 @@ impl Proof {
                 let msg = tokio::select! {
                     msg = client.next() => msg?,
                     completed = updates.join_next(), if !updates.is_empty() => {
-                        let (last, active, response) = completed.unwrap()?;
+                        let (active, response) = completed.unwrap()?;
                         match response {
-                            Ok(_) => cursor = last,
+                            Ok(_) => inbox.acknowledge(Instant::now()),
                             Err(error) if turn_changed(&error) => {
                                 if turn == active {turn=None}
                             }
-                            // No ACK. Retain the cursor and replay the same ordered facts.
+                            // No ACK. Keep the same batch for the next delivery.
                             Err(error) if error.is::<tokio::time::error::Elapsed>() => {}
                             Err(error) => return Err(error),
                         }
                         continue;
                     }
                     _ = poll.tick(), if turn.is_some() && updates.is_empty() => {
-                        let batch = self.service.events(cursor, false).await?;
-                        let Some(events) = batch["events"].as_array() else { continue };
-                        let Some(last) = events.last().and_then(|e| e["id"].as_u64()) else { continue };
-                        let notices: Vec<_> = events.iter().filter_map(|e| {
-                            e["messages"].as_array().map(|m| json!({"event":e["id"],"facts":m}))
-                        }).collect();
-                        if !notices.is_empty() {
-                            let text = format!("Controller updates through event {last}. Full records are available via rift-proof events --after {cursor}.\n{}",json!(notices));
+                        if inbox.delivery.is_none() {
+                            let batch = self.service.events(inbox.scanned, EventView::Notifications).await?;
+                            if let Some(events) = batch["events"].as_array() {
+                                inbox.collect(events, Instant::now());
+                            }
+                        }
+                        if let Some(text) = &inbox.delivery {
                             let active=turn.clone();
                             let response=client.steer(json!({
-                                "threadId":tid,"expectedTurnId":active,"input":text_input(text)
+                                "threadId":tid,"expectedTurnId":active,"input":text_input(text.clone())
                             }));
-                            updates.spawn(async move{(last, active, response.await)});
-                        } else {cursor=last;}
+                            updates.spawn(async move{(active, response.await)});
+                        }
                         continue;
                     }
                 };
@@ -213,6 +214,76 @@ impl Proof {
     }
 }
 
+// A steer can interrupt generation. The journal remains available at full
+// resolution while routine notifications share a single rate limit.
+const NOTICE_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct ControllerInbox {
+    scanned: u64,
+    acknowledged: u64,
+    last_delivery: Option<Instant>,
+    latest_bound: Option<Value>,
+    handoff: Option<Value>,
+    delivery: Option<String>,
+}
+
+impl ControllerInbox {
+    fn collect(&mut self, events: &[Value], now: Instant) {
+        let mut notices = Vec::new();
+        for event in events {
+            let Some(id) = event["id"].as_u64() else {
+                continue;
+            };
+            self.scanned = id;
+            let Some(facts) = event["messages"].as_array().filter(|m| !m.is_empty()) else {
+                continue;
+            };
+            let notice = json!({"event":id,"facts":facts});
+            let goal_changed = event["effects"].as_array().into_iter().flatten().any(|e| {
+                matches!(
+                    e["type"].as_str(),
+                    Some("proof_goal_issued" | "proof_goal_invalidated")
+                )
+            });
+            if goal_changed || event["type"] == "proof_checked" {
+                notices.push(notice);
+            } else if event["type"] == "adaptive_finished" {
+                self.handoff = Some(notice);
+            } else {
+                self.latest_bound = Some(notice);
+            }
+        }
+        if notices.is_empty() {
+            if self.latest_bound.is_none() && self.handoff.is_none() {
+                self.acknowledged = self.scanned;
+                return;
+            }
+            if self
+                .last_delivery
+                .is_some_and(|last| now.duration_since(last) < NOTICE_INTERVAL)
+            {
+                return;
+            }
+        }
+        notices.extend(self.latest_bound.take());
+        notices.extend(self.handoff.take());
+        notices.sort_by_key(|n| n["event"].as_u64());
+        self.delivery = Some(format!(
+            "Controller 的更新已汇总至事件 {}。用 `rift-proof events --after {}` 按顺序查看完整记录。\n{}",
+            self.scanned,
+            self.acknowledged,
+            json!(notices)
+        ));
+    }
+
+    fn acknowledge(&mut self, now: Instant) {
+        self.acknowledged = self.scanned;
+        self.delivery = None;
+        self.last_delivery = Some(now);
+    }
+}
+
 /// Keep prompts, hidden reasoning, provider metadata and raw RPC frames out
 /// of the Observer's research log. Only project visible work on this thread.
 fn research_entry(method: &str, params: &serde_json::Value) -> Option<serde_json::Value> {
@@ -254,6 +325,136 @@ fn research_entry(method: &str, params: &serde_json::Value) -> Option<serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn projected(view: EventView, id: u64, lane: &str, extra: Option<&str>) -> Value {
+        let mut effects =
+            vec![json!({"type":"bound_submitted","lane":lane,"claim_id":id,"value":"99"})];
+        if let Some(kind) = extra {
+            effects.push(json!({"type":kind,"goal":{"id":1,"requested":"100"}}));
+        }
+        let mut event = json!({"id":id, "type":"claim_received", "effects":effects});
+        let mut messages = Vec::new();
+        view.describe_effects(&event, true, &mut messages);
+        event["messages"] = json!(messages);
+        event
+    }
+
+    #[test]
+    fn proof_brief_and_goal_are_chinese_for_every_session() {
+        for text in [PROMPT, GOAL] {
+            assert!(text.contains("从 Controller 发布正式目标到该目标通过正式核验的实际用时"));
+            assert!(text.contains("完整沿用 Adaptive") && text.contains("采用其他方法"));
+            assert!(text.contains("编译") && text.contains("重试"));
+            assert!(text.contains("rift-proof submit"));
+        }
+        assert!(GOAL.contains("借助 VERIFT 证明") && GOAL.contains("Controller"));
+        assert!(INTERFACES.starts_with("# 会话接口"));
+        assert!(
+            INTERFACES.contains("rift-proof submit --goal G1 --case out/case --proof out/proof")
+        );
+        for (min, bound, relation) in [(true, "全局下界", ">="), (false, "全局上界", "<=")]
+        {
+            let event = json!({"effects":[
+                {"type":"bound_submitted","lane":"adaptive","claim_id":7,"value":"3/2"},
+                {"type":"proof_goal_issued","goal":{"id":2,"requested":"3/2"}},
+                {"type":"proof_goal_invalidated","goal":2,"witness":9},
+                {"type":"proof_goal_issued","goal":{"id":3,"requested":null}}
+            ]});
+            let mut messages = Vec::new();
+            EventView::Notifications.describe_effects(&event, min, &mut messages);
+            assert!(messages[0].contains(&format!("{bound} 3/2")));
+            assert!(messages[1].contains(&format!("f(x) {relation} 3/2")));
+            assert!(messages[2].contains("反例 C9 已使目标 G2 失效"));
+            assert!(messages[3].contains("证明目标 G3") && messages[3].contains("不存在可行解"));
+        }
+    }
+
+    #[test]
+    fn baseline_is_pull_only_even_when_a_goal_shares_the_event() {
+        let mut inbox = ControllerInbox::default();
+        let now = Instant::now();
+        for id in 1..=100 {
+            let goal = (id == 50).then_some("proof_goal_issued");
+            let journal = projected(EventView::Journal { wait: false }, id, "baseline", goal);
+            assert!(
+                journal["messages"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("baseline")
+            );
+            let event = projected(EventView::Notifications, id, "baseline", goal);
+            let at = now + Duration::from_secs(2 * id);
+            inbox.collect(&[event], at);
+            if goal.is_some() {
+                let text = inbox.delivery.as_ref().unwrap();
+                assert!(text.contains("证明目标 G1") && !text.contains("baseline"));
+                assert!(text.contains("f(x) >= 100"));
+                inbox.acknowledge(at);
+            } else {
+                assert!(inbox.delivery.is_none());
+            }
+        }
+        assert_eq!(inbox.acknowledged, 100);
+    }
+
+    #[test]
+    fn routine_notifications_share_a_cooldown_and_keep_the_replay_cursor() {
+        let mut inbox = ControllerInbox::default();
+        let now = Instant::now();
+        let bound = |id| projected(EventView::Notifications, id, "adaptive", None);
+        inbox.collect(&[bound(1)], now);
+        assert!(inbox.delivery.is_some());
+        inbox.acknowledge(now);
+        for id in 2..=29 {
+            inbox.collect(&[bound(id)], now + Duration::from_secs(id));
+            assert!(inbox.delivery.is_none());
+        }
+        inbox.collect(
+            &[json!({"id":30,"type":"adaptive_finished","messages":["handoff"]})],
+            now + Duration::from_secs(29),
+        );
+        assert!(inbox.delivery.is_none());
+        inbox.collect(&[], now + NOTICE_INTERVAL);
+        let text = inbox.delivery.as_ref().unwrap();
+        assert!(
+            text.contains("events --after 1`")
+                && text.contains("C29。")
+                && text.contains("handoff")
+        );
+        assert_eq!(inbox.acknowledged, 1);
+        inbox.acknowledge(now + NOTICE_INTERVAL);
+        assert_eq!(inbox.acknowledged, 30);
+    }
+
+    #[test]
+    fn goals_invalidations_and_results_bypass_the_cooldown() {
+        let mut inbox = ControllerInbox::default();
+        let now = Instant::now();
+        inbox.collect(
+            &[projected(EventView::Notifications, 1, "adaptive", None)],
+            now,
+        );
+        inbox.acknowledge(now);
+        for (id, kind) in [(2, "proof_goal_issued"), (3, "proof_goal_invalidated")] {
+            inbox.collect(
+                &[projected(
+                    EventView::Notifications,
+                    id,
+                    "adaptive",
+                    Some(kind),
+                )],
+                now,
+            );
+            assert!(inbox.delivery.is_some());
+            inbox.acknowledge(now);
+        }
+        inbox.collect(
+            &[json!({"id":4,"type":"proof_checked","messages":["verification result"]})],
+            now,
+        );
+        assert!(inbox.delivery.unwrap().contains("verification result"));
+    }
+
     #[test]
     fn research_log_only_contains_visible_work_and_bounded_output() {
         for kind in ["userMessage", "reasoning", "developerMessage"] {

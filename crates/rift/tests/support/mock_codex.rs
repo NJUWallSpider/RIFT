@@ -298,9 +298,14 @@ fn serve(
                     let proof = environment.contains_key("RIFT_VERIFT_SKILL");
                     let prompt = adaptive_instructions.as_deref().context("role prompt")?;
                     if proof {
+                        let brief = include_str!("../../../../prompts/proof.md");
+                        let goal = include_str!("../../../../prompts/proof-goal.md");
                         ensure!(
-                            prompt.contains("Installed VERIFT skill reference")
-                                && prompt.contains("Everything in between is open to discovery."),
+                            prompt.contains("已安装的 VERIFT Skill 参考资料")
+                                && prompt.contains("## 当前会话")
+                                && prompt.contains(brief.trim())
+                                && prompt.contains("## 准备、预取与核验")
+                                && params["objective"] == goal.trim(),
                             "missing proof brief"
                         );
                         send(
@@ -626,9 +631,9 @@ fn submit_formal(env: &toml::Table) -> Result<()> {
         {
             let text = events.to_string();
             ensure!(
-                text.contains("Mathematical goal G1")
-                    && text.contains("global lower bound")
-                    && text.contains("completed its work"),
+                text.contains("证明目标 G1")
+                    && text.contains("全局下界")
+                    && text.contains("已完成工作"),
                 "incomplete event projection: {text}"
             );
             break;

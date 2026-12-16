@@ -229,6 +229,12 @@ impl Index {
         Ok(Some(reply.clone()))
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventView {
+    Journal { wait: bool },
+    Notifications,
+}
+
 pub struct Service {
     paths: SessionPaths,
     engine: Engine,
@@ -320,7 +326,7 @@ impl Service {
                     "attempts":index.attempts.keys().rev().take(100).collect::<Vec<_>>() }),
                 )
             }
-            Op::Events { after, wait } => self.events(after, wait).await,
+            Op::Events { after, wait } => self.events(after, EventView::Journal { wait }).await,
             Op::Result { attempt } => self
                 .index
                 .lock()
@@ -528,7 +534,8 @@ impl Service {
 }
 
 impl Service {
-    pub(crate) async fn events(&self, after: u64, wait: bool) -> Result<Value> {
+    pub(crate) async fn events(&self, after: u64, view: EventView) -> Result<Value> {
+        let wait = matches!(view, EventView::Journal { wait: true });
         let path = self.paths.root.join("events.jsonl");
         let start = tokio::time::Instant::now();
         let mut file = tokio::io::BufReader::new(tokio::fs::File::open(path).await?);
@@ -570,7 +577,7 @@ impl Service {
             if seq <= after {
                 continue;
             }
-            self.describe(&mut v);
+            self.describe(&mut v, view);
             let n = v.to_string().len();
             if n > 48000 {
                 v = json!({"id":v["id"],"type":v["type"],"detail":"large event archived"})
@@ -584,62 +591,42 @@ impl Service {
         Ok(json!({"events":items}))
     }
 
-    fn describe(&self, v: &mut Value) {
+    fn describe(&self, v: &mut Value, projection: EventView) {
         let view = self.view.borrow();
         let min = view.objective_sense == rift_core::bounds::ObjectiveSense::Minimize;
         let mut messages = Vec::<String>::new();
         match v["type"].as_str().unwrap_or_default() {
-        "session_started"=> {
-            messages.push("The solving session has started. No specific mathematical goal has been published yet.".into());
-            v["model"]=json!(self.paths.model());
-            v["sense"]=json!(view.objective_sense);
+            "session_started" if projection != EventView::Notifications => {
+                messages.push("求解已开始，Controller 尚未发布具体的证明目标。".into());
+                v["model"] = json!(self.paths.model());
+                v["sense"] = json!(view.objective_sense);
+            }
+            "adaptive_finished" => messages.push(
+                "Adaptive Agent 已完成工作。你仍可查阅它的工作区、材料、计算结果和已有的研究记录。"
+                    .into(),
+            ),
+            "proof_checked" => {
+                let id = v["attempt"]["id"].as_str().unwrap_or_default();
+                let goal = &v["attempt"]["goal"];
+                let status = if v["receipt"].is_null() {
+                    "未能证明该结论"
+                } else {
+                    "已证明该结论"
+                };
+                messages.push(format!(
+                    "针对目标 G{goal} 的提交 {id} 已核验，本次提交{status}。"
+                ));
+                v["receipt"] = v["receipt"]["receipt_id"].clone();
+            }
+            "observer_report" | "token_usage_updated" | "runtime_failed" | "proof_exited" => {
+                *v = json!({"id":v["id"],"type":v["type"],"elapsed_ms":v["elapsed_ms"]});
+            }
+            _ => {}
         }
-        "adaptive_finished"=>messages.push("The Adaptive Agent has completed its work. Its workspace, materials, computations and available history remain accessible.".into()),
-        "proof_checked"=> {
-            let id=v["attempt"]["id"].as_str().unwrap_or_default();
-            let goal=&v["attempt"]["goal"];
-            let status=if v["receipt"].is_null(){"did not establish the conclusion"}else{"established the conclusion"};
-            messages.push(format!("Verification attempt {id} for G{goal} {status} with this submission."));
-            v["receipt"] = v["receipt"]["receipt_id"].clone();
-        }
-        "observer_report"|"token_usage_updated"|"runtime_failed"|"proof_exited"=>{
-            *v=json!({"id":v["id"],"type":v["type"],"elapsed_ms":v["elapsed_ms"]});
-        }
-        _=>{}
-    }
         if v["type"] == "lane_exited" {
             v["exit"]["detail"] = Value::Null;
         }
-        for effect in v["effects"].as_array().into_iter().flatten() {
-            match effect["type"].as_str().unwrap_or_default() {
-                "bound_submitted" => {
-                    let id = &effect["claim_id"];
-                    let source = effect["lane"].as_str().unwrap_or_default();
-                    let value = effect["value"].as_str().unwrap_or_default();
-                    let direction = if min { "lower" } else { "upper" };
-                    messages.push(format!(
-                        "A global {direction} bound of {value} was submitted by {source} as C{id}."
-                    ));
-                }
-                "proof_goal_issued" => {
-                    let goal = &effect["goal"];
-                    let id = &goal["id"];
-                    let statement = match goal["requested"].as_str() {
-                        None => "The original model has no feasible solution.".into(),
-                        Some(t) => format!(
-                            "For every feasible x in the original model, f(x) {} {t}. Any stronger global bound in the same direction is sufficient.",
-                            if min { ">=" } else { "<=" }
-                        ),
-                    };
-                    messages.push(format!("Mathematical goal G{id} is available. {statement} The goal is fixed for its lifetime."));
-                }
-                "proof_goal_invalidated" => messages.push(format!(
-                    "Goal G{} was invalidated by witness C{}.",
-                    effect["goal"], effect["witness"]
-                )),
-                _ => {}
-            }
-        }
+        projection.describe_effects(v, min, &mut messages);
         if let Some(id) = v["evidence"]
             .as_str()
             .or_else(|| v["claim"]["evidence"].as_str())
@@ -653,6 +640,48 @@ impl Service {
     }
 }
 
+impl EventView {
+    pub(crate) fn describe_effects(self, v: &Value, min: bool, messages: &mut Vec<String>) {
+        for effect in v["effects"].as_array().into_iter().flatten() {
+            match effect["type"].as_str().unwrap_or_default() {
+                "bound_submitted" => {
+                    let id = &effect["claim_id"];
+                    let source = effect["lane"].as_str().unwrap_or_default();
+                    // Only suppress the bound notice, never other effects in
+                    // the same event. Explicit journal reads keep every fact.
+                    if self == EventView::Notifications && source == "baseline" {
+                        continue;
+                    }
+                    let value = effect["value"].as_str().unwrap_or_default();
+                    let direction = if min { "下界" } else { "上界" };
+                    messages.push(format!(
+                        "{source} 提交了全局{direction} {value}，断言编号为 C{id}。"
+                    ));
+                }
+                "proof_goal_issued" => {
+                    let goal = &effect["goal"];
+                    let id = &goal["id"];
+                    let statement = match goal["requested"].as_str() {
+                        None => "请证明原模型不存在可行解。".into(),
+                        Some(t) => format!(
+                            "请证明对原模型的任意可行解 x，都有 f(x) {} {t}。证明同一方向上更强的全局界也满足要求。",
+                            if min { ">=" } else { "<=" }
+                        ),
+                    };
+                    messages.push(format!(
+                        "证明目标 G{id} 已发布。{statement}该目标在有效期内保持不变。"
+                    ));
+                }
+                "proof_goal_invalidated" => messages.push(format!(
+                    "反例 C{1} 已使目标 G{0} 失效。",
+                    effect["goal"], effect["witness"]
+                )),
+                _ => {}
+            }
+        }
+    }
+}
+
 async fn receive_snapshot(socket: &mut UnixStream, bytes: u64) -> Result<std::fs::File> {
     ensure!(bytes > 0 && bytes <= 512 << 20, "invalid snapshot size");
     let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
@@ -662,4 +691,55 @@ async fn receive_snapshot(socket: &mut UnixStream, bytes: u64) -> Result<std::fs
     );
     file.rewind().await?;
     Ok(file.into_std().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[tokio::test]
+    async fn concurrent_verification_waits_for_identical_snapshot_only() {
+        let mut index = Index::default();
+        let digest = ArtifactId::of(b"original");
+        let different = ArtifactId::of(b"updated proof");
+        let draft = index.verification_lock(digest, "only").lock_owned().await;
+        let formal = index.verification_lock(digest, "authorized");
+        assert!(formal.try_lock().is_err());
+        assert!(
+            index
+                .verification_lock(different, "authorized")
+                .try_lock()
+                .is_ok()
+        );
+        assert!(index.verification_lock(digest, "off").try_lock().is_ok());
+        drop(draft);
+        assert!(formal.try_lock().is_ok());
+        drop(formal);
+        let _next = index.verification_lock(different, "authorized");
+        assert_eq!(index.verifying.len(), 1);
+    }
+
+    #[test]
+    fn proof_cli_exposes_submission_but_no_alternate_draft_api() {
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("submit"));
+        assert!(!help.contains("draft") && !help.contains("managed"));
+        assert!(
+            Cli::try_parse_from(["rift-proof", "draft", "--case", "case", "--proof", "proof"])
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Op>(json!({"action":"draft","bytes":1,
+            "digest":"0".repeat(64),"solve":true,"check":false,"managed":null}))
+            .is_err()
+        );
+        let prompt = include_str!("../../../prompts/proof-session.md");
+        assert!(prompt.contains("session.check_lean(") && prompt.contains("session.verify("));
+        assert!(prompt.contains("session.prefetch(") && prompt.contains("rift_broker.cp_model("));
+        assert!(prompt.contains("CpSatGlobal") && !prompt.contains("rift-proof draft"));
+        let adaptive = include_str!("../../../prompts/environment.md");
+        assert!(adaptive.contains("solver.solve(model)") && adaptive.contains("rift_task_id"));
+        assert!(!adaptive.contains("VERIFT") && !adaptive.contains("Proof Agent"));
+    }
 }
