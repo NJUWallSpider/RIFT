@@ -4,7 +4,7 @@
 
 ## 进展与原件
 
-- `rift-proof status --json` 查看当前目标、上下界、授权和核验任务。通知汇总 Adaptive 的进展，Baseline 的界按需查询。
+- `rift-proof status --json` 查目标、上下界、授权和任务 ID。Baseline 的界按需查询。
 - `rift-proof events --after 0 --wait` 按序读取更新，包括重复提交。下次用末条事件的 ID 作游标。
 - `source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))` 读取原件。预取、Lean 检查和正式核验都由宿主 Worker 自动处理，并核对这份原件。Skill 示例可在本地准备，宿主只核验本题。
 
@@ -12,7 +12,7 @@
 
 - `session.verify(job, proof=proof)`、`session.verify_async(...)` 和 `verift verify` 都直接正式核验，通过即通知 Controller。
 - 异步任务可 `await task` 或 `task.result()`。取得 `task.attempt_id` 后可 `task.pause()`、`task.resume()` 或 `task.cancel()`。用 `task.progress()` 查看阶段。
-- 命令行用 `rift-proof status --json` 查活动 ID，`rift-proof result --attempt ID` 查进度，换成 `pause`、`resume` 或 `cancel` 控制任务。
+- `rift-proof result --attempt ID` 查进度，换成 `pause`、`resume` 或 `cancel` 控制任务。
 - `rift-proof refute --claim C41 --solution witness.sol` 用原模型的可行解反驳指定断言。
 
 ## 准备、预取与核验
@@ -35,4 +35,4 @@
 
 `rift-proof broker submit request.json` 在相同授权下创建或加入冻结任务。CP-SAT 使用 `{"format":"rift-solver-v1","backend":"cp-sat","model":"..."}`，模型为文本格式的 CpModelProto。
 
-LP 界使用 `highs-lp-exact`，与 `model` 并列给出精确字符串 `bound`。模型包含 `cost`、`offset`、`sense`（min 或 max）、`integer`（每列 I 或 C）、`lower`、`upper`、`row_lower`、`row_upper` 和零基压缩行矩阵 `starts`、`indices`、`values`。端点 null 表示无界。数值 MIP 须获准使用 `highs-mip`，声明 `"contract":"highs-global-v1"`，省略界表示只查可行性。
+LP 用 `highs-lp-exact`。获准的浮点 MIP 用 `highs-mip` 和 `"contract":"highs-global-v1"`。请求界时与 `model` 并列写精确字符串 `bound`，MIP 省略界只查可行性。模型含 `cost`、`offset`、`sense`（min/max）、`integer`（每列 I/C）、`lower`、`upper`、`row_lower`、`row_upper` 和零基压缩行矩阵 `starts`、`indices`、`values`。端点 null 表示无界。

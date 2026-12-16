@@ -77,7 +77,7 @@ fn profile_for(header: &str) -> Option<Profile> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_while(|s| s.strip_prefix("import "))
-        .filter(|s| *s != "Generated.Computation");
+        .filter(|s| !matches!(*s, "Generated.Computation" | "Generated.Parameters"));
     PROFILES
         .into_iter()
         .find(|p| p.modules().eq(imports.clone()))
@@ -211,6 +211,8 @@ mod tests {
             let header = format!("{cp}{base}{native}namespace Generated.Spec\n");
             let profile = profile_for(&header).unwrap();
             assert_eq!(profile.name, expected);
+            let generated = format!("import Generated.Parameters\n{header}");
+            assert_eq!(profile_for(&generated).unwrap().name, expected);
             let setup: serde_json::Value = serde_json::from_str(&profile.setup()).unwrap();
             let imports = setup["imports"]
                 .as_array()
