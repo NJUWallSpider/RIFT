@@ -37,6 +37,8 @@ For finite compatible bounds, the relative gap is the distance between them divi
 
 `exact` preserves rational objective values, gap and limit as strings. Native solver numbers retain their IEEE-754 bits and use shortest round-trip decimal conversion. In the native path, a compatible numerical crossing can be corrected to the incumbent. The original bits remain available. Rational proof claims are never corrected. The linear and integer feasibility tolerances do not enlarge the requested gap. `strict_primal` records whether the incumbent also passed zero-tolerance checks. Only strict witnesses can trigger machine refutation.
 
+If a floating incumbent crosses a certified dual bound by at most `max(1e-7, 1e-14 × max(|primal|, |dual|))`, the Controller prefers a strictly feasible solution attaining the certified value, including one superseded in the same lane. Otherwise the small crossing counts as zero gap for the decision. Both original values remain in `exact` and `strict_primal` remains false in this case. A positive gap still needs to meet the requested limit. A strict witness contradicting a certified bound always yields `inconsistent`.
+
 For example, the first example model ends with the following fields.
 
 ```json

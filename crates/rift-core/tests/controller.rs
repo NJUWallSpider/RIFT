@@ -115,6 +115,20 @@ impl Run {
         id
     }
 
+    fn floating_primal(&mut self, lane: Lane, value: f64) -> ClaimId {
+        let (id, mut event) = self.pending_primal(lane, value);
+        let Event::SolutionVerified {
+            result: VerificationResult::Checked { strict, .. },
+            ..
+        } = &mut event
+        else {
+            unreachable!()
+        };
+        *strict = false;
+        self.event(event);
+        id
+    }
+
     fn exit(&mut self, lane: Lane, kind: LaneExitKind) {
         self.event(Event::LaneExited {
             lane,
@@ -1059,20 +1073,106 @@ fn unresolved_witness_at_deadline_prevents_a_success() {
 }
 
 #[test]
+fn certified_optimum_selects_the_exact_witness_behind_a_roundoff_crossing() {
+    for lane in [Lane::Adaptive, Lane::Baseline] {
+        let mut run = Run::new(ObjectiveSense::Minimize, 0.0001);
+        let strict = run.primal(lane, 4521.);
+        let attempt = run.direct(Some("4521"));
+        let float = run.floating_primal(Lane::Baseline, 4520.999999999948);
+        assert_eq!(
+            run.controller
+                .snapshot()
+                .effective
+                .primal
+                .unwrap()
+                .bound
+                .claim_id,
+            float
+        );
+        run.checked(attempt, Some("4521"));
+        assert_eq!(
+            run.controller
+                .snapshot()
+                .effective
+                .primal
+                .unwrap()
+                .bound
+                .claim_id,
+            strict
+        );
+        run.finish(TerminationReason::Optimal);
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.termination.supporting_claims, [strict]);
+        assert_eq!(
+            result.solution_hash,
+            Some(ArtifactId::of(&4521f64.to_le_bytes()))
+        );
+        assert!(result.exact.strict_primal);
+        assert_eq!(result.exact.primal.as_deref(), Some("4521"));
+        assert_eq!(result.exact.primal, result.exact.dual);
+        assert_eq!(result.exact.gap.as_deref(), Some("0"));
+    }
+}
+
+#[test]
+fn cancellation_before_commit_keeps_the_search_incumbent() {
+    let mut run = Run::min();
+    run.primal(Lane::Adaptive, 4521.);
+    let a = run.direct(Some("4521"));
+    let value = 4520.999999999948_f64;
+    run.floating_primal(Lane::Baseline, value);
+    run.checked(a, Some("4521"));
+    assert!(run.controller.can_commit());
+    run.event(Event::CancellationRequested);
+    run.finish(TerminationReason::Cancelled);
+    let result = run.controller.result().unwrap();
+    assert_eq!(
+        result.solution_hash,
+        Some(ArtifactId::of(&value.to_le_bytes()))
+    );
+    assert!(!result.exact.strict_primal);
+}
+
+#[test]
+fn only_a_small_floating_crossing_closes_without_altering_the_proved_bound() {
+    for (sense, sign) in [
+        (ObjectiveSense::Minimize, 1.),
+        (ObjectiveSense::Maximize, -1.),
+    ] {
+        let bound = (20. * sign).to_string();
+        let mut run = Run::new(sense, 0.);
+        let a = run.direct(Some(&bound));
+        run.checked(a, Some(&bound));
+        run.floating_primal(Lane::Baseline, sign * (20. + 1e-9));
+        assert!(!run.controller.can_commit(), "a positive gap stays open");
+        run.floating_primal(Lane::Baseline, sign * (20. - 1e-9));
+        assert_eq!(
+            run.controller.snapshot().effective.gap,
+            Gap::Finite(Finite::ZERO)
+        );
+        run.finish(TerminationReason::Optimal);
+        let result = run.controller.result().unwrap();
+        assert!(!result.exact.strict_primal);
+        assert_ne!(result.exact.primal, result.exact.dual);
+        assert_eq!(result.exact.dual, Some(bound.clone()));
+        assert_eq!(result.exact.gap.as_deref(), Some("0"));
+
+        let mut conflict = Run::new(sense, 0.);
+        conflict.primal(Lane::Adaptive, sign * (20. - 1e-9));
+        let a = conflict.direct(Some(&bound));
+        conflict.checked(a, Some(&bound));
+        conflict.finish(TerminationReason::Inconsistent);
+    }
+}
+
+#[test]
 fn tolerance_crossing_alone_is_not_an_exact_refutation() {
     let mut run = Run::min();
     run.primal(Lane::Baseline, 20.);
     run.claim(Lane::Adaptive, agent_bound(20.));
     let a = run.attempt();
-    let (_, mut p) = run.pending_primal(Lane::Adaptive, 19.);
-    if let Event::SolutionVerified {
-        result: VerificationResult::Checked { strict, .. },
-        ..
-    } = &mut p
-    {
-        *strict = false;
-    }
-    let effects = run.event(p);
+    run.floating_primal(Lane::Adaptive, 19.);
+    let effects = &run.journal.last().unwrap().1;
     assert!(!effects.iter().any(|e| matches!(
         e,
         Effect::ClaimRefuted { .. } | Effect::ProofGoalInvalidated { .. }

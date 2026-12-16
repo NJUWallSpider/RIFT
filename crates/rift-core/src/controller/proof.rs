@@ -174,6 +174,17 @@ impl Controller {
         Some((self.proved()?, ClaimId(goal.issued_seq.0)))
     }
 
+    // Apply the existing solver crossing tolerance only on the infeasible
+    // side of a floating witness. Never relax a positive gap or an exact check.
+    fn tolerated_crossing(&self, id: ClaimId, bound: &Q) -> bool {
+        let primal = &self.proof.numbers[&id];
+        bound > primal
+            && !self.proof.strict.contains(&id)
+            && exact::display(bound)
+                .zip(exact::display(primal))
+                .is_some_and(|(d, p)| !Self::above(d, p))
+    }
+
     pub(super) fn strict_best(&self) -> Option<ClaimId> {
         self.proof
             .strict
@@ -252,11 +263,13 @@ impl Controller {
     }
     pub(super) fn proof_decision(&self, primal: Option<Incumbent>, at: u64) -> Option<Termination> {
         let (receipt, _) = self.proof.best.as_ref()?;
-        let p = primal.map(|p| p.bound.claim_id);
-        if let Some(strict) = self.strict_best()
-            && self
-                .proved()
-                .is_none_or(|b| b > self.proof.numbers[&strict])
+        let mut witness = primal.map(|p| p.bound.claim_id);
+        let strict = self.strict_best();
+        let proved = self.proved();
+        if let Some(strict) = strict
+            && proved
+                .as_ref()
+                .is_none_or(|b| *b > self.proof.numbers[&strict])
         {
             let mut term = Termination::new(Reason::Inconsistent, at)
                 .supported_by(TrustLevel::VeriftAccepted, [strict]);
@@ -265,7 +278,7 @@ impl Controller {
                 Some("VERIFT conclusion conflicts with an exact original-model witness".into());
             return Some(term);
         }
-        let reason = match (p, self.proved()) {
+        let reason = match (witness, proved) {
             _ if self.baseline.unbounded.is_some() => Reason::Inconsistent,
             (None, None) => Reason::Infeasible,
             (Some(id), None) => {
@@ -277,14 +290,20 @@ impl Controller {
             }
             (Some(id), Some(b)) => {
                 let p = &self.proof.numbers[&id];
-                if b > *p {
-                    if self.proof.strict.contains(&id) {
-                        Reason::Inconsistent
-                    } else {
-                        return None;
+                if b == *p || self.tolerated_crossing(id, &b) {
+                    // A floating assignment can displace a strict optimum
+                    // even within its own lane. Prefer the exact artifact.
+                    if !self.proof.strict.contains(&id)
+                        && let Some(exact) = strict
+                        && self.proof.numbers[&exact] == b
+                    {
+                        witness = Some(exact);
                     }
-                } else if b == *p {
                     Reason::Optimal
+                } else if b > *p {
+                    // Strict contradictions were handled above. A larger
+                    // numerical discrepancy cannot support a decision.
+                    return None;
                 } else if b >= threshold(p, &self.proof.eps) {
                     Reason::GapLimit
                 } else {
@@ -293,7 +312,8 @@ impl Controller {
             }
             _ => return None,
         };
-        let mut term = Termination::new(reason, at).supported_by(TrustLevel::VeriftAccepted, p);
+        let mut term =
+            Termination::new(reason, at).supported_by(TrustLevel::VeriftAccepted, witness);
         term.receipt_id = Some(receipt.receipt_id.clone());
         Some(term)
     }
@@ -358,10 +378,14 @@ impl Controller {
             })
         };
         frame.corrected_dual = corrected;
-        let gap = p
-            .as_ref()
-            .zip(d.as_ref())
-            .and_then(|(p, d)| exact::gap(p, d));
+        // Keep both the recomputed primal and the certified rational intact.
+        let gap = if t.basis == Basis::Verift && t.reason == Reason::Optimal {
+            Some(Q::default())
+        } else {
+            p.as_ref()
+                .zip(d.as_ref())
+                .and_then(|(p, d)| exact::gap(p, d))
+        };
         frame.gap = if p.is_some() && d.is_some() {
             gap.as_ref()
                 .and_then(exact::display)

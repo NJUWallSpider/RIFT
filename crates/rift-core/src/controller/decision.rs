@@ -112,6 +112,20 @@ impl Controller {
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
         let decision = self.decide(primal, effects);
+        // Only a VERIFT optimum selects the proof's supporting witness.
+        // A cancellation or a native decision keeps the search incumbent.
+        if let Some(t) = &decision
+            && t.basis == crate::proof::Basis::Verift
+            && t.reason == TerminationReason::Optimal
+            && let [id] = t.supporting_claims.as_slice()
+        {
+            if primal.is_none_or(|p| p.bound.claim_id != *id) {
+                let mut witness = LaneMath::default();
+                witness.accept(&self.ledger[id], self.config.objective_sense, &self.proof);
+                self.snapshot.effective.primal = witness.primal.map(|p| self.original_primal(p));
+            }
+            self.snapshot.effective.gap = Gap::Finite(Finite::ZERO);
+        }
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
