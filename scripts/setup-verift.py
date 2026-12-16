@@ -31,21 +31,44 @@ def lean_environment(project, source, out):
     lean = Path(prefix).resolve(strict=True)
     env["PATH"] = str(lean/"bin") + os.pathsep + env["PATH"]
     packages = Path(os.getenv("VERIFT_PACKAGES", source/"lean/.lake/packages"))
-    if not packages.is_dir():
-        # Only fetch the revisions in the signed-off source manifest.
+    # An older, partial package cache may be sufficient for the doctor
+    # but lack the integer interval lemmas used by the scheduling contract.
+    cached = packages.is_dir()
+    modules = {line.split()[-1] for f in [root/"Verift.lean", *root.glob("Verift/**/*.lean")]
+               for line in f.read_text().splitlines() if "import Mathlib." in line}
+    def missing(cache):
+        lib = cache/"mathlib/.lake/build/lib/lean"
+        return sorted(m for m in modules if not (lib/(m.replace(".", "/") + ".olean")).is_file())
+
+    if not cached or missing(packages):
+        if cached:
+            packages = packages.resolve(strict=True)
+            print("Building missing Lean modules in a private copy:", *missing(packages),
+                  file=sys.stderr, flush=True)
+        # Always check out the pinned sources, even when reusing a local
+        # package cache. Never run Lake on the user's checkout or modify it.
         manifest = json.loads((root/"lake-manifest.json").read_bytes())
         for spec in manifest["packages"]:
             repo = root / ".lake/packages" / spec["name"]
+            local = packages / spec["name"]
             run("git", "init", "-q", repo)
             run("git", "remote", "add", "origin", spec["url"], cwd=repo)
-            run("git", "fetch", "--depth=1", "origin", spec["rev"], cwd=repo)
+            run("git", "fetch", "--depth=1", str(local) if cached else "origin",
+                spec["rev"], cwd=repo)
             run("git", "checkout", "--quiet", "--detach", spec["rev"], cwd=repo)
+            if cached and (local/".lake/build").is_dir():
+                shutil.copytree(local/".lake/build", repo/".lake/build", symlinks=True)
         env["MATHLIB_NO_CACHE_ON_UPDATE"] = "1"
-        imports = {line.split()[-1] for f in root.glob("Verift/**/*.lean")
-                   for line in f.read_text().splitlines() if "import Mathlib" in line}
-        if imports:
-            run("lake", "exe", "cache", "get", *sorted(imports), cwd=root, env=env)
-        run("lake", "build", "Verift", cwd=root, env=env)
+        if cached:
+            run("lake", "--no-cache", "build", "Verift.Scheduling", cwd=root, env=env)
+        else:
+            # Standalone Lean files may also import all of Mathlib.
+            run("lake", "exe", "cache", "get", "Mathlib", cwd=root, env=env)
+            if not (root/".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean").is_file():
+                raise RuntimeError("pinned Mathlib cache did not provide Mathlib.olean")
+            run("lake", "build", "Verift", "Verift.Scheduling", cwd=root, env=env)
+        if absent := missing(root/".lake/packages"):
+            raise RuntimeError(f"missing VERIFT Lean imports: {absent}")
         packages = out / "packages"
         (root/".lake/packages").rename(packages)
         (root/".lake/packages").symlink_to(packages)

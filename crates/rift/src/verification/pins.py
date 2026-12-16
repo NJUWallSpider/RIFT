@@ -81,6 +81,7 @@ else:
 solvers = []
 if options["cp_sat"]:
     solvers.append(v.CpSat(build=builds["cp-sat"]["build_id"]))
+    solvers.append(v.CpSatGlobal(build=builds["cp-sat"]["build_id"]))
 if options["highs_numeric"]:
     solvers.append(v.HighsMip(build=builds["highs"]["build_id"]))
 policy = v.TrustPolicy(native=options["native"], solvers=solvers,

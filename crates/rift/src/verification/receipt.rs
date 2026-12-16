@@ -176,7 +176,8 @@ fn inspect(
             "unapproved solver build or contract"
         );
         ensure!(
-            contract == "integer-linear-v1"
+            (fact["solver"] == "cp-sat"
+                && matches!(contract, "integer-linear-v1" | "cp-sat-global-v1"))
                 || (contract == "highs-global-v1" && policy["allow_numeric_oracle"] == true),
             "unapproved contract"
         );

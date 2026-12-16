@@ -118,6 +118,14 @@ pub async fn setup(uv: &Path) -> Result<()> {
     Ok(())
 }
 
+impl Engine {
+    pub(crate) fn has_mathlib_root(&self) -> bool {
+        self.home
+            .join("packages/mathlib/.lake/build/lib/lean/Mathlib.olean")
+            .is_file()
+    }
+}
+
 fn components(engine: &Engine) -> Result<()> {
     let private = engine.home.metadata()?.permissions().mode() & 0o077 == 0;
     ensure!(private, "VERIFT installation is not private");
@@ -133,6 +141,14 @@ fn components(engine: &Engine) -> Result<()> {
         engine.doctor["kernel"]["toolchain_id"].as_str().unwrap()
     );
     println!("VERIFT native  {}", engine.settings.native);
+    println!(
+        "Lean Mathlib   {}",
+        if engine.has_mathlib_root() {
+            "Mathlib.olean installed"
+        } else {
+            "partial installation, use individual modules for standalone checks"
+        }
+    );
     for (name, enabled) in [
         ("cp-sat", engine.settings.cp_sat),
         ("highs", engine.settings.highs_numeric),
