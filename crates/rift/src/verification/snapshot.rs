@@ -112,9 +112,14 @@ pub fn pack_inputs(case: &Path, proof: Option<&Path>) -> Result<(File, u64, Arti
 }
 
 pub fn unpack(input: File, root: &Path, id: ArtifactId) -> Result<()> {
-    unpack_inputs(input, root, id, true)
+    unpack_inputs(input, root, id, true).map(|_| ())
 }
-pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, proof: bool) -> Result<()> {
+pub fn unpack_inputs(
+    mut input: File,
+    root: &Path,
+    id: ArtifactId,
+    proof: bool,
+) -> Result<ArtifactId> {
     let size = input.metadata()?.len();
     ensure!(size <= MAX && size > 0, "invalid snapshot size");
     input.rewind()?;
@@ -124,6 +129,9 @@ pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, proof: bool) 
     );
     input.rewind()?;
     fs::create_dir(root)?;
+    // A prepared job is the case-only prefix of every proof submission.
+    // Derive its ID here from the authenticated stream, not a client hint.
+    let mut case_end = None;
     let mut files = BTreeSet::new();
     while input.stream_position()? < size {
         let mut header = [0; 10];
@@ -141,6 +149,13 @@ pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, proof: bool) 
             allowed(&name) && (proof || name.starts_with("case/")) && files.insert(name.clone()),
             "invalid or duplicate entry"
         );
+        if name.starts_with("proof/") {
+            if case_end.is_none() {
+                case_end = Some(input.stream_position()? - 10 - n as u64);
+            }
+        } else {
+            ensure!(case_end.is_none(), "case entries must precede the proof");
+        }
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap())?;
         let mut file = File::create_new(&path)?;
@@ -155,5 +170,38 @@ pub fn unpack_inputs(mut input: File, root: &Path, id: ArtifactId, proof: bool) 
         files.contains("case/case.json") && (!proof || files.contains("proof/Solution.lean")),
         "missing case or proof"
     );
-    Ok(())
+    if let Some(end) = case_end {
+        input.rewind()?;
+        return Ok(ArtifactId(
+            blake3::Hasher::new()
+                .update_reader(input.take(end))?
+                .finalize(),
+        ));
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn submitted_case_matches_its_warmup_independently_of_proof() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let case = root.path().join("case");
+        let proof = root.path().join("proof");
+        fs::create_dir(&case)?;
+        fs::create_dir(&proof)?;
+        fs::write(case.join("case.json"), b"{}")?;
+        let (_, _, warm) = pack_inputs(&case, None)?;
+        for version in ["a", "b"] {
+            fs::write(proof.join("Solution.lean"), version)?;
+            let (file, _, full) = pack(&case, &proof)?;
+            assert_ne!(warm, full);
+            assert_eq!(
+                unpack_inputs(file, &root.path().join(version), full, true)?,
+                warm
+            );
+        }
+        Ok(())
+    }
 }

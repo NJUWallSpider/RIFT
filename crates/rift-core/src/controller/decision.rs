@@ -111,6 +111,7 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
+        self.snapshot.proof_window = primal.map(|p| self.proof_window(p.bound.claim_id));
         let decision = self.decide(primal, effects);
         // Only a VERIFT optimum selects the proof's supporting witness.
         // A cancellation or a native decision keeps the search incumbent.

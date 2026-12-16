@@ -200,6 +200,9 @@ pub struct SolveStatistics {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SolveSnapshot {
+    /// Live scheduling information only. Never evidence in the journal or result.
+    #[serde(skip)]
+    pub proof_window: Option<crate::controller::ProofWindow>,
     #[serde(default)]
     pub proof: crate::proof::ProofSummary,
     #[serde(default)]

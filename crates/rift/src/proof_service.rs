@@ -6,7 +6,7 @@ use crate::{
     report,
     runtime::EventSink,
     session::SessionPaths,
-    verification::{Control, Engine, Job, WarmCase, snapshot},
+    verification::{Control, Engine, Job, WarmCase, WarmQueue, snapshot, wait_for_conflict},
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -31,7 +31,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt},
     net::UnixStream,
-    sync::{Mutex, mpsc, watch},
+    sync::{Mutex, watch},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -243,6 +243,7 @@ struct Index {
     accepted: BTreeMap<String, (String, Value)>,
     attempts: BTreeMap<String, Value>,
     controls: BTreeMap<String, Arc<Control>>,
+    formal_cases: BTreeMap<String, ArtifactId>,
     verifying: HashMap<ArtifactId, Weak<Mutex<()>>>,
     workers: JoinSet<()>,
 }
@@ -289,6 +290,7 @@ pub struct Service {
     sink: EventSink,
     view: watch::Receiver<SolveSnapshot>,
     index: Mutex<Index>,
+    warm: Arc<WarmQueue>,
     offsets: std::sync::Mutex<BTreeMap<u64, u64>>,
 }
 impl Service {
@@ -308,15 +310,16 @@ impl Service {
             sink,
             view,
             index: Mutex::default(),
+            warm: Arc::default(),
             offsets: Default::default(),
         })
     }
     pub async fn serve(self: Arc<Self>, socket: ReportSocket, stop: CancellationToken) {
-        let (warm, cases) = mpsc::channel(3);
         let warm_stop = stop.child_token();
         let mut warm_workers = JoinSet::new();
         warm_workers.spawn(self.engine.clone().warm_worker(
-            cases,
+            self.warm.clone(),
+            self.view.clone(),
             self.paths.root.join("proof-warmup.jsonl"),
             warm_stop.clone(),
         ));
@@ -330,11 +333,10 @@ impl Service {
                     let Ok((mut stream,_))=stream else{break};
                     if !stream.peer_cred().is_ok_and(|c|c.uid()==rustix::process::geteuid().as_raw()){continue}
                     let server=self.clone();
-                    let warm=warm.clone();
                     clients.spawn(async move{
                         // Never time out between Controller admission and starting
                         // the independent verification task. Only IO is timed.
-                        let response=server.request(&mut stream, &warm).await.unwrap_or_else(|e|json!({"error":format!("{e:#}")}));
+                        let response=server.request(&mut stream).await.unwrap_or_else(|e|json!({"error":format!("{e:#}")}));
                         let _=tokio::time::timeout(crate::ipc::CONNECTION_TIMEOUT,framing::write(&mut stream,&response)).await;
                     });
                 }
@@ -357,11 +359,7 @@ impl Service {
         tasks.shutdown().await;
     }
 
-    async fn request(
-        self: &Arc<Self>,
-        socket: &mut UnixStream,
-        warm: &mpsc::Sender<WarmCase>,
-    ) -> Result<Value> {
+    async fn request(self: &Arc<Self>, socket: &mut UnixStream) -> Result<Value> {
         let req = tokio::time::timeout(
             crate::ipc::CONNECTION_TIMEOUT,
             framing::read::<ReportRequest>(socket),
@@ -461,28 +459,36 @@ impl Service {
                     receive_snapshot(socket, bytes),
                 )
                 .await??;
+                let requested = crate::verification::requested_claim(&scope.expected)?;
                 if operation == ManagedOperation::Warmup {
+                    let candidate = self.view.borrow().assess_proof(requested.as_deref());
+                    self.sink.proof_updates.candidate(
+                        self.sink.clock.elapsed(),
+                        requested.as_deref(),
+                        candidate.as_ref(),
+                    );
                     let queued = self.engine.settings.reuse != "off"
                         && scope.reuse != "off"
                         && scope.policy["reuse"] != "off"
                         && scope.prefetch.is_none()
-                        && warm
-                            .try_send(WarmCase {
-                                file,
-                                scope,
-                                job: Job {
-                                    model: self.paths.model(),
-                                    id: state.model_id,
-                                    sense: state.objective_sense,
-                                    requested: None,
-                                    attempt: Attempt {
-                                        id: req.request_id,
-                                        goal: 0,
-                                        snapshot: digest,
-                                    },
+                        && !candidate.as_ref().is_some_and(|v| v.conflict);
+                    if queued {
+                        self.warm.schedule(WarmCase {
+                            file,
+                            scope,
+                            job: Job {
+                                model: self.paths.model(),
+                                id: state.model_id,
+                                sense: state.objective_sense,
+                                requested,
+                                attempt: Attempt {
+                                    id: req.request_id,
+                                    goal: 0,
+                                    snapshot: digest,
                                 },
-                            })
-                            .is_ok();
+                            },
+                        });
+                    }
                     return Ok(json!({"queued": queued}));
                 }
                 let mut index = self.index.lock().await;
@@ -510,7 +516,7 @@ impl Service {
                     scope.prefetch.is_some() == (operation == ManagedOperation::Prefetch),
                     "inconsistent solver request"
                 );
-                tokio::task::spawn_blocking(move || {
+                let case_id = tokio::task::spawn_blocking(move || {
                     snapshot::unpack_inputs(
                         file,
                         &destination,
@@ -519,8 +525,15 @@ impl Service {
                     )
                 })
                 .await??;
-                let (control, reply, goal, requested) = if formal {
-                    let requested = crate::verification::requested_claim(&scope.expected)?;
+                if operation != ManagedOperation::Prefetch {
+                    let candidate = self.view.borrow().assess_proof(requested.as_deref());
+                    self.sink.proof_updates.candidate(
+                        self.sink.clock.elapsed(),
+                        requested.as_deref(),
+                        candidate.as_ref(),
+                    );
+                }
+                let (control, reply, goal) = if formal {
                     let ack = self
                         .sink
                         .request(Event::ProofOffered {
@@ -537,13 +550,14 @@ impl Service {
                     let control = Arc::new(Control::new(&id, self.sink.clone()));
                     let reply = control.snapshot(false);
                     index.controls.insert(id.clone(), control.clone());
-                    (Some(control), reply, ack.id.0, requested)
+                    index.formal_cases.insert(id.clone(), case_id);
+                    (Some(control), reply, ack.id.0)
                 } else {
                     let reply = json!({"attempt_id":id,"status":"preparing","draft":true,"operation":operation});
                     self.sink
                         .proof_updates
                         .draft(self.sink.clock.elapsed(), &reply);
-                    (None, reply, 0, None)
+                    (None, reply, 0)
                 };
                 index
                     .accepted
@@ -612,13 +626,14 @@ impl Service {
         // Drop the losing future (and its pipe) before waiting for exit.
         let result = tokio::select! {
             biased;
-            verdict = run => Some(verdict),
-            _ = control.cancelled() => None,
+            candidate = wait_for_conflict(self.view.clone(), job.requested.as_deref()) => Err(Some(candidate)),
+            verdict = run => Ok(verdict),
+            _ = control.cancelled() => Err(None),
         };
         control.wait_for_exit().await;
         let (receipt, mut response) = match result {
-            Some(Ok((receipt, response))) => (Some(Box::new(receipt)), response),
-            Some(Err(error)) => {
+            Ok(Ok((receipt, response))) => (Some(Box::new(receipt)), response),
+            Ok(Err(error)) => {
                 let file = self.paths.root.join("proof").join(id).join("receipt.json");
                 let report = crate::verification::read(&file).unwrap_or_default();
                 let status = if report["status"] == "rejected" {
@@ -632,7 +647,18 @@ impl Service {
                     .unwrap_or_else(|| format!("{error:#}"));
                 (None, json!({"status":status, "diagnostic":diagnostic}))
             }
-            None => (
+            Err(Some(candidate)) => {
+                let target = candidate.requested.as_deref().unwrap_or("infeasible");
+                let diagnostic = format!(
+                    "INCUMBENT_CONFLICT: requested {target} conflicts with verified primal {}. Verification stopped. Recheck the target against the current incumbent.",
+                    candidate.primal.get()
+                );
+                (
+                    None,
+                    json!({"status":"unverified","diagnostic":diagnostic,"code":"INCUMBENT_CONFLICT","assessment":candidate}),
+                )
+            }
+            Err(None) => (
                 None,
                 json!({"status":"cancelled",
                 "diagnostic":"verification cancelled or client disconnected"}),
@@ -644,6 +670,12 @@ impl Service {
         {
             let mut index = self.index.lock().await;
             index.controls.remove(id);
+            if let Some(case) = index.formal_cases.remove(id)
+                && (response["status"] == "cancelled" || response["code"] == "INCUMBENT_CONFLICT")
+                && !index.formal_cases.values().any(|other| *other == case)
+            {
+                self.warm.cancel(case);
+            }
             index.attempts.insert(id.clone(), response);
         }
         let _ = self

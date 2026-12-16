@@ -11,6 +11,80 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Exact, minimization-normalized inputs shared by admission and adjudication.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProofWindow {
+    primal: Q,
+    strict: Option<Q>,
+    required: Q,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Candidate {
+    pub requested: Option<String>,
+    pub primal: Finite,
+    pub required: String,
+    pub required_approx: Finite,
+    pub conflict: bool,
+    pub would_close: bool,
+    pub goal_id: Option<u64>,
+    pub meets_goal: Option<bool>,
+}
+
+impl ProofWindow {
+    fn classify(&self, bound: &Q) -> Option<Reason> {
+        if self.strict.as_ref().is_some_and(|s| bound > s) {
+            return Some(Reason::Inconsistent);
+        }
+        if bound > &self.primal {
+            let (d, p) = (exact::display(bound)?, exact::display(&self.primal)?);
+            return Some(if Controller::above(d, p) {
+                Reason::Inconsistent
+            } else {
+                Reason::Optimal
+            });
+        }
+        if bound == &self.primal {
+            Some(Reason::Optimal)
+        } else if bound >= &self.required {
+            Some(Reason::GapLimit)
+        } else {
+            None
+        }
+    }
+}
+
+impl crate::state::SolveSnapshot {
+    /// A prediction for the requested bound itself, never a proof or a refutation.
+    pub fn assess_proof(&self, requested: Option<&str>) -> Option<Candidate> {
+        let window = self.proof_window.as_ref()?;
+        let norm = |q| normalize(self.objective_sense, q);
+        let goal = self.proof.goal.as_ref();
+        let (fit, meets_goal) = match requested {
+            Some(raw) => {
+                let b = norm(exact::rational(raw)?);
+                let meets = goal
+                    .and_then(|g| g.requested.as_deref())
+                    .and_then(exact::rational)
+                    .map(|t| b >= norm(t));
+                (window.classify(&b), meets)
+            }
+            None => (Some(Reason::Inconsistent), None),
+        };
+        let required = norm(window.required.clone());
+        Some(Candidate {
+            requested: requested.map(str::to_owned),
+            primal: exact::display(&norm(window.primal.clone()))?,
+            required_approx: exact::display(&required)?,
+            required: required.to_string(),
+            conflict: fit == Some(Reason::Inconsistent),
+            would_close: matches!(fit, Some(Reason::Optimal | Reason::GapLimit)),
+            goal_id: goal.map(|g| g.id),
+            meets_goal,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Gate {
     pub(super) numbers: BTreeMap<ClaimId, Q>,
@@ -174,15 +248,13 @@ impl Controller {
         Some((self.proved()?, ClaimId(goal.issued_seq.0)))
     }
 
-    // Apply the existing solver crossing tolerance only on the infeasible
-    // side of a floating witness. Never relax a positive gap or an exact check.
-    fn tolerated_crossing(&self, id: ClaimId, bound: &Q) -> bool {
-        let primal = &self.proof.numbers[&id];
-        bound > primal
-            && !self.proof.strict.contains(&id)
-            && exact::display(bound)
-                .zip(exact::display(primal))
-                .is_some_and(|(d, p)| !Self::above(d, p))
+    pub(super) fn proof_window(&self, id: ClaimId) -> ProofWindow {
+        let primal = self.proof.numbers[&id].clone();
+        ProofWindow {
+            required: threshold(&primal, &self.proof.eps),
+            primal,
+            strict: self.strict_best().map(|i| self.proof.numbers[&i].clone()),
+        }
     }
 
     pub(super) fn strict_best(&self) -> Option<ClaimId> {
@@ -289,8 +361,13 @@ impl Controller {
                 }
             }
             (Some(id), Some(b)) => {
-                let p = &self.proof.numbers[&id];
-                if b == *p || self.tolerated_crossing(id, &b) {
+                let reason = self.proof_window(id).classify(&b)?;
+                if reason == Reason::Inconsistent {
+                    // Exact contradictions were handled above. A large crossing
+                    // with only a floating incumbent cannot support a decision.
+                    return None;
+                }
+                if reason == Reason::Optimal {
                     // A floating assignment can displace a strict optimum
                     // even within its own lane. Prefer the exact artifact.
                     if !self.proof.strict.contains(&id)
@@ -299,16 +376,8 @@ impl Controller {
                     {
                         witness = Some(exact);
                     }
-                    Reason::Optimal
-                } else if b > *p {
-                    // Strict contradictions were handled above. A larger
-                    // numerical discrepancy cannot support a decision.
-                    return None;
-                } else if b >= threshold(p, &self.proof.eps) {
-                    Reason::GapLimit
-                } else {
-                    return None;
                 }
+                reason
             }
             _ => return None,
         };

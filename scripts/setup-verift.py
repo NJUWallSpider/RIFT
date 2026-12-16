@@ -91,8 +91,13 @@ def build_author_modules(project, lean, packages, out):
     print("Building standalone VERIFT Lean imports", file=sys.stderr, flush=True)
     for name in ("Verift/Model", "Verift", "Verift/Claim", "Verift/View", "Verift/Fact",
                  "Verift/Bounds", "Verift/Native", "Verift/Scheduling", "Verift/CP"):
-        run(lean / "bin/lean", "-o", dest / (name + ".olean"), name + ".lean",
+        code = ["-c", "Native.c"] if name == "Verift/Native" else []
+        run(lean / "bin/lean", "-o", dest / (name + ".olean"), *code, name + ".lean",
             cwd=root, env=env)
+    # One archive per pinned toolchain. A scratch link pulls the initializer
+    # only if referenced. Neither the host verifier nor its cache reads it.
+    run(lean / "bin/leanc", "-O3", "-c", "Native.c", "-o", "Native.o", cwd=root, env=env)
+    run(lean / "bin/llvm-ar", "rcs", dest / "libVeriftNative.a", "Native.o", cwd=root, env=env)
 
 
 def install(root, deps, source, home, uv, target):

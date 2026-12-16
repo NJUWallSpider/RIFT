@@ -173,7 +173,18 @@ impl ProofFeed {
             }
             "proof_checked" => {
                 let label = self.pending.remove(attempt).unwrap_or_else(subject);
-                if row["cancelled"] == true {
+                if row["code"] == "INCUMBENT_CONFLICT" {
+                    (
+                        Kind::Warning,
+                        format!(
+                            "{label} · {}",
+                            t(
+                                "Stopped due to incumbent conflict",
+                                "与已核验可行解冲突，已停止核验"
+                            )
+                        ),
+                    )
+                } else if row["cancelled"] == true {
                     (
                         Kind::Host,
                         format!("{label} · {}", t("Verification cancelled", "核验已取消")),
@@ -210,7 +221,17 @@ impl ProofFeed {
                     "resolved" => (Kind::Draft, t("ready", "已就绪")),
                     _ => (Kind::Warning, t("unsuccessful", "未通过")),
                 };
-                (kind, format!("{op} · {status}{}", reuse(lang, row)))
+                let mut text = format!("{op} · {status}{}", reuse(lang, row));
+                let error = &row["lean_error"];
+                if let Some(file) = error["file"].as_str() {
+                    text += &format!(
+                        " · {file}:{}:{} · {}",
+                        error["line"],
+                        error["column"],
+                        error["message"].as_str().unwrap_or_default()
+                    );
+                }
+                (kind, text)
             }
             _ => return None,
         };

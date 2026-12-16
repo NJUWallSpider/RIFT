@@ -170,6 +170,7 @@ impl ProofMessage {
 pub struct Updates {
     count: u64,
     recent: VecDeque<Value>,
+    pub(crate) last_candidate: Option<Option<String>>,
     // An explanation of a change of plan must survive bursts of draft checks
     // and long tool outputs in the file-based research log.
     message_count: u64,
@@ -225,6 +226,9 @@ impl Publisher {
             if let Some(id) = issued {
                 updates.issued.insert(id);
             }
+            if update["type"] == "proof_candidate" {
+                updates.last_candidate = Some(update["requested"].as_str().map(str::to_owned));
+            }
             updates.count += 1;
             if updates.recent.len() == LIMIT {
                 updates.recent.pop_front();
@@ -279,12 +283,33 @@ impl Publisher {
         }
     }
 
+    pub fn candidate(
+        &self,
+        elapsed: u64,
+        requested: Option<&str>,
+        assessment: Option<&rift_core::controller::Candidate>,
+    ) {
+        if self.0.receiver_count() > 0 {
+            self.send(
+                elapsed,
+                json!({"type":"proof_candidate","requested":requested,"assessment":assessment}),
+                None,
+            );
+        }
+    }
+
     pub fn draft(&self, elapsed: u64, result: &Value) {
         if self.0.receiver_count() > 0 {
             let mut update = json!({"type":"draft","attempt_id":result["attempt_id"],
                 "operation":result["operation"],"status":result["status"],
                 "theorem_hit":result["theorem_hit"],"fact_hits":result["fact_hits"],
                 "solver_run_us":result["solver_run_us"]});
+            if result["operation"] == "check_lean" && result["status"] == "rejected" {
+                update["code"] = result["code"].clone();
+                if result["lean_error"].is_object() {
+                    update["lean_error"] = result["lean_error"].clone();
+                }
+            }
             if result["operation"] == "prefetch" {
                 for key in ["fact_count", "code"] {
                     if !result[key].is_null() {
@@ -321,6 +346,12 @@ impl Publisher {
                 diagnostic,
             } => {
                 let mut row = json!({"type":"proof_checked","attempt_id":attempt.id,"verified":receipt.is_some()});
+                if diagnostic
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("INCUMBENT_CONFLICT:"))
+                {
+                    row["code"] = json!("INCUMBENT_CONFLICT");
+                }
                 if diagnostic.as_deref() == Some("verification cancelled or client disconnected") {
                     row["cancelled"] = json!(true);
                 }

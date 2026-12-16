@@ -18,6 +18,8 @@ A `resolved` response to `prefetch` supplies the requested solver premises. Use 
 
 Even with full data, local Lean or `check_lean` can prove a conditional theorem without running the computation. Report `lean_stage` and `native_stage` separately in `verification_progress`. They can overlap and `verification_ms` covers the whole attempt. Reusing a compiled goal establishes no verdict. Wait for the official `verify` receipt and Controller decision. Compare against the exact requested threshold. A larger lower bound is stronger for minimization and a smaller upper bound is stronger for maximization.
 
+Use the Controller’s `candidate_assessment` for the latest proposed bound. `meets_goal` compares it with the named goal, `would_close` means it meets the current gap requirement if verified, and `conflict` flags an incumbent conflict. Avoid estimating fractions. Report the file, line and cause from `lean_error` as diagnostic data only.
+
 ## 2. Staying accurate
 
 The Controller decides which mathematical conclusions are accepted. Distinguish the following kinds of evidence.

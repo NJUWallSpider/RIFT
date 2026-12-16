@@ -11,7 +11,7 @@ mod preload;
 pub(crate) use preload::select_scratch_profile;
 mod warmup;
 pub use install::{copy_skill, doctor, setup};
-pub(crate) use warmup::WarmCase;
+pub(crate) use warmup::{WarmCase, WarmQueue, wait_for_conflict};
 mod receipt;
 pub mod snapshot;
 use crate::{
@@ -108,6 +108,7 @@ impl Engine {
             "author-lean/Verift/Fact.olean",
             "author-lean/Verift/Bounds.olean",
             "author-lean/Verift/Native.olean",
+            "author-lean/libVeriftNative.a",
             "author-lean/Verift/CP.olean",
             "author-lean/Verift/Scheduling.olean",
         ] {

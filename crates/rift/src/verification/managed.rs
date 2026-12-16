@@ -184,7 +184,10 @@ impl Engine {
                 "invalid Lean editor response: {}",
                 report["detail"]
             );
-            let mut summary = json!({"status":report["status"],"draft":true});
+            let mut summary = json!({"status":report["status"],"draft":true,"code":report["code"]});
+            if let Some(error) = lean_error(&report) {
+                summary["lean_error"] = error;
+            }
             summary["digest"] = project(public, &job.attempt.id, report)?;
             return Ok(summary);
         }
@@ -267,6 +270,56 @@ pub(super) fn check_builds(approved: &Value, report: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Only public proof locations and a bounded Lean explanation. Host stderr,
+/// paths, tactic traces and the remainder of the worker report stay private.
+fn lean_error(report: &Value) -> Option<Value> {
+    if report["status"] != "rejected" || report["stage"] != "lean" {
+        return None;
+    }
+    let detail = report["detail"].as_str()?;
+    let mut lines = detail.lines();
+    let (file, line, column, first) = lines.by_ref().find_map(|line| {
+        let (pos, kind) = line.split_once(": error")?;
+        // Lean emits both "error:" and "error(lean.unknownIdentifier):".
+        let text = kind.strip_prefix(':').or_else(|| {
+            let (tag, text) = kind.strip_prefix('(')?.split_once("):")?;
+            tag.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_'))
+                .then_some(text)
+        })?;
+        let mut fields = pos.rsplitn(3, ':');
+        let col = fields.next()?.parse::<u32>().ok()?;
+        let n = fields.next()?.parse::<u32>().ok()?;
+        let file = fields.next()?;
+        (file.ends_with(".lean")
+            && (file == "Solution.lean" || file.starts_with("Proof/"))
+            && file.len() <= 180
+            && !file.contains("..")
+            && file
+                .chars()
+                .all(|c| c.is_alphanumeric() || "/_-.'".contains(c)))
+        .then_some((file, n, col, text))
+    })?;
+    let message: String = std::iter::once(first)
+        .chain(lines)
+        .take(10)
+        .take_while(|s| {
+            !s.contains(": error")
+                && !s.contains(": warning")
+                && !s
+                    .split_whitespace()
+                    .any(|part| part.starts_with('/') && part.len() > 1)
+        })
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(520)
+        .collect();
+    Some(json!({"file":file,"line":line,"column":column,"message":message}))
+}
+
 fn project(public: &Path, id: &str, mut report: Value) -> Result<Value> {
     report[if id.starts_with('A') {
         "rift_attempt"
@@ -283,6 +336,25 @@ fn project(public: &Path, id: &str, mut report: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn projects_only_a_bounded_public_lean_error() {
+        let mut report = json!({"stage":"lean","status":"rejected","detail":"private host context\nSolution.lean:4:2: error: Type mismatch\n  h\nhas type\n  Generated.Spec.Data\n/Users/private/log"});
+        let error = lean_error(&report).unwrap();
+        assert_eq!(
+            error,
+            json!({"file":"Solution.lean","line":4,"column":2,"message":"Type mismatch h has type Generated.Spec.Data"})
+        );
+        report["detail"] = json!(
+            "Solution.lean:2:7: error(lean.unknownIdentifier): Unknown constant `List.sum_ofFn`"
+        );
+        assert_eq!(
+            lean_error(&report).unwrap()["message"],
+            "Unknown constant `List.sum_ofFn`"
+        );
+        report["detail"] = json!("/Users/private/Solution.lean:2:3: error: failed");
+        assert!(lean_error(&report).is_none());
+    }
+
     #[test]
     fn scope_can_only_narrow_explicit_authority() {
         let approved = json!({"native":true,"epoch":1,"domain":"local","issuers":[],"allow_numeric_oracle":false,

@@ -1,6 +1,7 @@
 mod claims;
 mod decision;
 mod proof;
+pub use proof::{Candidate, ProofWindow};
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -116,6 +117,7 @@ impl Controller {
             return Err(ControllerError::InvalidConfig);
         }
         let snapshot = SolveSnapshot {
+            proof_window: None,
             proof: Default::default(),
             exact: Default::default(),
             adaptive_cutoff: None,

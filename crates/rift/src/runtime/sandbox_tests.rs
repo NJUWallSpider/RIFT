@@ -430,6 +430,7 @@ async fn probe_managed_solvers(probe: ManagedProbe<'_>) -> Result<()> {
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
     let (sink, inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
+    let proof_feed = sink.proof_updates.subscribe();
     EventSink::acknowledge_probes(inbox);
     let broker = Arc::new(crate::broker::Broker::new(
         engine.clone(),
@@ -556,6 +557,10 @@ PY"#,
 python -I -c 'import verift as v; assert not hasattr(v.Session, "start")'
 python -I "$RIFT_VERIFT_SKILL/prepare.py" draft --bound 4 --lp
 test "$(cat "$RIFT_LEAN_PROFILE")" = base
+printf '%s\n' 'import Verift.Native' 'def main : IO Unit := IO.println true' > Trial.lean
+lean -c Trial.c Trial.lean
+leanc -O3 Trial.c -o trial
+test "$(./trial)" = true
 printf '%s\n' '#check List.sum_toFinset' '#check Verift.project_absurd' > Good.lean
 lean Good.lean
 printf '%s\n' '#check List.sum_ofFn' > Bad.lean
@@ -633,6 +638,16 @@ echo '-- distinct proof for Controller' >> draft/proof/Solution.lean
                 180_000,
             )
             .await?;
+            let rows = proof_feed.borrow().since(&mut 0);
+            assert!(
+                rows.iter()
+                    .any(|e| e["lean_error"]["file"] == "Solution.lean"
+                        && e["lean_error"]["line"] == 2
+                        && e["lean_error"]["message"]
+                            .as_str()
+                            .is_some_and(|m| m.contains("List.sum_ofFn"))),
+                "{rows:?}"
+            );
             let draft = private.workspace.join("draft");
             let (file, _, digest) = snapshot::pack(&draft.join("case"), &draft.join("proof"))?;
             let path = paths.root.join("submitted");

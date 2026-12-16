@@ -123,11 +123,12 @@ impl Observer {
                 break;
             }
             let mut next_cursor = message_cursor;
-            let (proof_progress, proof_messages) = {
+            let (proof_progress, proof_messages, candidate) = {
                 let updates = self.proof_updates.borrow_and_update();
                 (
                     updates.since(&mut proof_cursor),
                     updates.messages_since(&mut next_cursor),
+                    updates.last_candidate.clone(),
                 )
             };
             let review = proof_messages.iter().rev().find(|m| m.questions_adaptive());
@@ -139,6 +140,7 @@ impl Observer {
                 "proof_messages": proof_messages,
                 "readable_paths": readable_paths(&self.paths),
                 "proof_progress": proof_progress,
+                "candidate_assessment": candidate.and_then(|q| snapshot.assess_proof(q.as_deref())),
                 "log_excerpts": excerpts,
                 "snapshot": snapshot,
                 "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
@@ -763,6 +765,14 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
                 };
                 break;
             }
+            Some("proof_checked") if event["code"] == "INCUMBENT_CONFLICT" => (
+                "候选证明目标与已核验可行解冲突，已停止本次核验。",
+                "Verification stopped because the target conflicts with the incumbent.",
+            ),
+            Some("proof_candidate") if event["assessment"]["would_close"] == true => (
+                "候选界达到结案门槛，仍需正式核验。",
+                "The candidate meets the gap requirement and still needs verification.",
+            ),
             Some("proof_checked") if event["cancelled"] == true => {
                 ("本次核验已取消。", "Verification cancelled.")
             }
@@ -804,6 +814,22 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
                     "The Lean draft compiled. Full verification is still pending.",
                 ),
                 Some("preparing") => ("正在检查证明草稿。", "A draft check is running."),
+                Some("rejected") if event["lean_error"].is_object() => {
+                    let e = &event["lean_error"];
+                    let place = format!(
+                        "{}:{}:{}",
+                        e["file"].as_str().unwrap_or_default(),
+                        e["line"],
+                        e["column"]
+                    );
+                    let message = e["message"].as_str().unwrap_or_default();
+                    text += &if zh {
+                        format!(" Lean 草稿在 {place} 报错，{message}。")
+                    } else {
+                        format!(" Lean draft failed at {place} ({message}).")
+                    };
+                    break;
+                }
                 Some("unverified" | "rejected") => {
                     ("本次草稿检查未通过。", "A draft check did not pass.")
                 }

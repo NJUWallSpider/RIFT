@@ -1246,3 +1246,56 @@ fn witness_can_only_target_an_active_adaptive_global_report() {
         Some(rift_core::state::Source::Witness)
     );
 }
+
+#[test]
+fn candidate_fit_uses_the_exact_controller_threshold_and_crossing_policy() {
+    for (sense, sign) in [
+        (ObjectiveSense::Minimize, 1.),
+        (ObjectiveSense::Maximize, -1.),
+    ] {
+        let mut run = Run::new(sense, 0.0001);
+        let eval = |run: &Run, value: f64| {
+            run.controller
+                .snapshot()
+                .assess_proof(Some(&(value * sign).to_string()))
+        };
+        assert!(eval(&run, 329900.).is_none());
+        let p = sign * 326481.1428279898;
+        run.floating_primal(Lane::Adaptive, p);
+        run.claim(Lane::Adaptive, agent_bound(p));
+        let candidate = eval(&run, 326481.).unwrap();
+        assert_eq!(candidate.meets_goal, Some(true));
+        assert!(candidate.would_close && !candidate.conflict);
+        assert!(eval(&run, 329900.).unwrap().conflict);
+        assert!(
+            run.controller
+                .snapshot()
+                .assess_proof(None)
+                .unwrap()
+                .conflict
+        );
+        assert!(!eval(&run, 326448.).unwrap().would_close);
+        let at_limit = run
+            .controller
+            .snapshot()
+            .assess_proof(Some(&candidate.required))
+            .unwrap();
+        assert!(at_limit.would_close && at_limit.meets_goal == Some(true));
+        assert!(eval(&run, 326481.142827991).unwrap().would_close);
+        assert!(run.controller.snapshot().proof.evidence.is_none());
+        assert!(!run.controller.can_commit());
+        let bound = (326481. * sign).to_string();
+        let attempt = run.direct(Some(&bound));
+        run.checked(attempt, Some(&bound));
+        run.finish(TerminationReason::GapLimit);
+    }
+    let mut run = Run::min();
+    run.primal(Lane::Baseline, 20.);
+    assert!(
+        run.controller
+            .snapshot()
+            .assess_proof(Some("20.000000000000000001"))
+            .unwrap()
+            .conflict
+    );
+}

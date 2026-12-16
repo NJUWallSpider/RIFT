@@ -312,6 +312,13 @@ impl Environment {
         let wrapper = bin.join("lean");
         fs::write(&wrapper, include_bytes!("lean.sh"))?;
         fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
+        let linker = bin.join("leanc");
+        self.environment.insert(
+            "RIFT_LEAN_NATIVE".into(),
+            string(&engine.home.join("author-lean/libVeriftNative.a"))?,
+        );
+        fs::write(&linker, include_bytes!("leanc.sh"))?;
+        fs::set_permissions(&linker, Permissions::from_mode(0o500))?;
         // Keep even the author's default local state outside the workspace
         // shared read-only with Observer. The managed cache is host-only.
         let state = paths.root.join("proof-agent/draft-state");
