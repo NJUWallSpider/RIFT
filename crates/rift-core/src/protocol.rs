@@ -137,5 +137,9 @@ pub enum BrokerCommand {
         task: String,
         offset: u64,
     },
+    Response {
+        task: String,
+        offset: u64,
+    },
     List,
 }

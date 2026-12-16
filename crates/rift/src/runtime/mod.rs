@@ -151,6 +151,7 @@ pub async fn solve(
     let finished = socket.finished.clone();
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
+    let manage_cp = loaded.as_ref().is_ok_and(|engine| engine.settings.cp_sat);
     match loaded {
         Ok(engine) => {
             let private = paths.proof_paths()?;
@@ -284,7 +285,18 @@ pub async fn solve(
                 let config = Arc::clone(&config);
                 let prepare_stop = stop.clone();
                 tokio::task::spawn_blocking(move || {
-                    Environment::adaptive(&paths, &config, model, &socket_path, &uv, &prepare_stop)
+                    let mut env = Environment::adaptive(
+                        &paths,
+                        &config,
+                        model,
+                        &socket_path,
+                        &uv,
+                        &prepare_stop,
+                    )?;
+                    if manage_cp {
+                        env.enable_cp_broker()?;
+                    }
+                    Ok::<_, anyhow::Error>(env)
                 })
                 .await
             };

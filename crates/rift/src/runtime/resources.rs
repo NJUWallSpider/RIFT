@@ -16,6 +16,7 @@ pub enum Role {
 /// each get `threads` cores. macOS has no limits beyond the solver's thread
 /// count.
 pub struct Resources {
+    pub(crate) threads: u32,
     #[cfg(target_os = "linux")]
     placement: super::linux::Placement,
 }
@@ -25,6 +26,7 @@ impl Resources {
         #[cfg(not(target_os = "linux"))]
         let _ = (id, threads);
         Arc::new(Self {
+            threads,
             #[cfg(target_os = "linux")]
             placement: super::linux::Placement::new(id, threads),
         })

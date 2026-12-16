@@ -40,7 +40,11 @@ Network, installation, backend, and source permissions must all be satisfied at 
 
 ## Managed computations
 
-An available Solver Broker accepts a JSON file with `rift broker submit request.json`. The task ID can be used with `rift broker result TASK`. The same permissions on solver backends apply here. The service operates on a snapshot and can continue after this conversation ends.
+With CP-SAT authorized and `RIFT_CP_BROKER` set, ordinary OR-Tools Python `solver.solve(model)` sends supported feasibility models to the host automatically. This includes bounded integer rows, enforcement literals, optional intervals, NoOverlap, NoOverlap2D, Cumulative, AllDifferent and common Boolean constraints. Both a plain feasibility model and `minimize(0)` are supported. The return status, `solver.value(x)` and search statistics use the native interface. If enabled, `log_search_progress` output is delivered when the search returns. The session thread limit still applies.
+
+A managed search exposes `solver.rift_task_id` and, for an authenticated infeasibility result, `solver.rift_fact_ids`. Include relevant task IDs and the mathematical connection to the original model in your evidence. Explain how any excluded solutions are covered, including symmetry reductions, rounding and case splits. A timeout or unknown status leaves the question open. Nonzero objectives, callbacks, unsupported parameters and other unsupported models keep local behavior. Inspect `getattr(solver, "rift_fallback_reason", None)` to identify a fallback.
+
+An available Solver Broker also accepts a JSON file with `rift broker submit request.json`. The task ID can be used with `rift broker result TASK`. The same permissions on solver backends apply here. The service operates on a snapshot and can continue after this conversation ends.
 
 The CP-SAT request is `{"format":"rift-solver-v1","backend":"cp-sat","model":"..."}`. The model string is a CpModelProto in protobuf text format. The result concerns feasibility.
 

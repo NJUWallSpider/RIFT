@@ -151,6 +151,8 @@ impl Environment {
                 format!("{}:{}/bin:/usr/bin:/bin", string(&bin)?, string(&venv)?),
             ),
             ("TMPDIR".into(), string(&scratch)?),
+            // zsh uses TMPPREFIX for here-documents, defaulting to /tmp/zsh even with TMPDIR set.
+            ("TMPPREFIX".into(), string(&scratch.join("zsh"))?),
             report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
             ("RIFT_PYTHON".into(), string(&python)?),
@@ -230,8 +232,8 @@ impl Environment {
         let site = engine.home.join("site").canonicalize()?;
         // The VERIFT CLI and Python SDK both enter the same pinned executable.
         // The callback only exists in this sandbox. Host workers use env_clear.
-        // macOS authenticates the supervisor by executable path. A symlink
-        // into the tools bin directory would change that identity.
+        // Use the pinned worker directory directly. Only the authoring package
+        // is visible to the sandbox, never the private verifier state.
         self.environment.insert(
             "PATH".into(),
             format!(
@@ -244,6 +246,9 @@ impl Environment {
             "VERIFT_RIFT_CLIENT".into(),
             string(&bin.join("rift-proof"))?,
         );
+        if engine.settings.cp_sat {
+            self.enable_cp_broker()?;
+        }
         let receipts = paths.draft_receipts();
         self.access.insert(string(&receipts)?, "read");
         self.environment
@@ -297,13 +302,32 @@ impl Environment {
         Ok(())
     }
 
-    pub fn link_verift(&self) -> Result<()> {
+    pub(crate) fn enable_cp_broker(&mut self) -> Result<()> {
+        if self
+            .allowed_backends
+            .iter()
+            .any(|backend| backend.name == "cp-sat")
+        {
+            let client = match self.environment.get("VERIFT_RIFT_CLIENT") {
+                Some(proof) => proof.clone(),
+                None => string(&self.tools_root.join("bin/rift"))?,
+            };
+            self.environment.insert("RIFT_CP_BROKER".into(), client);
+        }
+        Ok(())
+    }
+
+    fn site_packages(&self) -> Result<PathBuf> {
         let location = self.tools_root.join(".venv/lib");
-        let site = fs::read_dir(location)?
+        fs::read_dir(location)?
             .flatten()
             .map(|e| e.path().join("site-packages"))
             .find(|p| p.is_dir())
-            .context("Proof Python site-packages unavailable")?;
+            .context("Python site-packages unavailable")
+    }
+
+    pub fn link_verift(&self) -> Result<()> {
+        let site = self.site_packages()?;
         symlink(
             self.tools_root.join("author/verift").canonicalize()?,
             site.join("verift"),
@@ -390,6 +414,23 @@ impl Environment {
         )
         .await
         .context("check locked Adaptive Python dependencies")?;
+
+        // Only this run's private venv gets the adapter, never the wheel
+        // cache, the host worker, or the user's Python installation.
+        let broker = self.environment.contains_key("RIFT_CP_BROKER");
+        if broker || self.environment.contains_key("VERIFT_RIFT_CLIENT") {
+            let site = self.site_packages()?;
+            fs::write(
+                site.join("rift_broker.py"),
+                include_bytes!("../broker/rift_broker.py"),
+            )?;
+            if broker {
+                fs::write(
+                    site.join("rift_broker.pth"),
+                    "import rift_broker; rift_broker.install()\n",
+                )?;
+            }
+        }
         Ok(())
     }
 
