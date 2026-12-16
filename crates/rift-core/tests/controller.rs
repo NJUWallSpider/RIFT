@@ -812,6 +812,33 @@ fn large_gap_rechecks_a_fixed_goal_across_zero() {
 }
 
 #[test]
+fn baseline_closes_a_live_goal_without_waiting_for_proof() {
+    for (sense, sign) in [
+        (ObjectiveSense::Minimize, 1.),
+        (ObjectiveSense::Maximize, -1.),
+    ] {
+        for dual in [99., 99.5, 100.] {
+            let mut run = Run::new(sense, 0.01);
+            run.event(Event::ProofStarted);
+            let p = run.primal(Lane::Adaptive, sign * 100.);
+            run.claim(Lane::Adaptive, agent_bound(sign * 100.));
+            let _pending = run.attempt();
+            run.claim(Lane::Baseline, solved_bound(sign * 98.));
+            assert!(!run.controller.can_commit());
+            let d = run.claim(Lane::Baseline, solved_bound(sign * dual));
+            run.finish(if dual == 100. {
+                TerminationReason::Optimal
+            } else {
+                TerminationReason::GapLimit
+            });
+            let r = run.controller.result().unwrap();
+            assert_eq!(r.termination.supporting_claims, [p, d]);
+            assert_eq!(r.proof.status, rift_core::proof::ProofStatus::NotRequired);
+        }
+    }
+}
+
+#[test]
 fn baseline_wins_review_even_with_a_stronger_progress_dual() {
     let mut run = Run::new(ObjectiveSense::Minimize, 0.0001);
     let p = run.primal(Lane::Adaptive, 1000.);
