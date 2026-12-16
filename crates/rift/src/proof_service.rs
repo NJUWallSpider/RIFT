@@ -121,6 +121,11 @@ pub async fn client() -> Result<()> {
             proof,
             scope,
         } => {
+            if operation == ManagedOperation::Warmup {
+                // The SDK still has the prepared job here. This hint is local
+                // to the author and independent of host warmup admission.
+                let _ = crate::verification::select_scratch_profile(&case);
+            }
             ensure!(
                 proof.is_none()
                     == matches!(

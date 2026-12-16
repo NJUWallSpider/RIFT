@@ -554,6 +554,12 @@ PY"#,
                     r#"
 python -I -c 'import verift as v; assert not hasattr(v.Session, "start")'
 python -I "$RIFT_VERIFT_SKILL/prepare.py" draft --bound 4 --lp
+test "$(cat "$RIFT_LEAN_PROFILE")" = base
+printf '%s\n' '#check List.sum_toFinset' '#check Verift.project_absurd' > Good.lean
+lean Good.lean
+printf '%s\n' '#check List.sum_ofFn' > Bad.lean
+if lean Bad.lean > errors 2>&1; then exit 1; fi
+grep 'Unknown constant .*List.sum_ofFn' errors
 "#,
                 ],
                 true,
@@ -593,6 +599,9 @@ case.bound(case.source, 4, solver="highs-lp-exact", name="relaxation")
 proof = v.LeanProof.from_directory("draft/proof")
 with v.Session(expected_inputs=v.ExpectedInputs(m), expected_claim=v.Claim.dual_bound(4)) as s:
     job = s.prepare(case)
+    unavailable = v.LeanProof.from_sources({"Solution.lean": "import Generated.Spec\n#check List.sum_ofFn\n"})
+    error = s.check_lean(job, proof=unavailable)
+    assert error.status == "rejected" and "List.sum_ofFn" in error.log_tail, error.summary()
     check = s.check_lean(job, proof=proof)
     assert check.checked and check.reuse == "goal" and "receipt_id" not in check, check.to_dict()
     result = s.verify(job, proof=proof).require_accepted()
@@ -696,10 +705,8 @@ test "$(python probe.py)" = ready"#,
                     r#"
 cat > Test.lean <<'LEAN'
 -- This scratch file has no imports.
-open Verift.CP
-#check NoOverlap2D.cumulativeX
-#check NoOverlap2D.area
-#check floor_precedence
+#check Verift.project_absurd
+#check List.sum_toFinset
 #check Rat.cast_le
 #check Rat.cast_nonneg
 #check Rat.cast_div
@@ -709,7 +716,7 @@ lean Test.lean
 printf '%s\n' 'import Init' '#check Verift.CP.NoOverlap2D.area' > Explicit.lean
 if lean Explicit.lean > errors 2>&1; then exit 1; fi
 grep 'Explicit.lean:2:' errors
-printf '%s\n' 'import Verift.CP' '#check Verift.CP.NoOverlap2D.area' > Explicit.lean
+printf '%s\n' 'import Verift.CP' 'open Verift.CP' '#check NoOverlap2D.cumulativeX' '#check NoOverlap2D.area' '#check floor_precedence' > Explicit.lean
 lean Explicit.lean
 "#,
                 ],

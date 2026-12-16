@@ -9,9 +9,16 @@ case "$1" in
            empty=$("$lean" --deps-json /dev/null 2>/dev/null) &&
            header=$("$lean" --deps-json "$1" 2>/dev/null) &&
            [ -n "$empty" ] && [ "$header" = "$empty" ]; then
-            set -- "--setup=$RIFT_LEAN_SETUP" "$1"
-            if [ -s "$RIFT_LEAN_HEADER" ] && [ -s "$RIFT_LEAN_HEADER.deps" ]; then
-                set -- "--incr-load=$RIFT_LEAN_HEADER" "$@"
+            profile=base
+            if [ -f "$RIFT_LEAN_PROFILE" ] && IFS= read -r selected < "$RIFT_LEAN_PROFILE"; then
+                case "$selected" in
+                    base|native|cp|cp-native) profile=$selected ;;
+                esac
+            fi
+            setup="$RIFT_LEAN_PROFILES/$profile"
+            set -- "--setup=$setup.json" "$1"
+            if [ -s "$setup/header" ] && [ -s "$setup/header.deps" ]; then
+                set -- "--incr-load=$setup/header" "$@"
             fi
         fi ;;
 esac

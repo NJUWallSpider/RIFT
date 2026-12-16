@@ -6,6 +6,7 @@ mod managed;
 pub(crate) use managed::requested_claim;
 mod ortools;
 mod preload;
+pub(crate) use preload::select_scratch_profile;
 mod warmup;
 pub use install::{copy_skill, doctor, setup};
 pub(crate) use warmup::WarmCase;
@@ -100,6 +101,11 @@ impl Engine {
             "packages/mathlib",
             "site/ortools/.libs",
             "author-lean/Verift.olean",
+            "author-lean/Verift/Claim.olean",
+            "author-lean/Verift/View.olean",
+            "author-lean/Verift/Fact.olean",
+            "author-lean/Verift/Bounds.olean",
+            "author-lean/Verift/Native.olean",
             "author-lean/Verift/CP.olean",
             "author-lean/Verift/Scheduling.olean",
         ] {

@@ -22,7 +22,7 @@
 - `ticket = session.prefetch(job, facts=[ref])` 立即返回，按需取 `ticket.result()`。省略 `facts` 请求全部求解器事实。`reuse="only"` 只查授权事实，未命中时可按默认策略再请求。
 - 编辑后用 `proof = v.LeanProof.from_directory("proof")` 重新读取。调用 `session.check_lean(job, proof=proof)` 检查草稿。编译通过只说明当前片段通过检查。
 - `session.verify(job, proof=proof)` 或 `verift verify` 可完整预核验。只有 `rift-proof submit` 请求正式判定。
-- `lean Test.lean` 无导入时自动加载 Verift、Verift.CP 和可用的 Mathlib。显式导入以文件为准。`Generated.*` 用当前 job 检查。
+- `lean Test.lean` 无导入时默认用 VERIFT 公共库，随预热匹配最近任务。显式导入以文件为准。`Generated.*` 用当前 job 检查。
 
 ## 复用计算
 

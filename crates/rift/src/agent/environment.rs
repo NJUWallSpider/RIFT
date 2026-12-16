@@ -305,14 +305,10 @@ impl Environment {
         }
         self.environment
             .insert("LEAN_PATH".into(), libraries.join(":"));
-        let setup = self.tools_root.join("scratch.json");
-        fs::write(&setup, engine.scratch_setup())?;
+        let setup = self.tools_root.join("scratch");
+        engine.write_scratch_profiles(&setup)?;
         self.environment
-            .insert("RIFT_LEAN_SETUP".into(), string(&setup)?);
-        self.environment.insert(
-            "RIFT_LEAN_HEADER".into(),
-            string(&engine.scratch_snapshot()?.join("header"))?,
-        );
+            .insert("RIFT_LEAN_PROFILES".into(), string(&setup)?);
         let wrapper = bin.join("lean");
         fs::write(&wrapper, include_bytes!("lean.sh"))?;
         fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
@@ -321,6 +317,10 @@ impl Environment {
         let state = paths.root.join("proof-agent/draft-state");
         fs::DirBuilder::new().mode(0o700).create(&state)?;
         self.access.insert(string(&state)?, "write");
+        self.environment.insert(
+            "RIFT_LEAN_PROFILE".into(),
+            string(&state.join("scratch-profile"))?,
+        );
         self.environment
             .insert("VERIFT_STATE_DIR".into(), string(&state)?);
         Ok(())

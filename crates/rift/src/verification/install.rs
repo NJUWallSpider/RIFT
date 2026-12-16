@@ -144,7 +144,7 @@ fn components(engine: &Engine) -> Result<()> {
     );
     println!("VERIFT native  {}", engine.settings.native);
     println!(
-        "Lean VERIFT    Verift and Verift.CP available in Proof ({})",
+        "Lean VERIFT    Proof imports for base, Native and CP cases ({})",
         if engine.has_snapshot() {
             "preloaded"
         } else {
