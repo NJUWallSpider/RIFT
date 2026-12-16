@@ -301,7 +301,15 @@ impl Timeline {
                     .copied()
                     .unwrap_or((Who::Controller, "primal"));
                 let result = &event["result"];
-                if result["status"] == "accepted" {
+                // "checked" is the checker's input to the controller. Only the
+                // disposition for this solution decides whether it was accepted.
+                let decision = effects(event).find(|e| {
+                    e["type"] == "claim_changed" && e["claim_id"].as_u64() == Some(claim)
+                });
+                let status = decision
+                    .and_then(|e| e["disposition"].as_str())
+                    .or_else(|| result["status"].as_str());
+                if status == Some("accepted") {
                     let objective = &result["solution"]["objective"];
                     out.push(entry(
                         who,
@@ -314,21 +322,29 @@ impl Timeline {
                         ),
                         objective.as_f64(),
                     ));
-                } else {
-                    let error = &result["error"];
-                    let detail = error["diagnostics"]
-                        .as_str()
-                        .or(error["message"].as_str())
-                        .or(error["reason"].as_str())
-                        .unwrap_or_default();
+                } else if status == Some("rejected") {
+                    let error = decision
+                        .and_then(|e| e["verification_error"].as_object())
+                        .or_else(|| result["error"].as_object());
+                    let detail = error.and_then(|e| {
+                        ["diagnostics", "message", "reason"]
+                            .into_iter()
+                            .filter_map(|key| e.get(key)?.as_str())
+                            .find(|text| !text.trim().is_empty())
+                    });
                     out.push(entry(
                         who,
                         Mark::Rejected,
                         Severity::Bad,
-                        format!(
-                            "{} {}",
-                            self.t("Solution rejected:", "可行解被拒绝："),
-                            first_line(detail, 160)
+                        detail.map_or_else(
+                            || format!("{} #{claim}", self.t("Solution rejected", "可行解被拒绝")),
+                            |text| {
+                                format!(
+                                    "{} {}",
+                                    self.t("Solution rejected:", "可行解被拒绝："),
+                                    first_line(text, 160)
+                                )
+                            },
                         ),
                         None,
                     ));
@@ -637,6 +653,27 @@ mod tests {
         );
         assert_eq!(entries[3].value, Some(4.5));
         assert!(entries[5].text.ends_with("row R12 violated by 3"));
+    }
+
+    #[test]
+    fn checked_solutions_follow_the_matching_controller_decision() {
+        let mut timeline = Timeline::new(true);
+        for id in [63, 64, 66] {
+            timeline.push_line(format!(r#"{{"id":{id},"type":"claim_received","lane":"baseline","claim":{{"type":"primal_solution"}}}}"#).as_bytes());
+            timeline.push_line(format!(r#"{{"type":"solution_verified","claim_id":{id},"result":{{"status":"checked","solution":{{"objective":4.5}}}},"effects":[{{"type":"claim_changed","claim_id":99,"disposition":"rejected"}},{{"type":"claim_changed","claim_id":{id},"disposition":"accepted"}}]}}"#).as_bytes());
+        }
+        assert_eq!(timeline.entries.len(), 3);
+        assert!(
+            timeline.entries.iter().all(|e| e.who == Who::Baseline
+                && e.mark == Mark::Accepted
+                && e.value == Some(4.5))
+        );
+        timeline.push_line(br#"{"type":"solution_verified","claim_id":7,"result":{"status":"checked"},"effects":[{"type":"claim_changed","claim_id":7,"disposition":"rejected","verification_error":{"message":"invalid exact objective"}}]}"#);
+        let last = timeline.entries.back().unwrap();
+        assert_eq!(last.mark, Mark::Rejected);
+        assert!(last.text.contains("invalid exact objective"));
+        timeline.push_line(br#"{"type":"solution_verified","claim_id":8,"result":{"status":"checked"},"effects":[]}"#);
+        assert_eq!(timeline.entries.len(), 4);
     }
 
     #[test]
