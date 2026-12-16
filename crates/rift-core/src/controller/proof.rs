@@ -17,13 +17,14 @@ pub(super) struct Gate {
     pub(super) witnesses: BTreeMap<ClaimId, ClaimId>,
     pub(super) strict: BTreeSet<ClaimId>,
     pub(super) live: bool,
+    pub(super) independent: bool,
     pub(super) interrupted_check: bool,
     pub(super) policy_id: Option<crate::ArtifactId>,
     pub(super) eps: Q,
     next: u64,
-    running: BTreeMap<String, Attempt>,
+    running: BTreeMap<String, (Attempt, ProofGoal)>,
     seen: BTreeSet<String>,
-    best: Option<Receipt>,
+    best: Option<(Receipt, ProofGoal)>,
 }
 
 impl Gate {
@@ -63,32 +64,75 @@ impl Controller {
         self.proof.running.contains_key(id)
     }
 
-    pub(super) fn submit_proof(&mut self, a: Attempt) {
-        if self.snapshot.phase == SessionPhase::Running
-            && self.stop.is_none()
-            && self
-                .snapshot
-                .proof
-                .goal
-                .as_ref()
-                .is_some_and(|g| g.id == a.goal)
-            && self.proof.seen.insert(a.id.clone())
+    // Direct attempts have their own immutable request. The event sequence
+    // belongs to the controller and is returned in the admission ACK.
+    pub(super) fn offer_proof(
+        &mut self,
+        id: String,
+        snapshot: crate::ArtifactId,
+        requested: Option<String>,
+    ) {
+        let seq = self.snapshot.last_event;
+        if seq.0 <= self.proof.next
+            || requested.as_deref().is_some_and(|s| {
+                exact::rational(s)
+                    .is_none_or(|q| q.to_string() != s || exact::display(&q).is_none())
+            })
         {
-            self.proof.running.insert(a.id.clone(), a);
+            return;
+        }
+        let goal = ProofGoal {
+            session_id: self.snapshot.session_id,
+            model_id: self.config.model_id,
+            policy_id: self.proof.policy_id,
+            id: seq.0,
+            issued_seq: seq,
+            trigger: ClaimId(seq.0),
+            anchor: None,
+            requested,
+        };
+        if self.admit(
+            Attempt {
+                goal: seq.0,
+                id,
+                snapshot,
+            },
+            goal,
+        ) {
+            self.proof.next = seq.0;
         }
     }
 
+    pub(super) fn submit_proof(&mut self, a: Attempt) {
+        if let Some(g) = self.snapshot.proof.goal.as_ref().filter(|g| g.id == a.goal) {
+            self.admit(a, g.clone());
+        }
+    }
+
+    fn admit(&mut self, a: Attempt, goal: ProofGoal) -> bool {
+        if self.snapshot.phase != SessionPhase::Running
+            || self.stop.is_some()
+            || !self.proof.seen.insert(a.id.clone())
+        {
+            return false;
+        }
+        self.proof.running.insert(a.id.clone(), (a, goal));
+        true
+    }
+
     pub(super) fn check_proof(&mut self, a: Attempt, receipt: Option<Receipt>) {
-        if self.proof.running.get(&a.id) != Some(&a) {
+        if self
+            .proof
+            .running
+            .get(&a.id)
+            .is_none_or(|(attempt, _)| attempt != &a)
+        {
             return;
         }
-        self.proof.running.remove(&a.id);
+        let (_, goal) = self.proof.running.remove(&a.id).unwrap();
         if self.snapshot.phase != SessionPhase::Running || self.stop.is_some() {
             return;
         }
-        let Some(goal) = self.snapshot.proof.goal.as_ref().filter(|g| g.id == a.goal) else {
-            return;
-        };
         let Some(receipt) = receipt.filter(|r| r.attempt == a && !r.receipt_id.is_empty()) else {
             return;
         };
@@ -101,6 +145,11 @@ impl Controller {
                 }
                 let b = self.norm(b);
                 if b < self.norm(exact::rational(t).unwrap())
+                    || self
+                        .proof
+                        .best
+                        .as_ref()
+                        .is_some_and(|(old, _)| old.proved.is_none())
                     || self.proved().is_some_and(|old| old >= b)
                 {
                     return;
@@ -108,14 +157,21 @@ impl Controller {
             }
             _ => return,
         }
-        self.proof.best = Some(receipt);
+        self.proof.best = Some((receipt, goal));
     }
 
     fn norm(&self, q: Q) -> Q {
         normalize(self.config.objective_sense, q)
     }
     fn proved(&self) -> Option<Q> {
-        Some(self.norm(exact::rational(self.proof.best.as_ref()?.proved.as_ref()?)?))
+        Some(self.norm(exact::rational(
+            self.proof.best.as_ref()?.0.proved.as_ref()?,
+        )?))
+    }
+
+    pub(super) fn certified_bound(&self) -> Option<(Q, ClaimId)> {
+        let (_, goal) = self.proof.best.as_ref()?;
+        Some((self.proved()?, ClaimId(goal.issued_seq.0)))
     }
 
     pub(super) fn strict_best(&self) -> Option<ClaimId> {
@@ -138,15 +194,21 @@ impl Controller {
             .requested
             .as_ref()
             .is_none_or(|t| self.norm(exact::rational(t).unwrap()) > self.proof.numbers[&p])
-            && self.proof.best.is_none()
+            && self
+                .proof
+                .best
+                .as_ref()
+                .is_none_or(|(_, g)| g.id != goal.id)
         {
             effects.push(Effect::ProofGoalInvalidated {
                 goal: goal.id,
                 witness: p,
             });
+            self.proof
+                .running
+                .retain(|_, (attempt, _)| attempt.goal != goal.id);
             self.snapshot.proof.goal = None;
             self.snapshot.proof.requested = None;
-            self.proof.running.clear();
         }
     }
 
@@ -185,10 +247,11 @@ impl Controller {
     }
 
     pub(super) fn proof_busy(&self) -> bool {
-        !self.proof.running.is_empty() || (self.proof.live && self.snapshot.proof.goal.is_some())
+        !self.proof.running.is_empty()
+            || (self.proof.live && (self.proof.independent || self.snapshot.proof.goal.is_some()))
     }
     pub(super) fn proof_decision(&self, primal: Option<Incumbent>, at: u64) -> Option<Termination> {
-        let receipt = self.proof.best.as_ref()?;
+        let (receipt, _) = self.proof.best.as_ref()?;
         let p = primal.map(|p| p.bound.claim_id);
         if let Some(strict) = self.strict_best()
             && self
@@ -242,7 +305,14 @@ impl Controller {
         let mut corrected = false;
         let proof = &mut self.snapshot.proof;
         if t.basis == Basis::Verift {
-            proof.evidence = self.proof.best.clone();
+            let (receipt, goal) = self
+                .proof
+                .best
+                .as_ref()
+                .expect("decision requires evidence");
+            proof.goal = Some(goal.clone());
+            proof.requested = goal.requested.clone();
+            proof.evidence = Some(receipt.clone());
             if t.reason != Reason::Inconsistent {
                 proof.status = ProofStatus::Verified
             }

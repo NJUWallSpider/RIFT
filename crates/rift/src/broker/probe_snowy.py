@@ -63,6 +63,7 @@ def adaptive():
         params = solver.parameters
         params.num_workers = 4
         params.random_seed = 1
+        params.stop_after_first_solution = True
         params.use_timetabling_in_no_overlap_2d = True
         params.use_energetic_reasoning_in_no_overlap_2d = True
         for seconds in (1, 10, 30):

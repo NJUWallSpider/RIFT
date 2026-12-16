@@ -79,6 +79,22 @@ def lean_environment(project, source, out):
     return lean, packages
 
 
+def build_author_modules(project, lean, packages, out):
+    """Build standalone imports from pinned sources, away from the verifier cache."""
+    root = project / "lean"
+    dest = out / "author-lean"
+    (dest / "Verift").mkdir(parents=True)
+    manifest = json.loads((root / "lake-manifest.json").read_bytes())
+    paths = [packages / p["name"] / ".lake/build/lib/lean" for p in manifest["packages"]]
+    env = dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, [dest, *paths])))
+    # Direct compilation leaves a shared (possibly read-only) Lake cache untouched.
+    print("Building standalone VERIFT Lean imports", file=sys.stderr, flush=True)
+    for name in ("Verift/Model", "Verift", "Verift/Claim", "Verift/View", "Verift/Fact",
+                 "Verift/Bounds", "Verift/Native", "Verift/Scheduling", "Verift/CP"):
+        run(lean / "bin/lean", "-o", dest / (name + ".olean"), name + ".lean",
+            cwd=root, env=env)
+
+
 def install(root, deps, source, home, uv, target):
     lock = root / "dependencies.json"
     pins = json.loads(lock.read_bytes())
@@ -100,6 +116,7 @@ def install(root, deps, source, home, uv, target):
             if digest(dest) != expected:
                 raise ValueError(f"unapproved VERIFT source: {name}")
         lean, packages = lean_environment(project, source, out)
+        build_author_modules(project, lean, packages, out)
         (out/"highs-library").symlink_to(highs)
         shutil.copyfile(lock, out/"dependencies.json")
         wheels = []
@@ -111,7 +128,7 @@ def install(root, deps, source, home, uv, target):
         venv = out / ".venv"
         run(uv, "venv", "--no-config", "--offline", "--python", python, venv)
         run(uv, "pip", "install", "--no-config", "--offline", "--no-index", "--no-deps",
-            "--no-build", "--python", venv/"bin/python", *wheels)
+            "--no-build", "--link-mode", "copy", "--python", venv/"bin/python", *wheels)
         (out / "site").symlink_to(next((venv/"lib").glob("python*/site-packages")).relative_to(out))
         package = out / "site/verift"
         shutil.copytree(project / "python/verift", package)
@@ -149,11 +166,19 @@ def install(root, deps, source, home, uv, target):
                 any(doctor["solvers"][key]["status"] != "ready"
                     for key in ("cp-sat", "highs"))):
             raise ValueError("VERIFT kernel or shared solver probe failed")
+        # The native extensions and their loader-relative libraries must keep
+        # the same inodes across agents and runs. Never chmod uv cache links.
+        site = out / "site"
+        version = platform["wheels"]["ortools"]["url"].split("/")[-1].split("-")[1]
+        shared = {}
+        for name in ("ortools", "ortools.libs", "pybind11_abseil", f"ortools-{version}.dist-info"):
+            for file in (site / name).rglob("*"):
+                if file.is_file() and "__pycache__" not in file.parts:
+                    file.chmod(file.stat().st_mode & 0o555)
+                    shared[str(file.relative_to(site))] = digest(file)
         doctor["rift"] = dict(lock=digest(lock), sources=digest(checks), binary=digest(binary),
                               native=digest(native), highs=digest(highs),
-                              ortools={str(f.relative_to(out/"site")): digest(f)
-                                       for name in ("ortools/.libs", "ortools.libs")
-                                       for f in (out/"site"/name).glob("*") if f.is_file()})
+                              ortools=shared)
         (out / "doctor.json").write_text(json.dumps(doctor))
         out.rename(home)
 

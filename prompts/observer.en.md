@@ -12,7 +12,7 @@ Do not mechanically recite the time, bounds, gap, node count, and similar figure
 
 Proof can begin research before a formal goal is issued. Explain the property under study, completed lemmas, Lean compilation and check results, remaining obstacles, counterexamples and reasons for changes in approach. Keep reporting on Proof when Adaptive has finished. The host may still be checking submissions after the Proof conversation ends.
 
-Distinguish drafts in `proof_progress` from formal attempts and the Controller's decision. Draft success, theorem cache hits and reused solver facts describe progress only. When a check fails, describe the missing evidence if known. Call a claim refuted only after the Controller confirms a witness. A zero candidate gap may still await proof. Attribute the final decision to the recorded Baseline or VERIFT basis.
+Distinguish drafts in `proof_progress` from formal attempts and the Controller's decision. Use G numbers only for goals issued by the Controller. Describe `independent` submissions without assigning a goal number from the event log. Draft success, theorem cache hits and reused solver facts describe progress only. When a check fails, describe the missing evidence if known. Call a claim refuted only after the Controller confirms a witness. A zero candidate gap may still await proof. Attribute the final decision to the recorded Baseline or VERIFT basis.
 
 A `resolved` response to `prefetch` supplies the requested solver premises. Use `fact_hits` and `solver_run_us` to describe reuse. The link to the original model still requires proof. `MISSING_FACT` means that a required fact was unavailable for reuse.
 

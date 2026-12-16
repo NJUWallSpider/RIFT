@@ -22,6 +22,10 @@ s.parameters.max_time_in_seconds = 1
 s.parameters.num_workers = 4  # host in this test is capped at two
 s.parameters.use_timetabling_in_no_overlap_2d = True
 s.parameters.use_energetic_reasoning_in_no_overlap_2d = True
+s.parameters.use_area_energetic_reasoning_in_no_overlap_2d = True
+s.parameters.use_try_edge_reasoning_in_no_overlap_2d = True
+s.parameters.stop_after_first_solution = True
+s.parameters.cp_model_presolve = False
 m.minimize(0)
 s.parameters.log_search_progress = True
 log = io.StringIO()
@@ -38,6 +42,7 @@ Path("broker.json").write_text(json.dumps([s.rift_task_id, s.rift_fact_ids[0]]))
 # Replacing names and search settings doesn't change the mathematical query.
 m.proto.variables[0].name = "x"
 s.parameters.random_seed = 42
+s.parameters.use_area_energetic_reasoning_in_no_overlap_2d = False
 assert s.Solve(m) == cp.INFEASIBLE and s.wall_time == 0 and s.rift_fact_ids
 
 m = cp.CpModel()
@@ -61,13 +66,19 @@ assert s.rift_task_id and not s.rift_fact_ids and not s.rift_fallback_reason
 
 # No synthetic facts and no silent parameter changes on fallback.
 os.environ.pop("RIFT_CP_BROKER_STRICT")
-s.parameters.cp_model_presolve = False
-assert s.solve(m) == cp.OPTIMAL and "cp_model_presolve" in s.rift_fallback_reason
+s.parameters.max_number_of_conflicts = 100
+warnings = io.StringIO()
+with contextlib.redirect_stderr(warnings):
+    for _ in range(2):
+        assert s.solve(m) == cp.OPTIMAL and "max_number_of_conflicts" in s.rift_fallback_reason
+        assert not s.rift_task_id and not s.rift_fact_ids
+assert warnings.getvalue().count("max_number_of_conflicts") == 1
 del s
 s = cp.CpSolver()
 s.log_callback = lambda message: None
 assert s.solve(m) == cp.OPTIMAL and "callbacks" in s.rift_fallback_reason
 s.log_callback = None
+s.parameters.stop_after_first_solution = True
 m.maximize(x)
 assert s.solve(m) == cp.OPTIMAL and s.objective_value == 2
-assert s.rift_fallback_reason and not s.rift_task_id and not s.rift_fact_ids
+assert "objective" in s.rift_fallback_reason and not s.rift_task_id and not s.rift_fact_ids

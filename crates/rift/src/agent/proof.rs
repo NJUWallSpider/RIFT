@@ -340,18 +340,24 @@ mod tests {
     }
 
     #[test]
+    fn proof_prompts_stay_compact() {
+        assert!(
+            PROMPT.len() + GOAL.len() + INTERFACES.len() <= 10 * 1024,
+            "Keep the Proof prompts under 10 KiB. Move details to on-demand examples."
+        );
+    }
+
+    #[test]
     fn proof_brief_and_goal_are_chinese_for_every_session() {
         for text in [PROMPT, GOAL] {
-            assert!(text.contains("从 Controller 发布正式目标到该目标通过正式核验的实际用时"));
+            assert!(text.contains("尽早通过正式核验") && text.contains("无需等待"));
             assert!(text.contains("完整沿用 Adaptive") && text.contains("采用其他方法"));
             assert!(text.contains("编译") && text.contains("重试"));
             assert!(text.contains("rift-proof submit"));
         }
         assert!(GOAL.contains("借助 VERIFT 证明") && GOAL.contains("Controller"));
         assert!(INTERFACES.starts_with("# 会话接口"));
-        assert!(
-            INTERFACES.contains("rift-proof submit --goal G1 --case out/case --proof out/proof")
-        );
+        assert!(INTERFACES.contains("rift-proof submit --case out/case --proof out/proof"));
         for (min, bound, relation) in [(true, "全局下界", ">="), (false, "全局上界", "<=")]
         {
             let event = json!({"effects":[

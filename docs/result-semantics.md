@@ -33,7 +33,7 @@ For finite compatible bounds, the relative gap is the distance between them divi
 - `time_limit`, `resource_limit`, `cancelled` and `exhausted` can retain a checked incumbent and an available native bound. Unverified Adaptive bounds remain in the history.
 - `inconsistent` identifies conflicting trusted information. A failed proof attempt alone cannot refute a claim. `error` records a failed run.
 
-`termination.basis` identifies `baseline`, `verift` or `stop`. Only a decision using verified evidence has `proof.status = verified`. A native success uses `not_required`. Unfinished or unsuccessful attempts use `not_verified`. Lane fields are historical summaries. Use the top-level values for the final decision.
+`termination.basis` identifies `baseline`, `verift` or `stop`. Only a decision using verified evidence has `proof.status = verified`. A native success uses `not_required`. Unfinished or unsuccessful attempts use `not_verified`. For a decisive independent submission, `proof.goal.trigger` and `issued_seq` identify the `proof_offered` event. Its `anchor` is null because the claim is independent of any incumbent. Lane fields are historical summaries. Use the top-level values for the final decision.
 
 `exact` preserves rational objective values, gap and limit as strings. Native solver numbers retain their IEEE-754 bits and use shortest round-trip decimal conversion. In the native path, a compatible numerical crossing can be corrected to the incumbent. The original bits remain available. Rational proof claims are never corrected. The linear and integer feasibility tolerances do not enlarge the requested gap. `strict_primal` records whether the incumbent also passed zero-tolerance checks. Only strict witnesses can trigger machine refutation.
 

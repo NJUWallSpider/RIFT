@@ -177,6 +177,7 @@ impl EventSink {
                 | Event::BoundReported { .. }
                 | Event::RefutationSubmitted { .. }
                 | Event::ProofSubmitted { .. }
+                | Event::ProofOffered { .. }
                 | Event::AdaptiveFinished { .. }
                 | Event::MethodReceived { .. }
         ) {
@@ -350,12 +351,13 @@ impl Running {
         let id = ClaimId(envelope.id.0);
         let ack = match &envelope.event {
             Event::AdaptiveFinished { .. } | Event::MethodReceived { .. } => Some(true),
-            Event::ProofSubmitted { .. } => Some(false),
+            Event::ProofSubmitted { .. } | Event::ProofOffered { .. } => Some(false),
             _ => None,
         };
         let effects = self.controller.apply(envelope.clone())?;
         let accepted = match &envelope.event {
             Event::ProofSubmitted { attempt } => self.controller.attempt_pending(&attempt.id),
+            Event::ProofOffered { attempt_id, .. } => self.controller.attempt_pending(attempt_id),
             _ => {
                 self.controller.snapshot().phase == SessionPhase::Running
                     && self.controller.snapshot().remaining_ms > 0

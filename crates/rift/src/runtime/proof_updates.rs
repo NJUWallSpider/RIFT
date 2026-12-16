@@ -2,7 +2,7 @@
 //! acknowledge an attempt, change a decision or backpressure the workers.
 use rift_core::{controller::Effect, event::Event};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use tokio::sync::watch;
 
 const LIMIT: usize = 32;
@@ -11,9 +11,16 @@ const LIMIT: usize = 32;
 pub struct Updates {
     count: u64,
     recent: VecDeque<Value>,
+    // Keep only the IDs of Controller-issued goals beyond the lossy window.
+    // Independent attempts have private journal keys in the same numeric space.
+    issued: BTreeSet<u64>,
 }
 
 impl Updates {
+    pub fn issued_id(&self, id: u64) -> Option<u64> {
+        self.issued.get(&id).copied()
+    }
+
     pub fn since(&self, cursor: &mut u64) -> Vec<Value> {
         let pending = self.count.saturating_sub(*cursor) as usize;
         *cursor = self.count;
@@ -39,9 +46,12 @@ impl Publisher {
         self.0.subscribe()
     }
 
-    fn send(&self, elapsed: u64, mut update: Value) {
+    fn send(&self, elapsed: u64, mut update: Value, issued: Option<u64>) {
         update["elapsed_ms"] = json!(elapsed);
         self.0.send_modify(|updates| {
+            if let Some(id) = issued {
+                updates.issued.insert(id);
+            }
             updates.count += 1;
             if updates.recent.len() == LIMIT {
                 updates.recent.pop_front();
@@ -63,7 +73,7 @@ impl Publisher {
                     }
                 }
             }
-            self.send(elapsed, update);
+            self.send(elapsed, update, None);
         }
     }
 
@@ -72,17 +82,29 @@ impl Publisher {
             return None;
         }
         match event {
-            Event::ProofStarted => Some(json!({"type":"proof_started"})),
+            Event::ProofStarted { .. } => Some(json!({"type":"proof_started"})),
             Event::ProofExited { detail } => {
                 Some(json!({"type":"proof_exited","error":detail.is_some()}))
             }
+            Event::ProofOffered {
+                attempt_id,
+                requested,
+                ..
+            } if accepted => Some(
+                json!({"type":"proof_submitted","attempt_id":attempt_id,"requested":requested,"independent":true}),
+            ),
             Event::ProofSubmitted { attempt } if accepted => {
                 Some(json!({"type":"proof_submitted","goal":attempt.goal,"attempt_id":attempt.id}))
             }
             Event::ProofChecked {
                 attempt, receipt, ..
             } => {
-                let mut row = json!({"type":"proof_checked","goal":attempt.goal,"attempt_id":attempt.id,"verified":receipt.is_some()});
+                let mut row = json!({"type":"proof_checked","attempt_id":attempt.id,"verified":receipt.is_some()});
+                if let Some(id) = self.0.borrow().issued_id(attempt.goal) {
+                    row["goal"] = json!(id);
+                } else {
+                    row["independent"] = json!(true);
+                }
                 if let Some(r) = receipt {
                     row["level"] = json!(r.level);
                     for k in ["theorem_hit", "fact_hits", "solver_run_us"] {
@@ -103,17 +125,15 @@ impl Publisher {
             return;
         }
         if let Some(row) = update {
-            self.send(elapsed, row);
+            self.send(elapsed, row, None);
         }
         for effect in effects {
-            if matches!(
-                effect,
-                Effect::ProofGoalIssued { .. }
-                    | Effect::ProofGoalInvalidated { .. }
-                    | Effect::ClaimRefuted { .. }
-            ) {
-                self.send(elapsed, json!(effect));
-            }
+            let issued = match effect {
+                Effect::ProofGoalIssued { goal } => Some(goal.id),
+                Effect::ProofGoalInvalidated { .. } | Effect::ClaimRefuted { .. } => None,
+                _ => continue,
+            };
+            self.send(elapsed, json!(effect), issued);
         }
     }
 }
@@ -143,6 +163,35 @@ mod tests {
         };
         feed.controller(1, feed.project(&report, true), &[]);
         assert!(!reader.has_changed().unwrap());
+        let goal = rift_core::proof::ProofGoal {
+            session_id: rift_core::SessionId(uuid::Uuid::new_v4()),
+            policy_id: None,
+            id: 1,
+            model_id: rift_core::ModelId::of(b"fixture"),
+            issued_seq: rift_core::EventId(196),
+            trigger: ClaimId(195),
+            anchor: Some(ClaimId(1)),
+            requested: Some("1471".into()),
+        };
+        feed.controller(1, None, &[Effect::ProofGoalIssued { goal }]);
+        for i in 0..LIMIT {
+            feed.draft(i as u64, &json!({"operation":"check_lean"}));
+        }
+        reader.borrow_and_update().since(&mut cursor);
+        assert_eq!(reader.borrow().issued_id(1), Some(1));
+        assert_eq!(reader.borrow().issued_id(224), None);
+        let independent = Event::ProofChecked {
+            attempt: Attempt {
+                goal: 224,
+                id: "A2".into(),
+                ..attempt.clone()
+            },
+            receipt: None,
+            diagnostic: None,
+        };
+        let row = feed.project(&independent, true).unwrap();
+        assert_eq!(row["independent"], true);
+        assert!(row.get("goal").is_none());
         feed.controller(2, feed.project(&submission, true), &[]);
         let failed = Event::ProofChecked {
             attempt,
@@ -154,6 +203,7 @@ mod tests {
         assert_eq!(events[0]["type"], "proof_submitted");
         assert_eq!(events[1]["type"], "proof_checked");
         assert_eq!(events[1]["verified"], false);
+        assert_eq!(events[1]["goal"], 1);
         assert!(events[1].get("diagnostic").is_none());
         assert!(reader.borrow().since(&mut cursor).is_empty());
         feed.controller(

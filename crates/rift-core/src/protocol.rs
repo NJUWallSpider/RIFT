@@ -87,6 +87,7 @@ pub enum WorkerStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ManagedOperation {
+    Warmup,
     Prefetch,
     CheckLean,
     Verify,
@@ -127,7 +128,7 @@ pub enum ProofCommand {
         wait: bool,
     },
     Submit {
-        goal: u64,
+        goal: Option<u64>,
         bytes: u64,
         digest: crate::ArtifactId,
     },

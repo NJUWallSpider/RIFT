@@ -30,7 +30,7 @@ Adaptive writes programs and submits solutions, bound reports, methods, and othe
 
 ## Proof
 
-The independent persistent Goal starts with the mathematical brief and pinned VERIFT skill. Proof can inspect Adaptive’s read-only workspace, filtered history, and immutable artifacts. Ordered events support incremental delivery, including repeated bounds. Formal requests remain fixed until invalidated. Failed checks supply diagnostics. A strictly checked original-space witness can refute a claim.
+The independent persistent Goal starts with the mathematical brief and pinned VERIFT skill. Proof can inspect Adaptive’s read-only workspace, filtered history, and immutable artifacts. Ordered events support incremental delivery, including repeated bounds. Proof can submit its own bound or infeasibility claim before a named goal exists. A named goal can be invalidated without cancelling independent attempts. Failed checks supply diagnostics. A strictly checked original-space witness can refute a claim.
 
 The host Worker is independent of the conversation. It reimports the original, checks model agreement, constructs its own input, claim and policy pins, and validates the returned receipt and bundle. A managed draft may warm a private session cache. Formal admission is a separate operation. [Verification](verification.md)
 

@@ -50,9 +50,21 @@ impl TokenUsage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
-    ProofStarted,
+    ProofStarted {
+        /// Legacy journals had a goal-dependent agent that could not
+        /// submit after both solvers had exited without triggering a goal.
+        #[serde(default)]
+        independent: bool,
+    },
     ProofExited {
         detail: Option<String>,
+    },
+    /// The journal sequence is also the independent goal ID. No active
+    /// Adaptive request is consumed or replaced by this submission.
+    ProofOffered {
+        attempt_id: String,
+        snapshot: ArtifactId,
+        requested: Option<String>,
     },
     ProofSubmitted {
         attempt: crate::proof::Attempt,

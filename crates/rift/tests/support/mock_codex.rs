@@ -294,7 +294,7 @@ fn serve(
                 }
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
-                if scenario == "formal" {
+                if matches!(scenario.as_str(), "formal" | "independent") {
                     let proof = environment.contains_key("RIFT_VERIFT_SKILL");
                     let prompt = adaptive_instructions.as_deref().context("role prompt")?;
                     if proof {
@@ -314,13 +314,44 @@ fn serve(
                                 "threadId":"test-thread","item":{"type":"commandExecution","command":"lean Solution.lean"}
                             }}),
                         )?;
-                        submit_formal(&environment)?;
+                        if scenario == "independent" {
+                            let dir = std::env::var("RIFT_TEST_SUBMISSION")?;
+                            let output = command(Path::new("rift-proof"), &environment)
+                                .args([
+                                    "submit",
+                                    "--case",
+                                    &format!("{dir}/case"),
+                                    "--proof",
+                                    &format!("{dir}/proof"),
+                                ])
+                                .output()?;
+                            let ack: Value = serde_json::from_slice(&output.stdout)?;
+                            ensure!(
+                                output.status.success()
+                                    && ack["requested"] == "1471"
+                                    && ack["goal"].as_u64().is_some_and(|n| n > 0),
+                                "direct submit: {ack}"
+                            );
+                        } else {
+                            submit_formal(&environment)?;
+                        }
                     } else {
                         ensure!(
                             !prompt.contains("VERIFT") && !prompt.contains("Proof Agent"),
                             "private disclosure"
                         );
-                        submit_candidate(&environment)?;
+                        if scenario == "independent" {
+                            let dir = std::env::var("RIFT_TEST_SUBMISSION")?;
+                            run_report(
+                                Path::new("rift"),
+                                &environment,
+                                &["report", "solution", &format!("{dir}/best.sol")],
+                                true,
+                            )?;
+                            run_report(Path::new("rift"), &environment, &["finish"], true)?;
+                        } else {
+                            submit_candidate(&environment)?;
+                        }
                     }
                     goal_turn(&mut output, "turn-1", "completed")?;
                     adaptive_turn = None;
@@ -451,7 +482,7 @@ fn serve(
                 }
             }
             "turn/steer" => {
-                if scenario == "formal" {
+                if matches!(scenario.as_str(), "formal" | "independent") {
                     send(
                         &mut output,
                         json!({"id":id,"result":{"turnId":params["expectedTurnId"]}}),

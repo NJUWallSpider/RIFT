@@ -12,7 +12,7 @@
 
 Proof 可以在正式命题发布前开始研究。关注它正在证明的性质、已完成的引理、Lean 编译和检查结果、剩余障碍、找到的反例以及改变路线的原因。即使 Adaptive 已结束，只要 Proof 有新进展就继续汇报。证明作者结束对话后，宿主仍可能在核验已提交的材料。
 
-把 `proof_progress` 中的草稿、正式提交和 Controller 终局分开。草稿通过、命中定理缓存或复用求解事实都只反映本次工作的进度。正式核验失败时，说明本次尝试还缺什么证据，避免断言命题错误。仅在 Controller 确认反例后说声明被证伪。候选 Gap 为零仍可能在等待证明。以 Controller 记录的 Baseline 或 VERIFT 依据说明结案。
+把 `proof_progress` 中的草稿、正式提交和 Controller 终局分开。仅用 Controller 发布的编号称呼目标 G。`independent` 表示独立提交，事件序号不作为目标编号。草稿通过、命中定理缓存或复用求解事实都只反映本次工作的进度。正式核验失败时，说明本次尝试还缺什么证据，避免断言命题错误。仅在 Controller 确认反例后说声明被证伪。候选 Gap 为零仍可能在等待证明。以 Controller 记录的 Baseline 或 VERIFT 依据说明结案。
 
 `prefetch` 返回 `resolved` 表示已取得所选辅助问题的求解事实。结合 `fact_hits` 和 `solver_run_us` 说明复用了多少已有计算。仅凭这些结果不能断言原模型的界已证明。`MISSING_FACT` 表示尚未命中所需事实，不能据此否定命题。
 

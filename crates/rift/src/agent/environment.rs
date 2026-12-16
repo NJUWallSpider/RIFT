@@ -46,6 +46,9 @@ pub struct Environment {
     pub tools_root: PathBuf,
     pub allowed_backends: Vec<AllowedBackend>,
     pub wheelhouse: Option<Wheelhouse>,
+    shared_ortools: Vec<PathBuf>,
+    #[cfg(target_os = "macos")]
+    shared_extensions: Vec<(PathBuf, PathBuf)>,
     uv: PathBuf,
     python: PathBuf,
     base_python: PathBuf,
@@ -199,6 +202,9 @@ impl Environment {
             tools_root: root,
             allowed_backends,
             wheelhouse,
+            shared_ortools: Vec::new(),
+            #[cfg(target_os = "macos")]
+            shared_extensions: Vec::new(),
             uv,
             python,
             base_python,
@@ -227,6 +233,17 @@ impl Environment {
         )?;
         self.environment
             .insert("RIFT_SOURCE".into(), string(&paths.model())?);
+        if engine.settings.reuse != "off" {
+            // Avoid sending unrelated prepared examples to the host. This is
+            // only a client filter. The host independently pins the original.
+            use sha2::{Digest, Sha256};
+            let mut sha = Sha256::new();
+            std::io::copy(&mut fs::File::open(paths.model())?, &mut sha)?;
+            self.environment.insert(
+                "VERIFT_RIFT_WARM_SOURCE".into(),
+                format!("{:x}", sha.finalize()),
+            );
+        }
         self.environment
             .insert("RIFT_VERIFT_SKILL".into(), string(&skill)?);
         let site = engine.home.join("site").canonicalize()?;
@@ -246,9 +263,7 @@ impl Environment {
             "VERIFT_RIFT_CLIENT".into(),
             string(&bin.join("rift-proof"))?,
         );
-        if engine.settings.cp_sat {
-            self.enable_cp_broker()?;
-        }
+        self.use_ortools(engine)?;
         let receipts = paths.draft_receipts();
         self.access.insert(string(&receipts)?, "read");
         self.environment
@@ -281,17 +296,26 @@ impl Environment {
                 string(&lean.join("bin"))?
             ),
         );
+        // Standalone probes import the pinned libraries without access to host jobs.
         let mut libraries = Vec::new();
-        for entry in fs::read_dir(engine.home.join("packages"))? {
-            let lib = entry?.path().join(".lake/build/lib/lean");
-            if lib.is_dir() {
-                let lib = string(&lib.canonicalize()?)?;
-                self.access.insert(lib.clone(), "read");
-                libraries.push(lib);
-            }
+        for path in engine.author_libraries()? {
+            let lib = string(&path)?;
+            self.access.insert(lib.clone(), "read");
+            libraries.push(lib);
         }
         self.environment
             .insert("LEAN_PATH".into(), libraries.join(":"));
+        let setup = self.tools_root.join("scratch.json");
+        fs::write(&setup, engine.scratch_setup())?;
+        self.environment
+            .insert("RIFT_LEAN_SETUP".into(), string(&setup)?);
+        self.environment.insert(
+            "RIFT_LEAN_HEADER".into(),
+            string(&engine.scratch_snapshot()?.join("header"))?,
+        );
+        let wrapper = bin.join("lean");
+        fs::write(&wrapper, include_bytes!("lean.sh"))?;
+        fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
         // Keep even the author's default local state outside the workspace
         // shared read-only with Observer. The managed cache is host-only.
         let state = paths.root.join("proof-agent/draft-state");
@@ -302,17 +326,54 @@ impl Environment {
         Ok(())
     }
 
-    pub(crate) fn enable_cp_broker(&mut self) -> Result<()> {
+    pub(crate) fn use_ortools(&mut self, engine: &crate::verification::Engine) -> Result<()> {
         if self
             .allowed_backends
             .iter()
             .any(|backend| backend.name == "cp-sat")
         {
+            // The loader follows relative paths from cp_model_helper into .libs.
+            // Preserve the wheel layout and expose no other host packages.
+            for path in &engine.ortools {
+                self.access.insert(string(path)?, "read");
+            }
+            self.shared_ortools.clone_from(&engine.ortools);
+            #[cfg(target_os = "macos")]
+            self.share_import_extensions(&engine.home.join("site").canonicalize()?)?;
+            if !engine.settings.cp_sat {
+                return Ok(());
+            }
             let client = match self.environment.get("VERIFT_RIFT_CLIENT") {
                 Some(proof) => proof.clone(),
                 None => string(&self.tools_root.join("bin/rift"))?,
             };
             self.environment.insert("RIFT_CP_BROKER".into(), client);
+        }
+        Ok(())
+    }
+
+    // cp_model imports NumPy and pandas before the CP-SAT helper. On macOS
+    // each newly unpacked .so would pay the code-signing cost again. Grant
+    // only the individual extensions, never the host site-packages tree.
+    #[cfg(target_os = "macos")]
+    fn share_import_extensions(&mut self, site: &Path) -> Result<()> {
+        let mut pending = vec![site.join("numpy"), site.join("pandas/_libs")];
+        while let Some(dir) = pending.pop() {
+            if !dir.symlink_metadata()?.is_dir() {
+                continue;
+            }
+            for item in fs::read_dir(dir)? {
+                let item = item?;
+                let path = item.path();
+                let kind = item.file_type()?;
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "so") {
+                    let relative = path.strip_prefix(site)?.to_owned();
+                    self.access.insert(string(&path)?, "read");
+                    self.shared_extensions.push((path, relative));
+                }
+            }
         }
         Ok(())
     }
@@ -389,6 +450,7 @@ impl Environment {
         let paths = catalog
             .wheels
             .iter()
+            .filter(|wheel| wheel.name != "ortools" || self.shared_ortools.is_empty())
             .map(|wheel| string(&catalog.path.join(&wheel.file)))
             .collect::<Result<Vec<_>>>()?;
         // The lock already includes transitive dependencies. uv receives only verified wheels.
@@ -408,6 +470,32 @@ impl Environment {
         self.run_uv(&args, Duration::from_secs(120))
             .await
             .context("install locked Adaptive Python packages")?;
+        let site = self.site_packages()?;
+        for root in &self.shared_ortools {
+            symlink(
+                root,
+                site.join(root.file_name().context("OR-Tools package name")?),
+            )?;
+        }
+        #[cfg(target_os = "macos")]
+        if !self.shared_extensions.is_empty() {
+            let site = site.clone();
+            let extensions = self.shared_extensions.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                for (host, relative) in extensions {
+                    let local = site.join(relative);
+                    // uv installed these bytes from the locked session wheel.
+                    // Keep scripts and metadata private, and never substitute
+                    // a different build for the local extension.
+                    if local.is_file() && fs::read(&local)? == fs::read(&host)? {
+                        fs::remove_file(&local)?;
+                        symlink(host, local)?;
+                    }
+                }
+                Ok(())
+            })
+            .await??;
+        }
         self.run_uv(
             &["pip", "check", "--quiet", "--offline"],
             Duration::from_secs(30),
@@ -419,7 +507,6 @@ impl Environment {
         // cache, the host worker, or the user's Python installation.
         let broker = self.environment.contains_key("RIFT_CP_BROKER");
         if broker || self.environment.contains_key("VERIFT_RIFT_CLIENT") {
-            let site = self.site_packages()?;
             fs::write(
                 site.join("rift_broker.py"),
                 include_bytes!("../broker/rift_broker.py"),

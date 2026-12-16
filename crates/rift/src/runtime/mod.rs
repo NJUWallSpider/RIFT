@@ -78,6 +78,26 @@ pub async fn solve(
             .extension()
             .is_some_and(|extension| extension == "gz"),
     )?;
+    let mut tasks = JoinSet::new();
+    let solver_env = loaded
+        .as_ref()
+        .ok()
+        .filter(|_| {
+            config
+                .settings
+                .adaptive
+                .backends
+                .allows("cp-sat", config.settings.solver.backend)
+                && !crate::bootstrap::using_fixtures()
+        })
+        .cloned();
+    if let Some(engine) = &solver_env {
+        tasks.spawn(
+            engine
+                .clone()
+                .warm_ortools(paths.root.join("ortools-warmup.json"), cancel.clone()),
+        );
+    }
     let prepared = {
         let paths = paths.clone();
         let source = config.mps.clone();
@@ -150,8 +170,6 @@ pub async fn solve(
     let mut socket = ReportSocket::bind()?;
     let finished = socket.finished.clone();
     let socket_path = socket.path().to_owned();
-    let mut tasks = JoinSet::new();
-    let manage_cp = loaded.as_ref().is_ok_and(|engine| engine.settings.cp_sat);
     match loaded {
         Ok(engine) => {
             let private = paths.proof_paths()?;
@@ -179,8 +197,12 @@ pub async fn solve(
                 view.clone(),
             );
             tasks.spawn(service.clone().serve(service_socket, cancel.clone()));
-            run.apply(Event::ProofStarted, clock.elapsed(), None)
-                .await?;
+            run.apply(
+                Event::ProofStarted { independent: true },
+                clock.elapsed(),
+                None,
+            )
+            .await?;
             eprintln!(
                 "Proof enabled, native={}, CP-SAT={}, numeric HiGHS={}",
                 engine.settings.native, engine.settings.cp_sat, engine.settings.highs_numeric
@@ -293,8 +315,8 @@ pub async fn solve(
                         &uv,
                         &prepare_stop,
                     )?;
-                    if manage_cp {
-                        env.enable_cp_broker()?;
+                    if let Some(engine) = &solver_env {
+                        env.use_ortools(engine)?;
                     }
                     Ok::<_, anyhow::Error>(env)
                 })

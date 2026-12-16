@@ -51,7 +51,9 @@ def _request(solver, model, callback):
     settings.pop("log_to_stdout", None)
     settings.pop("log_to_response", None)
     supported = {"random_seed", "log_search_progress", "log_subsolver_statistics",
-                 "use_timetabling_in_no_overlap_2d",
+                 "stop_after_first_solution", "cp_model_presolve",
+                 "use_try_edge_reasoning_in_no_overlap_2d", "use_timetabling_in_no_overlap_2d",
+                 "use_area_energetic_reasoning_in_no_overlap_2d",
                  "use_energetic_reasoning_in_no_overlap_2d", "randomize_search"}
     if settings.keys() - supported:
         raise ValueError("unsupported search settings " + ", ".join(sorted(settings.keys() - supported)))
@@ -154,6 +156,17 @@ def _patch(cp):
     if getattr(cp.CpSolver.solve, "_rift", False):
         return
     original = cp.CpSolver.solve
+    reported = set()
+
+    def notice(message):
+        # Keep model output machine-readable even during a large batch.
+        if message in reported or len(reported) >= 16:
+            return
+        reported.add(message)
+        try:
+            print(f"RIFT CP-SAT: {message}", file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            pass
 
     def solve(self, model, solution_callback=None):
         self.rift_task_id = None
@@ -166,7 +179,15 @@ def _patch(cp):
             self.rift_fallback_reason = str(exc)
             if os.environ.get("RIFT_CP_BROKER_STRICT") == "1":
                 raise
+            self.rift_task_id = None
+            self.rift_fact_ids = ()
+            notice(f"running locally without certified facts ({exc})")
             return original(self, model, solution_callback)
+        if response.status == cp.UNKNOWN and request["search"].get(
+            "use_area_energetic_reasoning_in_no_overlap_2d"
+        ):
+            notice("UNKNOWN with use_area_energetic_reasoning_in_no_overlap_2d enabled. "
+                   "This optional search setting can slow some models. Try the default settings.")
         self._CpSolver__response = response
         return response.status
 

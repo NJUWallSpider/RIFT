@@ -70,10 +70,18 @@ fn install_skill(home: &Path) -> Result<()> {
     Ok(())
 }
 
+async fn install_author_tools(engine: &Engine) -> Result<()> {
+    install_skill(&engine.home)?;
+    if let Err(e) = engine.preload().await {
+        eprintln!("Lean scratch checks will load imports on demand ({e:#})");
+    }
+    Ok(())
+}
+
 pub async fn setup(uv: &Path) -> Result<()> {
     let dir = crate::verification::private_temp()?;
     if let Ok(engine) = offline(&dir.path().join("state")) {
-        install_skill(&engine.home)?;
+        install_author_tools(&engine).await?;
         println!("VERIFT        installed and pinned to RIFT dependencies");
         return Ok(());
     }
@@ -98,12 +106,7 @@ pub async fn setup(uv: &Path) -> Result<()> {
         "Building VERIFT with the RIFT wheelhouse and native HiGHS. A fresh build may download Rust and Lean toolchain components and locked packages."
     );
     let status = Command::new(deps.join("python/bin/python3"))
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            include_str!("../../../../scripts/setup-verift.py"),
-        ])
+        .args(["-I", "-B", "-c", super::INSTALLER])
         .arg(root)
         .arg(deps)
         .arg(source)
@@ -114,8 +117,7 @@ pub async fn setup(uv: &Path) -> Result<()> {
         .status()
         .await?;
     ensure!(status.success(), "VERIFT installation failed ({status})");
-    install_skill(&offline(&root.join("state"))?.home)?;
-    Ok(())
+    install_author_tools(&offline(&root.join("state"))?).await
 }
 
 impl Engine {
@@ -141,6 +143,14 @@ fn components(engine: &Engine) -> Result<()> {
         engine.doctor["kernel"]["toolchain_id"].as_str().unwrap()
     );
     println!("VERIFT native  {}", engine.settings.native);
+    println!(
+        "Lean VERIFT    Verift and Verift.CP available in Proof ({})",
+        if engine.has_snapshot() {
+            "preloaded"
+        } else {
+            "on demand"
+        }
+    );
     println!(
         "Lean Mathlib   {}",
         if engine.has_mathlib_root() {

@@ -3,7 +3,12 @@ mod audit;
 pub use audit::{export, replay};
 mod install;
 mod managed;
+pub(crate) use managed::requested_claim;
+mod ortools;
+mod preload;
+mod warmup;
 pub use install::{copy_skill, doctor, setup};
+pub(crate) use warmup::WarmCase;
 mod receipt;
 pub mod snapshot;
 use crate::{
@@ -38,9 +43,10 @@ pub fn home() -> Result<PathBuf> {
     Ok(std::env::var_os("RIFT_VERIFT_HOME")
         .map(PathBuf::from)
         .unwrap_or(data_dir()?.join(format!(
-            "verift-0.3.0-{}-{}",
+            "verift-0.3.0-{}-{}-{}",
             &digest(SOURCES)[..12],
-            &digest(LOCK)[..12]
+            &digest(LOCK)[..12],
+            &digest(INSTALLER.as_bytes())[..12]
         ))))
 }
 
@@ -56,6 +62,7 @@ pub fn read(path: &Path) -> Result<Value> {
 pub struct Engine {
     pub home: PathBuf,
     pub python: PathBuf,
+    pub(crate) ortools: Vec<PathBuf>,
     binary: PathBuf,
     pub doctor: Value,
     pub settings: VerificationSettings,
@@ -63,6 +70,7 @@ pub struct Engine {
     pub state: PathBuf,
 }
 
+const INSTALLER: &str = include_str!("../../../../scripts/setup-verift.py");
 const LOCK: &[u8] = include_bytes!("../../../../dependencies.json");
 const SOURCES: &[u8] = include_bytes!("../../../../scripts/verift-source.sha256");
 pub(crate) fn digest(bytes: &[u8]) -> String {
@@ -87,7 +95,14 @@ impl Engine {
             home.metadata()?.permissions().mode() & 0o077 == 0,
             "insecure VERIFT installation"
         );
-        for required in ["lean/bin/lean", "packages/mathlib", "site/ortools/.libs"] {
+        for required in [
+            "lean/bin/lean",
+            "packages/mathlib",
+            "site/ortools/.libs",
+            "author-lean/Verift.olean",
+            "author-lean/Verift/CP.olean",
+            "author-lean/Verift/Scheduling.olean",
+        ] {
             ensure!(
                 home.join(required).exists(),
                 "missing VERIFT component {required}"
@@ -120,34 +135,6 @@ impl Engine {
             home.join("highs-library").canonicalize()? == highs()?,
             "wrong HiGHS path"
         );
-        let libraries = installed["ortools"]
-            .as_object()
-            .context("missing OR-Tools files")?;
-        let mut seen = 0;
-        for name in ["ortools/.libs", "ortools.libs"] {
-            let dir = home.join("site").join(name);
-            if !dir.exists() {
-                continue;
-            }
-            for file in fs::read_dir(dir)? {
-                let file = file?;
-                let key = format!("{name}/{}", file.file_name().to_string_lossy());
-                ensure!(
-                    file.file_type()?.is_file()
-                        && libraries.get(&key).is_some_and(|x| x.is_string()),
-                    "unexpected OR-Tools library {key}"
-                );
-                ensure!(
-                    libraries[&key] == digest(&fs::read(file.path())?),
-                    "changed OR-Tools library {key}"
-                );
-                seen += 1;
-            }
-        }
-        ensure!(
-            seen > 0 && seen == libraries.len(),
-            "incomplete OR-Tools deployment"
-        );
         let ortools = crate::package::locked_wheels(true)?
             .find(|(k, _)| *k == "ortools")
             .context("missing OR-Tools pin")?
@@ -167,6 +154,7 @@ impl Engine {
                     .is_some_and(|s| s.len() == 64),
             "VERIFT kernel unavailable"
         );
+        let shared = ortools::checked_packages(&home, ortools, &installed["ortools"])?;
         let mut settings = settings.clone();
         settings.native &= doctor["native"]["status"] == "ready";
         settings.cp_sat &= doctor["solvers"]["cp-sat"]["status"] == "ready"
@@ -177,6 +165,7 @@ impl Engine {
         Ok(Self {
             home,
             python,
+            ortools: shared,
             binary,
             doctor,
             settings,

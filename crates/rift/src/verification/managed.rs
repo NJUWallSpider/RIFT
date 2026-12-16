@@ -48,31 +48,43 @@ fn restrict(scope: &DraftScope, approved: &Value, reuse: &str) -> Result<()> {
     Ok(())
 }
 
+/// Read only the requested theorem from frozen data. The worker still
+/// independently pins and validates the model, policy and proof.
+pub(crate) fn requested_claim(claim: &Value) -> Result<Option<String>> {
+    ensure!(
+        claim["model"] == "source",
+        "expected a claim on the original model"
+    );
+    match claim["kind"].as_str() {
+        Some("DUAL_BOUND") => {
+            let bound = rational(claim["bound"].as_str().context("missing bound")?)
+                .context("not an exact dual bound")?;
+            ensure!(
+                rift_core::exact::display(&bound).is_some(),
+                "non-finite bound"
+            );
+            Ok(Some(bound.to_string()))
+        }
+        Some("INFEASIBLE") => Ok(None),
+        _ => bail!("unsupported verification request"),
+    }
+}
+
 impl Engine {
-    pub async fn managed_draft(
+    pub(super) async fn pin_draft(
         &self,
-        mut job: Job,
+        job: &mut Job,
         path: &Path,
-        operation: ManagedOperation,
         scope: &DraftScope,
-        public: &Path,
+        dir: &Path,
     ) -> Result<Value> {
         ensure!(
             job.attempt.goal == 0,
             "a draft cannot target a Controller goal"
         );
-        job.requested = match scope.expected["kind"].as_str() {
-            Some("DUAL_BOUND") => Some(
-                rational(scope.expected["bound"].as_str().context("missing bound")?)
-                    .context("not an exact dual bound")?
-                    .to_string(),
-            ),
-            Some("INFEASIBLE") => None,
-            _ => bail!("unsupported verification request"),
-        };
-        let dir = path.join("managed");
-        fs::create_dir(&dir)?;
-        self.pins(&job, &dir, Some(path)).await?;
+        job.requested = requested_claim(&scope.expected)?;
+        fs::create_dir(dir)?;
+        self.pins(job, dir, Some(path)).await?;
         ensure!(
             read(&dir.join("claim.json"))? == scope.expected,
             "noncanonical request"
@@ -81,6 +93,20 @@ impl Engine {
         let approved = read(&policy)?;
         restrict(scope, &approved, &self.settings.reuse)?;
         crate::session::write_json(&policy, &scope.policy)?;
+        Ok(approved)
+    }
+
+    pub async fn managed_draft(
+        &self,
+        mut job: Job,
+        path: &Path,
+        operation: ManagedOperation,
+        scope: &DraftScope,
+        public: &Path,
+    ) -> Result<Value> {
+        ensure!(operation != ManagedOperation::Warmup, "warmup has no draft");
+        let dir = path.join("managed");
+        let approved = self.pin_draft(&mut job, path, scope, &dir).await?;
         let mut cmd = self.verift(&dir)?;
         if operation == ManagedOperation::Prefetch {
             let options = scope
@@ -134,7 +160,7 @@ impl Engine {
             return Ok(summary);
         }
         if operation == ManagedOperation::CheckLean {
-            cmd.args(["check-case", "--case"])
+            cmd.args(["--reuse", &scope.reuse, "check-case", "--case"])
                 .arg(path.join("case/case.json"))
                 .arg("--proof-dir")
                 .arg(path.join("proof"));

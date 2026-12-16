@@ -59,10 +59,21 @@ impl Controller {
         {
             dual = Some(candidate);
         }
+        if let Some((bound, claim_id)) = self.certified_bound()
+            && dual.is_none_or(|best| bound >= self.proof.numbers[&best.claim_id])
+        {
+            dual = Some(crate::state::AcceptedBound {
+                value: crate::exact::display(&bound).expect("validated finite bound"),
+                trust: TrustLevel::VeriftAccepted,
+                source: crate::state::Source::Verift,
+                claim_id,
+            });
+        }
         let uncorrected_dual = dual;
         let mut corrected_dual = false;
         if self.baseline_conflict.is_none()
             && let (Some(primal), Some(dual)) = (primal, dual.as_mut())
+            && dual.trust != TrustLevel::VeriftAccepted
             && dual.value > primal.bound.value
         {
             corrected_dual = true;

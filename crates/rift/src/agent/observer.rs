@@ -179,7 +179,11 @@ impl Observer {
         }
         // Verification can end a solve before the next model turn. Use
         // only the frozen outcome and never delay it for a closing turn.
-        let final_text = verified_summary(&self.snapshots.borrow(), &language);
+        let final_text = verified_summary(
+            &self.snapshots.borrow(),
+            &language,
+            &self.proof_updates.borrow(),
+        );
         if let Some(text) = final_text {
             self.publish(&mut output, text, "controller_summary")
                 .await?;
@@ -630,7 +634,20 @@ pub(crate) fn language(config: &str) -> String {
     }
 }
 
-fn verified_summary(snapshot: &SolveSnapshot, language: &str) -> Option<String> {
+fn proof_subject(zh: bool, goal: Option<u64>) -> String {
+    match (zh, goal) {
+        (true, Some(id)) => format!("目标 G{id} 的正式证明"),
+        (true, None) => "Proof 独立提交的证明".into(),
+        (false, Some(id)) => format!("The formal proof for G{id}"),
+        (false, None) => "The independently submitted proof".into(),
+    }
+}
+
+fn verified_summary(
+    snapshot: &SolveSnapshot,
+    language: &str,
+    updates: &crate::runtime::proof_updates::Updates,
+) -> Option<String> {
     if snapshot.termination.as_ref()?.basis != rift_core::proof::Basis::Verift
         || snapshot.proof.status != rift_core::proof::ProofStatus::Verified
     {
@@ -646,12 +663,11 @@ fn verified_summary(snapshot: &SolveSnapshot, language: &str) -> Option<String> 
         (Some(bound), true) => format!("原模型的对偶界 {bound}"),
         (Some(bound), false) => format!("a dual bound of {bound} for the original model"),
     };
+    let subject = proof_subject(zh, updates.issued_id(id));
     Some(if zh {
-        format!("目标 G{id} 的正式证明通过 VERIFT（{level}）核验，Controller 已据此确认{claim}。")
+        format!("{subject}通过 VERIFT（{level}）核验，Controller 已据此确认{claim}。")
     } else {
-        format!(
-            "The formal proof for G{id} passed VERIFT ({level}). The Controller confirmed {claim}."
-        )
+        format!("{subject} passed VERIFT ({level}). The Controller confirmed {claim}.")
     })
 }
 
@@ -671,7 +687,9 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
     } else {
         format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
     };
-    if let Some(goal) = &snapshot.proof.goal {
+    if snapshot.termination.is_none()
+        && let Some(goal) = &snapshot.proof.goal
+    {
         let id = goal.id;
         text += &if zh {
             format!(" 证明目标 G{id} 仍在处理。")
@@ -681,6 +699,10 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
     }
     for event in updates.iter().rev() {
         let (cn, en) = match event["type"].as_str() {
+            Some("proof_submitted") if event["independent"] == true => (
+                "Proof 已独立提交证明，等待核验。",
+                "An independent proof was submitted for verification.",
+            ),
             Some("proof_submitted") => (
                 "正式证明已提交核验。",
                 "A formal proof was submitted for verification.",
@@ -849,8 +871,18 @@ mod tests {
         let checked = json!({"type":"proof_checked","verified":false});
         assert!(summary(snapshot, "zh", &[draft]).contains("仍需正式提交"));
         assert!(summary(snapshot, "en", &[checked]).contains("did not pass"));
-        assert!(verified_summary(snapshot, "zh").is_none());
+        assert!(verified_summary(snapshot, "zh", &Default::default()).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn independent_verification_does_not_turn_an_event_into_a_goal() {
+        for zh in [true, false] {
+            let direct = proof_subject(zh, None);
+            assert!(!direct.contains('G'));
+            assert!(direct.contains(if zh { "独立提交" } else { "independently" }));
+            assert!(proof_subject(zh, Some(1)).contains("G1"));
+        }
     }
 
     #[tokio::test]

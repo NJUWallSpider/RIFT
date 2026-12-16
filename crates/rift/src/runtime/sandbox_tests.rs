@@ -339,7 +339,7 @@ async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
 #[tokio::test]
 #[ignore = "requires a real Codex sandbox, the VERIFT deployment and locked RIFT wheels"]
 async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
-    probe_managed_solvers(None).await
+    probe_managed_solvers(ManagedProbe::Full).await
 }
 
 #[tokio::test]
@@ -347,13 +347,38 @@ async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
 async fn real_codex_snowy_broker_reuse() -> Result<()> {
     let input = std::env::var_os("RIFT_TEST_SNOWY_MPS")
         .context("set RIFT_TEST_SNOWY_MPS to neos-4338804-snowy.mps.gz")?;
-    probe_managed_solvers(Some(Path::new(&input))).await
+    probe_managed_solvers(ManagedProbe::Snowy(Path::new(&input))).await
 }
 
-async fn probe_managed_solvers(snowy: Option<&Path>) -> Result<()> {
+#[tokio::test]
+#[ignore = "requires a real Codex sandbox and installed VERIFT"]
+async fn real_proof_background_warmup() -> Result<()> {
+    probe_managed_solvers(ManagedProbe::Lean).await
+}
+
+#[tokio::test]
+#[ignore = "requires real Codex sandboxes, installed VERIFT and the locked wheels"]
+async fn real_codex_shared_ortools() -> Result<()> {
+    probe_managed_solvers(ManagedProbe::OrTools).await
+}
+
+enum ManagedProbe<'a> {
+    Full,
+    Snowy(&'a Path),
+    Lean,
+    OrTools,
+}
+
+async fn probe_managed_solvers(probe: ManagedProbe<'_>) -> Result<()> {
     use crate::{agent::codex::Client, verification::Engine};
     use clap::Parser;
     use std::fs;
+    let warm_only = matches!(probe, ManagedProbe::Lean);
+    let imports = matches!(probe, ManagedProbe::OrTools);
+    let snowy = match probe {
+        ManagedProbe::Snowy(path) => Some(path),
+        _ => None,
+    };
     let temp = tempfile::tempdir_in("/tmp")?;
     let id = SessionId(uuid::Uuid::new_v4());
     let paths = SessionPaths::create(temp.path(), id, snowy.is_some())?;
@@ -411,7 +436,14 @@ async fn probe_managed_solvers(snowy: Option<&Path>) -> Result<()> {
         &config,
     ));
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
+    let warm_log = paths.root.join("ortools-warmup.json");
+    let mut warm = Some(tokio::spawn(
+        engine.clone().warm_ortools(warm_log.clone(), stop.clone()),
+    ));
     for (is_proof, lane) in [(false, &paths), (true, &private)] {
+        if warm_only && !is_proof {
+            continue;
+        }
         let mut socket = ReportSocket::bind()?;
         #[cfg(target_os = "linux")]
         let relay =
@@ -427,9 +459,11 @@ async fn probe_managed_solvers(snowy: Option<&Path>) -> Result<()> {
                 sink.clone(),
                 view.clone(),
             );
-            tokio::spawn(service.serve(socket, stop.clone()));
+            if !imports {
+                tokio::spawn(service.serve(socket, stop.clone()));
+            }
         } else {
-            env.enable_cp_broker()?;
+            env.use_ortools(&engine)?;
             socket.broker = Some(broker.clone());
             tokio::spawn(socket.serve(
                 model,
@@ -458,6 +492,144 @@ async fn probe_managed_solvers(snowy: Option<&Path>) -> Result<()> {
         )
         .await?;
         client.initialize().await?;
+        if let Some(warm) = warm.take() {
+            // Only the test waits. The agent can import even if warmup fails.
+            warm.await?;
+            let report = crate::verification::read(&warm_log)?;
+            assert_eq!(report["status"], "ready", "{report}");
+            eprintln!("OR-Tools preload {report}");
+        }
+        env.probe_command_until(
+            &client,
+            Path::new("/bin/sh"),
+            &[
+                "-ec",
+                r#"python -I - <<'PY'
+from pathlib import Path
+from time import monotonic
+import errno, json, sys
+start = monotonic()
+from ortools.sat.python import cp_model, cp_model_helper
+import ortools
+elapsed = monotonic() - start
+pkg = Path(ortools.__file__).parent
+files = [Path(cp_model_helper.__file__), next((pkg / ".libs").glob("libortools*"))]
+if sys.platform == "darwin":
+    import numpy._core._multiarray_umath as multiarray, pandas._libs.lib as lib
+    files.extend([Path(multiarray.__file__), Path(lib.__file__)])
+for f in files:
+    try:
+        f.open("r+b").close()
+    except OSError as e:
+        assert e.errno in (errno.EPERM, errno.EACCES, errno.EROFS), e
+        continue
+    raise AssertionError(f"writable library {f}")
+Path("shared.json").write_text(json.dumps([elapsed, *[str(f) for f in files]]))
+PY"#,
+            ],
+            true,
+            90_000,
+        )
+        .await?;
+        let shared = crate::verification::read(&lane.workspace.join("shared.json"))?;
+        eprintln!("CP-SAT import (Proof={is_proof}) {} s", shared[0]);
+        let host = engine.home.join("site").canonicalize()?;
+        for f in shared.as_array().unwrap().iter().skip(1) {
+            let lib = Path::new(f.as_str().unwrap()).canonicalize()?;
+            assert!(lib.starts_with(&host), "private library copy {lib:?}");
+        }
+        if imports && is_proof {
+            client.stop().await?;
+            break;
+        }
+        if warm_only {
+            use crate::verification::{Job, Mode, read, snapshot};
+            use rift_core::proof::Attempt;
+            let shell = Path::new("/bin/sh");
+            env.probe_command_until(
+                &client,
+                shell,
+                &[
+                    "-ec",
+                    r#"
+python -I -c 'import verift as v; assert not hasattr(v.Session, "start")'
+python -I "$RIFT_VERIFT_SKILL/prepare.py" draft --bound 4 --lp
+"#,
+                ],
+                true,
+                30_000,
+            )
+            .await?;
+            // Only the test waits. The agent can already use its frozen job.
+            let log = paths.root.join("proof-warmup.jsonl");
+            tokio::time::timeout(Duration::from_secs(150), async {
+                loop {
+                    let rows = fs::read_to_string(&log).unwrap_or_default();
+                    if rows.lines().count() >= 2 {
+                        for line in rows.lines() {
+                            let report: serde_json::Value = serde_json::from_str(line).unwrap();
+                            assert_eq!(report["status"], "ready", "{report}");
+                        }
+                        eprintln!("preload {rows}");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .context("no automatic goal warmup")?;
+            env.probe_command_until(
+                &client,
+                shell,
+                &[
+                    "-ec",
+                    r#"
+python -I - <<'PY'
+import os, verift as v
+from pathlib import Path
+m = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))
+case = v.Case.dual_bound(m, 4)
+case.bound(case.source, 4, solver="highs-lp-exact", name="relaxation")
+proof = v.LeanProof.from_directory("draft/proof")
+with v.Session(expected_inputs=v.ExpectedInputs(m), expected_claim=v.Claim.dual_bound(4)) as s:
+    job = s.prepare(case)
+    check = s.check_lean(job, proof=proof)
+    assert check.checked and check.reuse == "goal" and "receipt_id" not in check, check.to_dict()
+    result = s.verify(job, proof=proof).require_accepted()
+    assert not result.cache_hit and result.reuse == "goal", result.summary()
+PY
+echo '-- distinct proof for Controller' >> draft/proof/Solution.lean
+"#,
+                ],
+                true,
+                180_000,
+            )
+            .await?;
+            let draft = private.workspace.join("draft");
+            let (file, _, digest) = snapshot::pack(&draft.join("case"), &draft.join("proof"))?;
+            let path = paths.root.join("submitted");
+            snapshot::unpack(file, &path, digest)?;
+            let job = Job {
+                model: paths.model(),
+                id: model,
+                sense: ObjectiveSense::Minimize,
+                requested: Some("4".into()),
+                attempt: Attempt {
+                    id: "A1".into(),
+                    goal: 1,
+                    snapshot: digest,
+                },
+            };
+            let accepted = engine
+                .verify(&job, &paths.root, Mode::Verify(&path))
+                .await?;
+            let report = read(&paths.root.join(accepted.receipt))?;
+            assert_eq!(report["reuse"], "goal");
+            assert_eq!(report["cache_hit"], false);
+            assert_eq!(fs::read_to_string(log)?.lines().count(), 2);
+            client.stop().await?;
+            break;
+        }
         #[cfg(target_os = "macos")]
         env.probe_command(
             &client,
@@ -488,7 +660,7 @@ test "$(python probe.py)" = ready"#,
             240_000,
         )
         .await?;
-        if snowy.is_some() {
+        if snowy.is_some() || imports {
             if is_proof {
                 eprintln!(
                     "Snowy {}",
@@ -516,16 +688,35 @@ test "$(python probe.py)" = ready"#,
             .await?;
         }
         if is_proof {
-            let module = if engine.has_mathlib_root() {
-                "Mathlib"
-            } else {
-                "Mathlib.Data.Rat.Cast.Order"
-            };
             env.probe_command_until(
-                &client, shell,
-                &["-ec", &format!("printf '%s\\n' 'import {module}' '#check Rat.cast_le' '#check Rat.cast_nonneg' '#check Rat.cast_div' > Test.lean\nlean Test.lean")],
-                true, 180_000,
-            ).await?;
+                &client,
+                shell,
+                &[
+                    "-ec",
+                    r#"
+cat > Test.lean <<'LEAN'
+-- This scratch file has no imports.
+open Verift.CP
+#check NoOverlap2D.cumulativeX
+#check NoOverlap2D.area
+#check floor_precedence
+#check Rat.cast_le
+#check Rat.cast_nonneg
+#check Rat.cast_div
+LEAN
+lean Test.lean
+# Explicit imports retain normal Lean scope and diagnostic positions.
+printf '%s\n' 'import Init' '#check Verift.CP.NoOverlap2D.area' > Explicit.lean
+if lean Explicit.lean > errors 2>&1; then exit 1; fi
+grep 'Explicit.lean:2:' errors
+printf '%s\n' 'import Verift.CP' '#check Verift.CP.NoOverlap2D.area' > Explicit.lean
+lean Explicit.lean
+"#,
+                ],
+                true,
+                180_000,
+            )
+            .await?;
             for p in [&scratch, &history] {
                 env.probe_command(
                     &client,
@@ -606,10 +797,10 @@ with v.Session(expected_inputs=expected, expected_claim=claim, policy=policy) as
     assert result.cache_hit and result.rift_draft and result.fact_hits == 1
     result.export("sdk")
 assert Path("sdk/bundle/bundle.json").is_file()
-for name in ("cover", "schedule", "packing", "slack"):
+for name in ("cover", "schedule", "packing", "slack", "native"):
     root = Path(os.environ["RIFT_VERIFT_SKILL"])/"assets"/name
     case, expected = runpy.run_path(str(root/"prove.py"))["build"]()
-    with v.Session(expected_inputs=expected) as s:
+    with v.Session(expected_inputs=expected, policy=v.TrustPolicy(native=name == "native")) as s:
         job = s.prepare(case)
         assert job.binding_status == "matched" and job.goal_text
         job.export_json(name)

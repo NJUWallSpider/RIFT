@@ -205,8 +205,16 @@ impl Controller {
 
         match envelope.event {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
-            Event::ProofStarted => self.proof.live = true,
+            Event::ProofStarted { independent } => {
+                self.proof.live = true;
+                self.proof.independent = independent;
+            }
             Event::ProofExited { .. } => self.proof.live = false,
+            Event::ProofOffered {
+                attempt_id,
+                snapshot,
+                requested,
+            } => self.offer_proof(attempt_id, snapshot, requested),
             Event::ProofSubmitted { attempt } => self.submit_proof(attempt),
             Event::ProofChecked {
                 attempt, receipt, ..

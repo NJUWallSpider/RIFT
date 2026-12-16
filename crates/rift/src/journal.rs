@@ -112,6 +112,7 @@ impl Journal {
                 }
                 | Event::ProofChecked { .. }
                 | Event::ProofSubmitted { .. }
+                | Event::ProofOffered { .. }
                 | Event::MethodReceived { .. }
                 | Event::CommitDecision
         );

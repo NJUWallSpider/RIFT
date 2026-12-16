@@ -682,6 +682,63 @@ fn concurrent_draft_and_submission_compile_once() {
     formal_submission(true);
 }
 
+/// Run with real VERIFT and no remote agent. Supply model.mps.gz, best.sol
+/// and exported case/ and proof/ trees. No scripts or receipts are imported.
+#[test]
+#[ignore = "requires installed VERIFT and RIFT_TEST_SNOWY_BUNDLE"]
+fn independent_snowy_proof_and_replay() {
+    let bundle = PathBuf::from(std::env::var_os("RIFT_TEST_SNOWY_BUNDLE").unwrap());
+    let mut fixture = Fixture::new();
+    fixture.model = bundle.join("model.mps.gz");
+    let deps = rift_core::dependencies::root()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    symlink(
+        deps.parent().unwrap(),
+        fixture.temp.path().join("dependencies"),
+    )
+    .unwrap();
+    let output = fixture
+        .solve("uncertain", 300., true, "json")
+        .env("RIFT_TEST_CODEX_SCENARIO", "independent")
+        .env("RIFT_TEST_SUBMISSION", &bundle)
+        .output()
+        .unwrap();
+    let root = fixture.root();
+    let journal = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let solved = checked(output, 0);
+    assert_eq!(
+        solved.status,
+        TerminationReason::Optimal,
+        "{}",
+        journal.lines().rev().take(6).collect::<Vec<_>>().join("\n")
+    );
+    assert_eq!(solved.termination.basis, rift_core::proof::Basis::Verift);
+    assert_eq!(solved.exact.dual.as_deref(), Some("1471"));
+    assert_eq!(solved.exact.primal, solved.exact.dual);
+    assert!(solved.adaptive.dual_bound.is_none());
+    assert!(journal.contains("\"proof_offered\"") && !journal.contains("\"proof_goal_issued\""));
+    eprintln!(
+        "Formal check {:?}, {:?}, gap {:?}",
+        solved.status, solved.exact.dual, solved.exact.gap
+    );
+    let out = fixture
+        .rift()
+        .arg("replay")
+        .arg(root.join("review"))
+        .arg("--model")
+        .arg(&fixture.model)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    eprintln!("{}", String::from_utf8_lossy(&out.stdout));
+}
+
 fn formal_submission(concurrent: bool) {
     let fixture = Fixture::new();
     let home = PathBuf::from(std::env::var_os("RIFT_VERIFT_HOME").unwrap());

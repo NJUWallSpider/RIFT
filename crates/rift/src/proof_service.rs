@@ -6,7 +6,7 @@ use crate::{
     report,
     runtime::EventSink,
     session::SessionPaths,
-    verification::{Engine, Job, Mode, snapshot},
+    verification::{Engine, Job, Mode, WarmCase, snapshot},
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -30,7 +30,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt},
     net::UnixStream,
-    sync::{Mutex, watch},
+    sync::{Mutex, mpsc, watch},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -65,9 +65,10 @@ enum Action {
         #[arg(long)]
         scope: String,
     },
+    /// Submit the exported claim directly or target a specific Controller goal.
     Submit {
         #[arg(long)]
-        goal: String,
+        goal: Option<String>,
         #[arg(long)]
         case: PathBuf,
         #[arg(long)]
@@ -90,6 +91,7 @@ enum Action {
 }
 fn parse_operation(s: &str) -> Result<ManagedOperation, String> {
     match s {
+        "warmup" => Ok(ManagedOperation::Warmup),
         "prefetch" => Ok(ManagedOperation::Prefetch),
         "check-lean" => Ok(ManagedOperation::CheckLean),
         "verify" => Ok(ManagedOperation::Verify),
@@ -120,7 +122,11 @@ pub async fn client() -> Result<()> {
             scope,
         } => {
             ensure!(
-                proof.is_none() == (operation == ManagedOperation::Prefetch),
+                proof.is_none()
+                    == matches!(
+                        operation,
+                        ManagedOperation::Prefetch | ManagedOperation::Warmup
+                    ),
                 "invalid proof input for operation"
             );
             let (file, bytes, digest) = snapshot::pack_inputs(&case, proof.as_deref())?;
@@ -133,6 +139,10 @@ pub async fn client() -> Result<()> {
             let request = report::request(ReportOperation::Proof { command })?;
             let reply: Value =
                 report::exchange(&request, Some((tokio::fs::File::from_std(file), bytes))).await?;
+            if operation == ManagedOperation::Warmup {
+                ensure!(reply.get("queued").is_some(), "warmup unavailable");
+                return Ok(());
+            }
             let attempt = reply["attempt_id"]
                 .as_str()
                 .with_context(|| format!("draft unavailable: {reply}"))?;
@@ -175,7 +185,9 @@ pub async fn client() -> Result<()> {
             let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
             (
                 Op::Submit {
-                    goal: goal.trim_start_matches('G').parse()?,
+                    goal: goal
+                        .map(|g| g.strip_prefix('G').unwrap_or(&g).parse())
+                        .transpose()?,
                     bytes,
                     digest,
                 },
@@ -266,6 +278,14 @@ impl Service {
         })
     }
     pub async fn serve(self: Arc<Self>, socket: ReportSocket, stop: CancellationToken) {
+        let (warm, cases) = mpsc::channel(3);
+        let warm_stop = stop.child_token();
+        let mut warm_workers = JoinSet::new();
+        warm_workers.spawn(self.engine.clone().warm_worker(
+            cases,
+            self.paths.root.join("proof-warmup.jsonl"),
+            warm_stop.clone(),
+        ));
         let mut clients = JoinSet::new();
         loop {
             tokio::select! {
@@ -276,21 +296,28 @@ impl Service {
                     let Ok((mut stream,_))=stream else{break};
                     if !stream.peer_cred().is_ok_and(|c|c.uid()==rustix::process::geteuid().as_raw()){continue}
                     let server=self.clone();
+                    let warm=warm.clone();
                     clients.spawn(async move{
                         // Never time out between Controller admission and starting
                         // the independent verification task. Only IO is timed.
-                        let response=server.request(&mut stream).await.unwrap_or_else(|e|json!({"error":format!("{e:#}")}));
+                        let response=server.request(&mut stream, &warm).await.unwrap_or_else(|e|json!({"error":format!("{e:#}")}));
                         let _=tokio::time::timeout(crate::ipc::CONNECTION_TIMEOUT,framing::write(&mut stream,&response)).await;
                     });
                 }
             }
         }
+        warm_stop.cancel();
         clients.shutdown().await;
+        let _ = warm_workers.join_next().await;
         let mut tasks = std::mem::take(&mut self.index.lock().await.workers);
         tasks.shutdown().await;
     }
 
-    async fn request(self: &Arc<Self>, socket: &mut UnixStream) -> Result<Value> {
+    async fn request(
+        self: &Arc<Self>,
+        socket: &mut UnixStream,
+        warm: &mpsc::Sender<WarmCase>,
+    ) -> Result<Value> {
         let req = tokio::time::timeout(
             crate::ipc::CONNECTION_TIMEOUT,
             framing::read::<ReportRequest>(socket),
@@ -373,6 +400,30 @@ impl Service {
                     receive_snapshot(socket, bytes),
                 )
                 .await??;
+                if operation == ManagedOperation::Warmup {
+                    let queued = self.engine.settings.reuse != "off"
+                        && scope.reuse != "off"
+                        && scope.policy["reuse"] != "off"
+                        && scope.prefetch.is_none()
+                        && warm
+                            .try_send(WarmCase {
+                                file,
+                                scope,
+                                job: Job {
+                                    model: self.paths.model(),
+                                    id: state.model_id,
+                                    sense: state.objective_sense,
+                                    requested: None,
+                                    attempt: Attempt {
+                                        id: req.request_id,
+                                        goal: 0,
+                                        snapshot: digest,
+                                    },
+                                },
+                            })
+                            .is_ok();
+                    return Ok(json!({"queued": queued}));
+                }
                 let mut index = self.index.lock().await;
                 let fingerprint = format!(
                     "managed:{operation:?}:{digest}:{}",
@@ -463,38 +514,53 @@ impl Service {
                 )
                 .await??;
                 let mut index = self.index.lock().await;
-                let fingerprint = format!("submit:{goal}:{digest}");
+                let fingerprint = format!("submit:{goal:?}:{digest}");
                 if let Some(r) = index.retry(&req.request_id, &fingerprint)? {
                     return Ok(r);
                 }
-                let active = state
-                    .proof
-                    .goal
-                    .filter(|g| g.id == goal)
-                    .context("stale goal")?;
                 let id = format!("A{}", uuid::Uuid::new_v4().simple());
                 let path = self.paths.root.join("submissions").join(&id);
                 std::fs::create_dir_all(path.parent().unwrap())?;
                 let destination = path.clone();
-                tokio::task::spawn_blocking(move || snapshot::unpack(file, &destination, digest))
-                    .await??;
-                let attempt = Attempt {
-                    id: id.clone(),
-                    goal,
-                    snapshot: digest,
+                let requested = tokio::task::spawn_blocking(move || {
+                    snapshot::unpack(file, &destination, digest)?;
+                    if let Some(g) = goal {
+                        return Ok(state
+                            .proof
+                            .goal
+                            .filter(|active| active.id == g)
+                            .context("stale goal")?
+                            .requested);
+                    }
+                    let case = crate::verification::read(&destination.join("case/case.json"))?;
+                    crate::verification::requested_claim(&case["claim"])
+                })
+                .await??;
+                let submission = match goal {
+                    Some(g) => Event::ProofSubmitted {
+                        attempt: Attempt {
+                            id: id.clone(),
+                            goal: g,
+                            snapshot: digest,
+                        },
+                    },
+                    None => Event::ProofOffered {
+                        attempt_id: id.clone(),
+                        snapshot: digest,
+                        requested: requested.clone(),
+                    },
                 };
-                let ack = self
-                    .sink
-                    .request(Event::ProofSubmitted {
-                        attempt: attempt.clone(),
-                    })
-                    .await?
-                    .await?;
+                let ack = self.sink.request(submission).await?.await?;
                 ensure!(
                     ack.disposition == ClaimDisposition::Accepted,
-                    "goal has closed"
+                    "proof admission closed"
                 );
-                let reply = json!({"attempt_id":id,"status":"verifying"});
+                let attempt = Attempt {
+                    id: id.clone(),
+                    goal: goal.unwrap_or(ack.id.0),
+                    snapshot: digest,
+                };
+                let reply = json!({"attempt_id":id,"status":"verifying","goal":attempt.goal,"requested":requested});
                 index
                     .accepted
                     .insert(req.request_id, (fingerprint, reply.clone()));
@@ -504,7 +570,7 @@ impl Service {
                     model: self.paths.model(),
                     id: state.model_id,
                     sense: state.objective_sense,
-                    requested: active.requested,
+                    requested,
                     attempt: attempt.clone(),
                 };
                 let lock = index.verification_lock(digest, &self.engine.settings.reuse);
@@ -520,7 +586,7 @@ impl Service {
                     });
                     let outcome=tokio::select!{
                         r=runner.join_next()=>r.unwrap().map_err(anyhow::Error::from).and_then(|r|r),
-                        _=watch.wait_for(|s|s.proof.goal.as_ref().is_none_or(|g|g.id!=goal))=>Err(anyhow::anyhow!("goal invalidated")),
+                        _=watch.wait_for(|s|s.proof.goal.as_ref().map(|g|g.id)!=goal), if goal.is_some()=>Err(anyhow::anyhow!("goal invalidated")),
                     };
                     let (receipt,diagnostic)=match outcome{Ok(r)=>(Some(Box::new(r)),None),Err(e)=>(None,Some(format!("{e:#}")))};
                     let result=json!({"attempt_id":id,"status":if receipt.is_some(){"accepted"}else{"unverified"},"diagnostic":diagnostic,"receipt":receipt.as_ref().map(|r|&r.receipt)});
@@ -597,7 +663,7 @@ impl Service {
         let mut messages = Vec::<String>::new();
         match v["type"].as_str().unwrap_or_default() {
             "session_started" if projection != EventView::Notifications => {
-                messages.push("求解已开始，Controller 尚未发布具体的证明目标。".into());
+                messages.push("求解已开始，可随时直接提交证明。".into());
                 v["model"] = json!(self.paths.model());
                 v["sense"] = json!(view.objective_sense);
             }
@@ -607,15 +673,12 @@ impl Service {
             ),
             "proof_checked" => {
                 let id = v["attempt"]["id"].as_str().unwrap_or_default();
-                let goal = &v["attempt"]["goal"];
                 let status = if v["receipt"].is_null() {
                     "未能证明该结论"
                 } else {
                     "已证明该结论"
                 };
-                messages.push(format!(
-                    "针对目标 G{goal} 的提交 {id} 已核验，本次提交{status}。"
-                ));
+                messages.push(format!("提交 {id} 已核验，本次提交{status}。"));
                 v["receipt"] = v["receipt"]["receipt_id"].clone();
             }
             "observer_report" | "token_usage_updated" | "runtime_failed" | "proof_exited" => {

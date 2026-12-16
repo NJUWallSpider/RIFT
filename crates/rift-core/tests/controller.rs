@@ -137,6 +137,20 @@ impl Run {
         });
         attempt
     }
+    fn direct(&mut self, requested: Option<&str>) -> rift_core::proof::Attempt {
+        let id = format!("direct-{}", self.elapsed);
+        self.event(Event::ProofOffered {
+            attempt_id: id.clone(),
+            snapshot: evidence(),
+            requested: requested.map(str::to_owned),
+        });
+        assert!(self.controller.attempt_pending(&id));
+        rift_core::proof::Attempt {
+            id,
+            goal: self.controller.snapshot().last_event.0,
+            snapshot: evidence(),
+        }
+    }
     fn checked(&mut self, attempt: rift_core::proof::Attempt, proved: Option<&str>) {
         let receipt = rift_core::proof::Receipt {
             attempt: attempt.clone(),
@@ -819,7 +833,7 @@ fn baseline_closes_a_live_goal_without_waiting_for_proof() {
     ] {
         for dual in [99., 99.5, 100.] {
             let mut run = Run::new(sense, 0.01);
-            run.event(Event::ProofStarted);
+            run.event(Event::ProofStarted { independent: false });
             let p = run.primal(Lane::Adaptive, sign * 100.);
             run.claim(Lane::Adaptive, agent_bound(sign * 100.));
             let _pending = run.attempt();
@@ -888,9 +902,70 @@ fn retraction_and_conversation_exit_do_not_cancel_an_attempt() {
 }
 
 #[test]
-fn idle_agent_does_not_delay_exhaustion() {
+fn direct_bound_closes_with_a_later_incumbent_in_either_direction() {
+    for (sense, sign, request) in [
+        (ObjectiveSense::Minimize, 1., "99"),
+        (ObjectiveSense::Maximize, -1., "-99"),
+    ] {
+        let mut run = Run::new(sense, 0.01);
+        let a = run.direct(Some(request));
+        run.checked(a.clone(), Some(request));
+        let weaker = run.direct(Some("0"));
+        run.checked(weaker, Some("0"));
+        assert!(!run.controller.can_commit());
+        assert_eq!(
+            run.controller.snapshot().effective.dual.unwrap().value,
+            number(sign * 99.)
+        );
+        run.primal(Lane::Baseline, sign * 100.);
+        run.finish(TerminationReason::GapLimit);
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.proof.goal.unwrap().id, a.goal);
+        assert_eq!(result.proof.evidence.unwrap().attempt, a);
+        assert_eq!(result.exact.gap.as_deref(), Some("1/100"));
+    }
+}
+
+#[test]
+fn direct_infeasibility_requires_matching_formal_evidence_and_survives_solver_exit() {
     let mut run = Run::min();
-    run.event(Event::ProofStarted);
+    run.event(Event::ProofStarted { independent: true });
+    run.exit(Lane::Adaptive, LaneExitKind::Completed);
+    run.exit(Lane::Baseline, LaneExitKind::Completed);
+    assert!(!run.controller.can_commit());
+    let a = run.direct(None);
+    run.checked(a, Some("123"));
+    assert!(!run.controller.can_commit());
+    let b = run.direct(None);
+    run.event(Event::ProofExited { detail: None });
+    assert!(!run.controller.can_commit());
+    run.checked(b, None);
+    run.finish(TerminationReason::Infeasible);
+}
+
+#[test]
+fn independent_attempt_survives_invalidation_of_an_adaptive_goal() {
+    let mut run = Run::min();
+    run.primal(Lane::Baseline, 20.);
+    run.claim(Lane::Adaptive, agent_bound(20.));
+    let named = run.attempt();
+    let direct = run.direct(Some("18"));
+    run.primal(Lane::Adaptive, 18.);
+    assert!(!run.controller.attempt_pending(&named.id));
+    assert!(run.controller.attempt_pending(&direct.id));
+    run.checked(named, Some("20"));
+    let mut wrong = direct.clone();
+    wrong.snapshot = ArtifactId::of(b"another snapshot");
+    run.checked(wrong, Some("18"));
+    assert!(!run.controller.can_commit());
+    run.checked(direct, Some("18"));
+    run.finish(TerminationReason::Optimal);
+}
+
+#[test]
+fn legacy_goal_dependent_agent_does_not_delay_exhaustion() {
+    let mut run = Run::min();
+    run.event(Event::ProofStarted { independent: false });
     run.exit(Lane::Adaptive, LaneExitKind::Completed);
     run.exit(Lane::Baseline, LaneExitKind::Completed);
     run.finish(TerminationReason::Exhausted);
@@ -899,7 +974,7 @@ fn idle_agent_does_not_delay_exhaustion() {
 #[test]
 fn rejected_attempt_is_not_a_refutation_or_a_retry_of_adaptive() {
     let mut run = Run::min();
-    run.event(Event::ProofStarted);
+    run.event(Event::ProofStarted { independent: false });
     let id = run.claim(
         Lane::Adaptive,
         Claim::Infeasible {
