@@ -127,10 +127,17 @@ pub enum ProofCommand {
         after: u64,
         wait: bool,
     },
-    Submit {
-        goal: Option<u64>,
-        bytes: u64,
-        digest: crate::ArtifactId,
+    Poll {
+        attempt: String,
+    },
+    Pause {
+        attempt: String,
+    },
+    Resume {
+        attempt: String,
+    },
+    Cancel {
+        attempt: String,
     },
     Refute {
         claim: ClaimId,

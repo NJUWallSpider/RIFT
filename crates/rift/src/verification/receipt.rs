@@ -172,7 +172,7 @@ fn inspect(
                     && s["backend"] == fact["solver"]
                     && (s["build"] == fact["build_id"]
                         || s["build"] == fact["build"]
-                        || (job.attempt.goal == 0 && s["build"] == "installed"))),
+                        || s["build"] == "installed")),
             "unapproved solver build or contract"
         );
         ensure!(

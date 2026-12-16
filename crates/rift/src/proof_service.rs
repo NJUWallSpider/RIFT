@@ -6,7 +6,7 @@ use crate::{
     report,
     runtime::EventSink,
     session::SessionPaths,
-    verification::{Engine, Job, Mode, WarmCase, snapshot},
+    verification::{Control, Engine, Job, WarmCase, snapshot},
 };
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -16,7 +16,8 @@ use rift_core::{
     event::Event,
     proof::Attempt,
     protocol::{
-        ManagedOperation, PROTOCOL_VERSION, ProofCommand as Op, ReportOperation, ReportRequest,
+        DraftScope, ManagedOperation, PROTOCOL_VERSION, ProofCommand as Op, ReportOperation,
+        ReportRequest,
     },
     state::SolveSnapshot,
 };
@@ -65,14 +66,20 @@ enum Action {
         #[arg(long)]
         scope: String,
     },
-    /// Submit the exported claim directly or target a specific Controller goal.
-    Submit {
+    /// Temporarily suspend this VERIFT attempt.
+    Pause {
         #[arg(long)]
-        goal: Option<String>,
+        attempt: String,
+    },
+    /// Continue a suspended attempt in place.
+    Resume {
         #[arg(long)]
-        case: PathBuf,
+        attempt: String,
+    },
+    /// End an attempt without withdrawing earlier evidence.
+    Cancel {
         #[arg(long)]
-        proof: PathBuf,
+        attempt: String,
     },
     Refute {
         #[arg(long)]
@@ -104,6 +111,9 @@ pub async fn client() -> Result<()> {
         Action::Broker { command } => return crate::broker::client(command).await,
         Action::Status { .. } => (Op::Status, None),
         Action::Events { after, wait } => (Op::Events { after, wait }, None),
+        Action::Pause { attempt } => (Op::Pause { attempt }, None),
+        Action::Resume { attempt } => (Op::Resume { attempt }, None),
+        Action::Cancel { attempt } => (Op::Cancel { attempt }, None),
         Action::Result { attempt } => (Op::Result { attempt }, None),
         Action::Refute { claim, solution } => {
             let (file, bytes) = report::open(&solution).await?;
@@ -150,21 +160,52 @@ pub async fn client() -> Result<()> {
             }
             let attempt = reply["attempt_id"]
                 .as_str()
-                .with_context(|| format!("draft unavailable: {reply}"))?;
+                .with_context(|| format!("operation unavailable: {reply}"))?;
             ensure!(
                 attempt.len() == 33
-                    && attempt.starts_with('D')
+                    && attempt.starts_with(if operation == ManagedOperation::Verify {
+                        'A'
+                    } else {
+                        'D'
+                    })
                     && attempt[1..].bytes().all(|c| c.is_ascii_hexdigit()),
-                "invalid draft ID"
+                "invalid attempt ID"
             );
+            let formal = operation == ManagedOperation::Verify;
+            let frames = formal && std::env::var_os("RIFT_VERIFT_EVENTS").is_some();
+            let owner = std::env::var("RIFT_VERIFT_OWNER")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .and_then(rustix::process::Pid::from_raw);
+            if frames {
+                eprintln!("attempt {attempt}");
+            }
+            let mut last = String::new();
             loop {
-                let command = Op::Result {
+                if let Some(pid) = owner {
+                    ensure!(
+                        rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH),
+                        "VERIFT caller exited"
+                    );
+                }
+                let command = Op::Poll {
                     attempt: attempt.to_owned(),
                 };
                 let response: Value =
                     report::exchange(&report::request(ReportOperation::Proof { command })?, None)
                         .await?;
-                if response["status"] == "preparing" {
+                if frames {
+                    let stage = if response["paused"] == true {
+                        "paused"
+                    } else {
+                        response["stage"].as_str().unwrap_or_default()
+                    };
+                    if !stage.is_empty() && stage != last && stage != "finalizing" {
+                        eprintln!("stage {stage}");
+                        last = stage.to_owned();
+                    }
+                }
+                if response["status"] == "preparing" || response["status"] == "verifying" {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     continue;
                 }
@@ -174,7 +215,7 @@ pub async fn client() -> Result<()> {
                     );
                     let receipt = crate::verification::read(&root.join(format!("{attempt}.json")))?;
                     ensure!(
-                        receipt["rift_draft"] == attempt
+                        receipt[if formal { "rift_attempt" } else { "rift_draft" }] == attempt
                             && response["digest"]
                                 == crate::verification::digest(&serde_json::to_vec(&receipt)?),
                         "draft projection changed"
@@ -185,19 +226,6 @@ pub async fn client() -> Result<()> {
                 }
                 return Ok(());
             }
-        }
-        Action::Submit { goal, case, proof } => {
-            let (file, bytes, digest) = snapshot::pack(&case, &proof)?;
-            (
-                Op::Submit {
-                    goal: goal
-                        .map(|g| g.strip_prefix('G').unwrap_or(&g).parse())
-                        .transpose()?,
-                    bytes,
-                    digest,
-                },
-                Some((tokio::fs::File::from_std(file), bytes)),
-            )
         }
     };
     let response: Value =
@@ -214,6 +242,7 @@ pub async fn client() -> Result<()> {
 struct Index {
     accepted: BTreeMap<String, (String, Value)>,
     attempts: BTreeMap<String, Value>,
+    controls: BTreeMap<String, Arc<Control>>,
     verifying: HashMap<ArtifactId, Weak<Mutex<()>>>,
     workers: JoinSet<()>,
 }
@@ -314,7 +343,17 @@ impl Service {
         warm_stop.cancel();
         clients.shutdown().await;
         let _ = warm_workers.join_next().await;
-        let mut tasks = std::mem::take(&mut self.index.lock().await.workers);
+        let mut tasks = {
+            let mut index = self.index.lock().await;
+            for c in index.controls.values() {
+                c.cancel();
+            }
+            std::mem::take(&mut index.workers)
+        };
+        let _ = tokio::time::timeout(crate::runtime::process::GRACE, async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await;
         tasks.shutdown().await;
     }
 
@@ -355,18 +394,35 @@ impl Service {
                 Ok(
                     json!({"session_id":state.session_id,"model_id":state.model_id,"sense":state.objective_sense,
                     "progress":state.effective,"goal":state.proof.goal,"policy":self.engine.settings,
+                    "active":index.controls.values().map(|c|c.snapshot(false)).collect::<Vec<_>>(),
                     "attempts":index.attempts.keys().rev().take(100).collect::<Vec<_>>() }),
                 )
             }
             Op::Events { after, wait } => self.events(after, EventView::Journal { wait }).await,
-            Op::Result { attempt } => self
-                .index
-                .lock()
-                .await
-                .attempts
-                .get(&attempt)
-                .cloned()
-                .context("unknown attempt"),
+            Op::Result { ref attempt } | Op::Poll { ref attempt } => {
+                let index = self.index.lock().await;
+                if let Some(c) = index.controls.get(attempt) {
+                    return Ok(c.snapshot(matches!(op, Op::Poll { .. })));
+                }
+                index
+                    .attempts
+                    .get(attempt)
+                    .cloned()
+                    .context("unknown attempt")
+            }
+            Op::Pause { ref attempt } | Op::Resume { ref attempt } | Op::Cancel { ref attempt } => {
+                let index = self.index.lock().await;
+                let c = index
+                    .controls
+                    .get(attempt)
+                    .context("no active verification")?;
+                match op {
+                    Op::Pause { .. } => c.switch(true),
+                    Op::Resume { .. } => c.switch(false),
+                    _ => c.cancel(),
+                }
+                Ok(json!({"attempt_id":attempt,"accepted":true}))
+            }
             Op::Refute { claim, bytes } => {
                 ensure!(bytes > 0 && bytes <= 256 << 20, "invalid solution size");
                 let solution = tokio::time::timeout(
@@ -437,8 +493,17 @@ impl Service {
                 if let Some(reply) = index.retry(&req.request_id, &fingerprint)? {
                     return Ok(reply);
                 }
-                let id = format!("D{}", uuid::Uuid::new_v4().simple());
-                let path = self.paths.root.join("drafts").join(&id);
+                let formal = operation == ManagedOperation::Verify;
+                let id = format!(
+                    "{}{}",
+                    if formal { "A" } else { "D" },
+                    uuid::Uuid::new_v4().simple()
+                );
+                let path = self
+                    .paths
+                    .root
+                    .join(if formal { "submissions" } else { "drafts" })
+                    .join(&id);
                 std::fs::create_dir_all(path.parent().unwrap())?;
                 let destination = path.clone();
                 ensure!(
@@ -454,118 +519,32 @@ impl Service {
                     )
                 })
                 .await??;
-                let reply = json!({"attempt_id":id,"status":"preparing","draft":true,"operation":operation});
-                self.sink
-                    .proof_updates
-                    .draft(self.sink.clock.elapsed(), &reply);
-                index
-                    .accepted
-                    .insert(req.request_id, (fingerprint, reply.clone()));
-                index.attempts.insert(id.clone(), reply.clone());
-                let server = self.clone();
-                let job = Job {
-                    model: self.paths.model(),
-                    id: state.model_id,
-                    sense: state.objective_sense,
-                    requested: None,
-                    attempt: Attempt {
-                        id: id.clone(),
-                        goal: 0,
-                        snapshot: digest,
-                    },
-                };
-                let lock = (operation == ManagedOperation::Verify)
-                    .then(|| index.verification_lock(digest, &scope.reuse));
-                while index.workers.try_join_next().is_some() {}
-                index.workers.spawn(async move {
-                    let guard = match lock {
-                        Some(lock) => Some(lock.lock_owned().await),
-                        None => None,
-                    };
-                    let result = server
-                        .engine
-                        .managed_draft(
-                            job,
-                            &path,
-                            operation,
-                            &scope,
-                            &server.paths.draft_receipts(),
-                        )
-                        .await;
-                    drop(guard);
-                    let mut outcome = result.unwrap_or_else(|e| {
-                        json!({
-                            "status":"unverified","draft":true,"diagnostic":format!("{e:#}")
-                        })
-                    });
-                    outcome["operation"] = json!(operation);
-                    outcome["attempt_id"] = json!(id);
-                    server
+                let (control, reply, goal, requested) = if formal {
+                    let requested = crate::verification::requested_claim(&scope.expected)?;
+                    let ack = self
                         .sink
-                        .proof_updates
-                        .draft(server.sink.clock.elapsed(), &outcome);
-                    server.index.lock().await.attempts.insert(id, outcome);
-                });
-                Ok(reply)
-            }
-            Op::Submit {
-                goal,
-                bytes,
-                digest,
-            } => {
-                let file = tokio::time::timeout(
-                    crate::ipc::CONNECTION_TIMEOUT,
-                    receive_snapshot(socket, bytes),
-                )
-                .await??;
-                let mut index = self.index.lock().await;
-                let fingerprint = format!("submit:{goal:?}:{digest}");
-                if let Some(r) = index.retry(&req.request_id, &fingerprint)? {
-                    return Ok(r);
-                }
-                let id = format!("A{}", uuid::Uuid::new_v4().simple());
-                let path = self.paths.root.join("submissions").join(&id);
-                std::fs::create_dir_all(path.parent().unwrap())?;
-                let destination = path.clone();
-                let requested = tokio::task::spawn_blocking(move || {
-                    snapshot::unpack(file, &destination, digest)?;
-                    if let Some(g) = goal {
-                        return Ok(state
-                            .proof
-                            .goal
-                            .filter(|active| active.id == g)
-                            .context("stale goal")?
-                            .requested);
-                    }
-                    let case = crate::verification::read(&destination.join("case/case.json"))?;
-                    crate::verification::requested_claim(&case["claim"])
-                })
-                .await??;
-                let submission = match goal {
-                    Some(g) => Event::ProofSubmitted {
-                        attempt: Attempt {
-                            id: id.clone(),
-                            goal: g,
+                        .request(Event::ProofOffered {
+                            attempt_id: id.clone(),
                             snapshot: digest,
-                        },
-                    },
-                    None => Event::ProofOffered {
-                        attempt_id: id.clone(),
-                        snapshot: digest,
-                        requested: requested.clone(),
-                    },
+                            requested: requested.clone(),
+                        })
+                        .await?
+                        .await?;
+                    ensure!(
+                        ack.disposition == ClaimDisposition::Accepted,
+                        "proof admission closed"
+                    );
+                    let control = Arc::new(Control::new(&id, self.sink.clone()));
+                    let reply = control.snapshot(false);
+                    index.controls.insert(id.clone(), control.clone());
+                    (Some(control), reply, ack.id.0, requested)
+                } else {
+                    let reply = json!({"attempt_id":id,"status":"preparing","draft":true,"operation":operation});
+                    self.sink
+                        .proof_updates
+                        .draft(self.sink.clock.elapsed(), &reply);
+                    (None, reply, 0, None)
                 };
-                let ack = self.sink.request(submission).await?.await?;
-                ensure!(
-                    ack.disposition == ClaimDisposition::Accepted,
-                    "proof admission closed"
-                );
-                let attempt = Attempt {
-                    id: id.clone(),
-                    goal: goal.unwrap_or(ack.id.0),
-                    snapshot: digest,
-                };
-                let reply = json!({"attempt_id":id,"status":"verifying","goal":attempt.goal,"requested":requested});
                 index
                     .accepted
                     .insert(req.request_id, (fingerprint, reply.clone()));
@@ -576,35 +555,107 @@ impl Service {
                     id: state.model_id,
                     sense: state.objective_sense,
                     requested,
-                    attempt: attempt.clone(),
+                    attempt: Attempt {
+                        id: id.clone(),
+                        goal,
+                        snapshot: digest,
+                    },
                 };
-                let lock = index.verification_lock(digest, &self.engine.settings.reuse);
+                let lock = formal.then(|| index.verification_lock(digest, &scope.reuse));
                 while index.workers.try_join_next().is_some() {}
-                index.workers.spawn(async move{
-                    let mut watch=server.view.clone();
-                    let mut runner=JoinSet::new();
-                    let host=server.clone();
-                    runner.spawn(async move {
-                        // Waiting is cancellable when this particular goal closes.
-                        let _guard = lock.lock().await;
-                        host.engine.verify(&job,&host.paths.root,Mode::Verify(&path)).await
-                    });
-                    let outcome=tokio::select!{
-                        r=runner.join_next()=>r.unwrap().map_err(anyhow::Error::from).and_then(|r|r),
-                        _=watch.wait_for(|s|s.proof.goal.as_ref().map(|g|g.id)!=goal), if goal.is_some()=>Err(anyhow::anyhow!("goal invalidated")),
-                    };
-                    let (receipt,diagnostic)=match outcome{Ok(r)=>(Some(Box::new(r)),None),Err(e)=>(None,Some(format!("{e:#}")))};
-                    let result=json!({"attempt_id":id,"status":if receipt.is_some(){"accepted"}else{"unverified"},"diagnostic":diagnostic,"receipt":receipt.as_ref().map(|r|&r.receipt)});
-                    let _=server.sink.event(Event::ProofChecked{attempt,receipt,diagnostic}).await;
-                    server.index.lock().await.attempts.insert(id,result);
+                index.workers.spawn(async move {
+                    if let (Some(control), Some(lock)) = (control, lock) {
+                        server
+                            .run_verification(job, path, *scope, control, lock)
+                            .await;
+                        return;
+                    }
+                    let public = server.paths.draft_receipts();
+                    let mut result = server
+                        .engine
+                        .managed_draft(job, &path, operation, &scope, &public)
+                        .await
+                        .unwrap_or_else(|e| {
+                            json!({
+                                "status":"unverified", "draft":true, "diagnostic":format!("{e:#}")
+                            })
+                        });
+                    result["operation"] = json!(operation);
+                    result["attempt_id"] = json!(id);
+                    server
+                        .sink
+                        .proof_updates
+                        .draft(server.sink.clock.elapsed(), &result);
+                    server.index.lock().await.attempts.insert(id, result);
                 });
                 Ok(reply)
             }
         }
     }
-}
 
-impl Service {
+    async fn run_verification(
+        &self,
+        job: Job,
+        path: PathBuf,
+        scope: DraftScope,
+        control: Arc<Control>,
+        lock: Arc<Mutex<()>>,
+    ) {
+        let id = &job.attempt.id;
+        let public = self.paths.draft_receipts();
+        let run = async {
+            let _guard = lock.lock().await;
+            self.engine
+                .managed_verify(&job, &path, &scope, &public, &control)
+                .await
+        };
+        // Drop the losing future (and its pipe) before waiting for exit.
+        let result = tokio::select! {
+            biased;
+            verdict = run => Some(verdict),
+            _ = control.cancelled() => None,
+        };
+        control.wait_for_exit().await;
+        let (receipt, mut response) = match result {
+            Some(Ok((receipt, response))) => (Some(Box::new(receipt)), response),
+            Some(Err(error)) => {
+                let file = self.paths.root.join("proof").join(id).join("receipt.json");
+                let report = crate::verification::read(&file).unwrap_or_default();
+                let status = if report["status"] == "rejected" {
+                    "rejected"
+                } else {
+                    "unverified"
+                };
+                let diagnostic = report["detail"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("{error:#}"));
+                (None, json!({"status":status, "diagnostic":diagnostic}))
+            }
+            None => (
+                None,
+                json!({"status":"cancelled",
+                "diagnostic":"verification cancelled or client disconnected"}),
+            ),
+        };
+        response["attempt_id"] = json!(id);
+        response["operation"] = json!(ManagedOperation::Verify);
+        let diagnostic = response["diagnostic"].as_str().map(str::to_owned);
+        {
+            let mut index = self.index.lock().await;
+            index.controls.remove(id);
+            index.attempts.insert(id.clone(), response);
+        }
+        let _ = self
+            .sink
+            .event(Event::ProofChecked {
+                attempt: job.attempt,
+                receipt,
+                diagnostic,
+            })
+            .await;
+    }
+
     pub(crate) async fn events(&self, after: u64, view: EventView) -> Result<Value> {
         let wait = matches!(view, EventView::Journal { wait: true });
         let path = self.paths.root.join("events.jsonl");
@@ -789,9 +840,14 @@ mod tests {
     }
 
     #[test]
-    fn proof_cli_exposes_submission_but_no_alternate_draft_api() {
+    fn native_verification_is_the_only_proof_entry() {
         let help = Cli::command().render_long_help().to_string();
-        assert!(help.contains("submit"));
+        assert!(!help.contains("submit"));
+        assert!(
+            ["pause", "resume", "cancel"]
+                .iter()
+                .all(|v| help.contains(v))
+        );
         assert!(!help.contains("draft") && !help.contains("managed"));
         assert!(
             Cli::try_parse_from(["rift-proof", "draft", "--case", "case", "--proof", "proof"])

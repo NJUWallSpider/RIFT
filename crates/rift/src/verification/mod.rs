@@ -1,6 +1,8 @@
 //! Host-only VERIFT boundary. Author paths and executables never enter commands.
 mod audit;
+mod control;
 pub use audit::{export, replay};
+pub(crate) use control::Control;
 mod install;
 mod managed;
 pub(crate) use managed::requested_claim;
@@ -233,12 +235,25 @@ impl Engine {
             .envs(self.solver_paths()?);
         Ok(cmd)
     }
-    pub async fn execute(&self, mut cmd: Command, cwd: &Path, label: &str) -> Result<()> {
+    pub async fn execute(&self, cmd: Command, cwd: &Path, label: &str) -> Result<()> {
+        self.execute_with(cmd, cwd, label, None).await
+    }
+    async fn execute_with(
+        &self,
+        mut cmd: Command,
+        cwd: &Path,
+        label: &str,
+        control: Option<&Control>,
+    ) -> Result<()> {
         let out = cwd.join(format!("{label}.log"));
         let err = cwd.join(format!("{label}.err"));
-        cmd.stdout(File::create_new(&out)?)
-            .stderr(File::create_new(&err)?);
-        let status = self.resources.spawn(cmd, Role::Proof)?.wait().await?;
+        cmd.stdout(File::create_new(&out)?);
+        let status = if cmd.as_std().get_program() == self.binary.as_os_str() {
+            self.controlled(cmd, &err, control).await?
+        } else {
+            cmd.stderr(File::create_new(&err)?);
+            self.resources.spawn(cmd, Role::Proof)?.wait().await?
+        };
         if !status.success() {
             let mut log = String::new();
             for path in [&out, &err] {
@@ -305,9 +320,10 @@ impl Engine {
         fs::create_dir(&dir)?;
         let case = match mode {
             Mode::Verify(path) => Some(path),
-            Mode::Replay(_) => None,
+            Mode::Replay(..) => None,
         };
         self.pins(job, &dir, case).await?;
+        let approved = read(&dir.join("policy.json"))?;
         let mut cmd = self.verift(&dir)?;
         match mode {
             Mode::Verify(path) => {
@@ -316,7 +332,9 @@ impl Engine {
                     .arg("--proof-dir")
                     .arg(path.join("proof"));
             }
-            Mode::Replay(bundle) => {
+            Mode::Replay(bundle, policy) => {
+                managed::restrict_policy(policy, &approved)?;
+                crate::session::write_json(&dir.join("policy.json"), policy)?;
                 cmd.args(["--reuse", "off", "replay", "--bundle"])
                     .arg(bundle);
             }
@@ -324,7 +342,9 @@ impl Engine {
         cmd.arg("--out").arg(dir.join("receipt.json"));
         self.execute(cmd, &dir, "verift").await?;
         let toolchain = &self.doctor["kernel"]["toolchain_id"];
-        receipt::validate(&dir, job, toolchain, case.is_none())
+        let receipt = receipt::validate(&dir, job, toolchain, case.is_none())?;
+        managed::check_builds(&approved, &read(&dir.join("receipt.json"))?)?;
+        Ok(receipt)
     }
 }
 
@@ -337,7 +357,7 @@ pub struct Job {
 }
 pub enum Mode<'a> {
     Verify(&'a Path),
-    Replay(&'a Path),
+    Replay(&'a Path, &'a Value),
 }
 
 pub fn file_id(path: &Path) -> Result<ModelId> {
@@ -418,7 +438,7 @@ pub async fn standalone(
         .verify(
             &job,
             &root.join("replay"),
-            Mode::Replay(&root.join(&receipt.bundle)),
+            Mode::Replay(&root.join(&receipt.bundle), &receipt.policy),
         )
         .await?;
     compare(&receipt, &second)?;

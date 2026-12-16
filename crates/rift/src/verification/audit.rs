@@ -251,7 +251,9 @@ async fn proof(
         id: "replay".into(),
         ..job.attempt
     };
-    let checked = engine.verify(&job, out, Mode::Replay(&bundle)).await?;
+    let checked = engine
+        .verify(&job, out, Mode::Replay(&bundle, &r.policy))
+        .await?;
     compare(r, &checked)?;
     for name in ["inputs.json", "policy.json", "claim.json"] {
         ensure!(

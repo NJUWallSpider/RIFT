@@ -2,7 +2,7 @@
 //! Only the trusted worker writes VERIFT's per-solve store. Readers can miss
 //! while a build is running, but never wait for the warmup task or its lock.
 use super::{Engine, Job, private_temp, read, snapshot};
-use crate::runtime::{process::GRACE, resources::Role};
+use crate::runtime::process::GRACE;
 use anyhow::{Context, Result, ensure};
 use rift_core::protocol::DraftScope;
 use serde_json::{Value, json};
@@ -107,13 +107,9 @@ impl Engine {
             .stdin(Stdio::piped())
             .stdout(File::create_new(&output)?)
             .stderr(Stdio::null());
-        let mut process = self.resources.spawn(cmd, Role::Proof)?;
+        let mut process = self.resources.spawn_supervisor(cmd)?;
         // Closing stdin tells VERIFT to stop and reap its nested Lean group.
-        let pipe = process
-            .child
-            .stdin
-            .take()
-            .context("missing cancellation pipe")?;
+        let pipe = process.stdin.take().context("missing cancellation pipe")?;
         let status = tokio::select! {
             biased;
             _ = stop.cancelled() => {

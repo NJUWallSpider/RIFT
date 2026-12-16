@@ -1,4 +1,4 @@
-//! Managed Lean checks and verification have no decision authority.
+//! Only a fully checked host receipt can be sent to the Controller.
 //! The caller can narrow policy, never replace pins, libraries or state.
 use super::{Engine, Job, read, receipt};
 use anyhow::{Context, Result, bail, ensure};
@@ -10,7 +10,14 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn restrict(scope: &DraftScope, approved: &Value, reuse: &str) -> Result<()> {
-    let p = &scope.policy;
+    ensure!(
+        matches!(scope.reuse.as_str(), "authorized" | "off" | "only")
+            && (reuse == "authorized" || scope.reuse == reuse),
+        "unapproved reuse mode"
+    );
+    restrict_policy(&scope.policy, approved)
+}
+pub(super) fn restrict_policy(p: &Value, approved: &Value) -> Result<()> {
     ensure!(
         p.as_object().is_some_and(|o| o.len() == 8)
             && p["epoch"] == approved["epoch"]
@@ -25,9 +32,7 @@ fn restrict(scope: &DraftScope, approved: &Value, reuse: &str) -> Result<()> {
         );
     }
     ensure!(
-        matches!(p["reuse"].as_str(), Some("authorized" | "off" | "only"))
-            && matches!(scope.reuse.as_str(), "authorized" | "off" | "only")
-            && (reuse == "authorized" || scope.reuse == reuse),
+        matches!(p["reuse"].as_str(), Some("authorized" | "off" | "only")),
         "unapproved reuse mode"
     );
     let solvers = p["solvers"].as_array().context("expected solver list")?;
@@ -183,38 +188,68 @@ impl Engine {
             summary["digest"] = project(public, &job.attempt.id, report)?;
             return Ok(summary);
         }
+        bail!("operation is not a draft")
+    }
+
+    pub async fn managed_verify(
+        &self,
+        job: &Job,
+        path: &Path,
+        scope: &DraftScope,
+        public: &Path,
+        control: &super::Control,
+    ) -> Result<(rift_core::proof::Receipt, Value)> {
+        control.progress("pinning");
+        let root = path
+            .parent()
+            .and_then(Path::parent)
+            .context("invalid snapshot root")?;
+        let dir = root.join("proof").join(&job.attempt.id);
+        fs::create_dir_all(dir.parent().unwrap())?;
+        fs::create_dir(&dir)?;
+        self.pins(job, &dir, Some(path)).await?;
+        ensure!(
+            read(&dir.join("claim.json"))? == scope.expected,
+            "noncanonical request"
+        );
+        let policy = dir.join("policy.json");
+        let approved = read(&policy)?;
+        restrict(scope, &approved, &self.settings.reuse)?;
+        crate::session::write_json(&policy, &scope.policy)?;
+        let mut cmd = self.verift(&dir)?;
         cmd.args(["--reuse", &scope.reuse, "verify", "--case"])
             .arg(path.join("case/case.json"))
             .arg("--proof-dir")
             .arg(path.join("proof"))
             .arg("--out")
             .arg(dir.join("receipt.json"));
-        let outcome = self.execute(cmd, &dir, "verift").await;
+        self.execute_with(cmd, &dir, "verift", Some(control))
+            .await?;
+        control.progress("finalizing");
         let mut report = read(&dir.join("receipt.json"))?;
-        if let Err(e) = outcome {
-            if report["status"] == "rejected" {
-                return Ok(json!({"status":"rejected","diagnostic":format!("{e:#}"),"draft":true}));
-            }
-            return Err(e);
-        }
-        receipt::validate(&dir, &job, &self.doctor["kernel"]["toolchain_id"], false)?;
-        ensure!(report["evidence_reuse"] == scope.reuse, "wrong draft reuse");
+        let verified = receipt::validate(&dir, job, &self.doctor["kernel"]["toolchain_id"], false)?;
+        ensure!(
+            report["evidence_reuse"] == scope.reuse,
+            "wrong verification reuse"
+        );
         check_builds(&approved, &report)?;
-        // Large receipts are returned through the read-only projection. The
-        // author reconstructs its replay bundle from its own frozen snapshot.
         report
             .as_object_mut()
             .context("invalid report")?
             .remove("bundle");
-        let mut summary = json!({"status":"accepted","draft":true,"receipt_id":report["receipt_id"],
+        let mut summary = json!({"status":"accepted","receipt_id":verified.receipt_id,
             "theorem_hit":report["cache_hit"],"fact_hits":report["fact_hits"],
             "solver_run_us":report["metrics"]["solver_run_us"]});
-        summary["digest"] = project(public, &job.attempt.id, report)?;
-        Ok(summary)
+        // Projection failure cannot veto a certified result or feed back into it.
+        match project(public, &job.attempt.id, report) {
+            Ok(digest) => summary["digest"] = digest,
+            Err(e) => summary["diagnostic"] = json!(e.to_string()),
+        }
+        Ok((verified, summary))
     }
 }
 
-fn check_builds(approved: &Value, report: &Value) -> Result<()> {
+pub(super) fn check_builds(approved: &Value, report: &Value) -> Result<()> {
     for fact in report["uses"].as_array().context("missing fact list")? {
         if fact["method"] != "exact_checked" {
             ensure!(
@@ -233,7 +268,11 @@ fn check_builds(approved: &Value, report: &Value) -> Result<()> {
 }
 
 fn project(public: &Path, id: &str, mut report: Value) -> Result<Value> {
-    report["rift_draft"] = json!(id);
+    report[if id.starts_with('A') {
+        "rift_attempt"
+    } else {
+        "rift_draft"
+    }] = json!(id);
     let bytes = serde_json::to_vec(&report)?;
     ensure!(bytes.len() <= 16 << 20, "oversized worker response");
     fs::create_dir_all(public)?;

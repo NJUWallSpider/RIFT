@@ -76,7 +76,8 @@ fn profile_for(header: &str) -> Option<Profile> {
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map_while(|s| s.strip_prefix("import "));
+        .map_while(|s| s.strip_prefix("import "))
+        .filter(|s| *s != "Generated.Computation");
     PROFILES
         .into_iter()
         .find(|p| p.modules().eq(imports.clone()))

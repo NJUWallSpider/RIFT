@@ -4,24 +4,22 @@
 
 ## 进展与原件
 
-- `rift-proof status --json` 查看当前目标、上下界、授权和提交记录。通知汇总 Adaptive 的进展，Baseline 的界按需查询。
+- `rift-proof status --json` 查看当前目标、上下界、授权和核验任务。通知汇总 Adaptive 的进展，Baseline 的界按需查询。
 - `rift-proof events --after 0 --wait` 按序读取更新，包括重复提交。下次用末条事件的 ID 作游标。
-- `source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))` 读取原件。预取、Lean 检查和预核验都由宿主 Worker 自动处理，并核对这份原件。Skill 示例可在本地准备，宿主只核验本题。
+- `source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))` 读取原件。预取、Lean 检查和正式核验都由宿主 Worker 自动处理，并核对这份原件。Skill 示例可在本地准备，宿主只核验本题。
 
-## 提交证明或反例
+## 核验与反例
 
-- `rift-proof submit --case out/case --proof out/proof` 直接提交案例中的命题。也可加 `--goal G1` 指定生效的目标。用 `rift-proof result --attempt ID` 查询。
-- 在 Python 中用 `job.export_json(out / "case")` 和 `proof.export(out / "proof")` 导出到新目录。Skill 目录下的 `prepare.py` 演示了导出过程。
+- `session.verify(job, proof=proof)`、`session.verify_async(...)` 和 `verift verify` 都直接正式核验，通过即通知 Controller。
+- 异步任务可 `await task` 或 `task.result()`。取得 `task.attempt_id` 后可 `task.pause()`、`task.resume()` 或 `task.cancel()`。用 `task.progress()` 查看阶段。
+- 命令行用 `rift-proof status --json` 查活动 ID，`rift-proof result --attempt ID` 查进度，换成 `pause`、`resume` 或 `cancel` 控制任务。
 - `rift-proof refute --claim C41 --solution witness.sol` 用原模型的可行解反驳指定断言。
 
 ## 准备、预取与核验
 
-无需先预取、检查或预核验。正式核验可能等待相同证明的预核验完成。
-
 - `job = session.prepare(case)` 在本地生成规约、待证事项和证明骨架。
 - `ticket = session.prefetch(job, facts=[ref])` 立即返回，按需取 `ticket.result()`。省略 `facts` 请求全部求解器事实。`reuse="only"` 只查授权事实，未命中时可按默认策略再请求。
 - 编辑后用 `proof = v.LeanProof.from_directory("proof")` 重新读取。调用 `session.check_lean(job, proof=proof)` 检查草稿。编译通过只说明当前片段通过检查。
-- `session.verify(job, proof=proof)` 或 `verift verify` 可完整预核验。只有 `rift-proof submit` 请求正式判定。
 - `lean Test.lean` 无导入时默认用 VERIFT 公共库，随预热匹配最近任务。显式导入以文件为准。`Generated.*` 用当前 job 检查。
 
 ## 复用计算

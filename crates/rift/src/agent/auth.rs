@@ -115,6 +115,7 @@ impl Installation {
             "RIFT_TEST_CODEX_SCENARIO",
             "RIFT_TEST_CODEX_TRACE",
             "RIFT_TEST_SUBMISSION",
+            "RIFT_TEST_CONTROL",
         ] {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);

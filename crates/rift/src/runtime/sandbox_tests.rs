@@ -429,7 +429,8 @@ async fn probe_managed_solvers(probe: ManagedProbe<'_>) -> Result<()> {
         },
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
-    let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
+    let (sink, inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
+    EventSink::acknowledge_probes(inbox);
     let broker = Arc::new(crate::broker::Broker::new(
         engine.clone(),
         paths.root.join("broker"),
@@ -604,7 +605,25 @@ with v.Session(expected_inputs=v.ExpectedInputs(m), expected_claim=v.Claim.dual_
     assert error.status == "rejected" and "List.sum_ofFn" in error.log_tail, error.summary()
     check = s.check_lean(job, proof=proof)
     assert check.checked and check.reuse == "goal" and "receipt_id" not in check, check.to_dict()
-    result = s.verify(job, proof=proof).require_accepted()
+    import time, asyncio
+    def eventually(pred):
+        for _ in range(160):
+            if pred(): return
+            time.sleep(0.15)
+        raise AssertionError(task.progress())
+    task = s.verify_async(job, proof=proof)
+    eventually(lambda: task.attempt_id is not None)
+    assert task.pause()
+    eventually(lambda: task.progress().stage == "paused")
+    assert task.resume()
+    eventually(lambda: task.progress().stage != "paused")
+    assert task.cancel()
+    assert task.result().status == "unverified"
+    task = s.verify_async(job, proof=proof)
+    async def wait():
+        return await task
+    result = asyncio.run(wait()).require_accepted()
+    assert result.rift_attempt == task.attempt_id
     assert not result.cache_hit and result.reuse == "goal", result.summary()
 PY
 echo '-- distinct proof for Controller' >> draft/proof/Solution.lean
@@ -750,7 +769,8 @@ test -n "$RIFT_VERIFT_SKILL"
 test -r "$RIFT_VERIFT_SKILL/SKILL.md"
 test -r "$RIFT_VERIFT_SKILL/references/dual-bound.md"
 test -f "$RIFT_SOURCE"
-rift-proof --help | grep submit
+rift-proof --help | grep resume
+if rift-proof submit --help >/dev/null 2>&1; then exit 1; fi
 if rift-proof draft --help >/dev/null 2>&1; then exit 1; fi
 lean --version
 python -I -c 'import verift as v; assert v.__version__=="0.3.0"'
@@ -787,9 +807,9 @@ import json, os, runpy
 from pathlib import Path
 import verift as v
 cold, warm = [json.loads(Path(p).read_bytes()) for p in ("cold.json","warm.json")]
-assert cold["status"] == "accepted" and not cold["cache_hit"] and cold["rift_draft"]
+assert cold["status"] == "accepted" and not cold["cache_hit"] and cold["rift_attempt"]
 assert warm["cache_hit"] and warm["fact_hits"] == 1 and warm["metrics"]["solver_run_us"] == 0
-assert warm["rift_draft"] != cold["rift_draft"] and Path(warm["bundle"],"bundle.json").is_file()
+assert warm["rift_attempt"] != cold["rift_attempt"] and Path(warm["bundle"],"bundle.json").is_file()
 source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))
 case = v.Case.dual_bound(source, "4")
 case.bound(case.source, "4", solver="highs-lp-exact", name="relaxation")
@@ -801,7 +821,7 @@ with v.Session(expected_inputs=expected, expected_claim=claim, policy=policy) as
     result.require_inputs(expected)
     result.require_claim(claim)
     result.require_policy(policy)
-    assert result.cache_hit and result.rift_draft and result.fact_hits == 1
+    assert result.cache_hit and result.rift_attempt and result.fact_hits == 1
     result.export("sdk")
 assert Path("sdk/bundle/bundle.json").is_file()
 for name in ("cover", "schedule", "packing", "slack", "native"):

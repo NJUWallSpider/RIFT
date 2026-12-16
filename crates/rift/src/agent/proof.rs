@@ -358,11 +358,13 @@ mod tests {
             assert!(text.contains("尽早通过正式核验") && text.contains("无需等待"));
             assert!(text.contains("完整沿用 Adaptive") && text.contains("采用其他方法"));
             assert!(text.contains("编译") && text.contains("重试"));
-            assert!(text.contains("rift-proof submit"));
+            assert!(text.contains("`verify`") && !text.contains("rift-proof submit"));
         }
         assert!(GOAL.contains("借助 VERIFT 证明") && GOAL.contains("Controller"));
         assert!(INTERFACES.starts_with("# 会话接口"));
-        assert!(INTERFACES.contains("rift-proof submit --case out/case --proof out/proof"));
+        assert!(
+            INTERFACES.contains("session.verify_async(") && INTERFACES.contains("task.resume()")
+        );
         for (min, bound, relation) in [(true, "全局下界", ">="), (false, "全局上界", "<=")]
         {
             let event = json!({"effects":[

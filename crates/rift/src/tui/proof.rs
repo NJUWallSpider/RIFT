@@ -165,9 +165,22 @@ impl ProofFeed {
                     ),
                 )
             }
+            "verification_progress" => {
+                let label = self.pending.get(attempt).cloned().unwrap_or_else(subject);
+                let stage = row["stage"].as_str()?;
+                let secs = row["verification_ms"].as_u64()? / 1000;
+                let name =
+                    crate::runtime::proof_updates::verification_stage(stage, lang == Lang::Zh);
+                (Kind::Host, format!("{label} · {name} · {secs} s"))
+            }
             "proof_checked" => {
                 let label = self.pending.remove(attempt).unwrap_or_else(subject);
-                if row["verified"] == true {
+                if row["cancelled"] == true {
+                    (
+                        Kind::Host,
+                        format!("{label} · {}", t("Verification cancelled", "核验已取消")),
+                    )
+                } else if row["verified"] == true {
                     (
                         Kind::Passed,
                         format!(

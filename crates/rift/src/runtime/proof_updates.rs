@@ -8,6 +8,23 @@ use tokio::sync::watch;
 const LIMIT: usize = 32;
 const MESSAGE_LIMIT: usize = 8;
 
+pub fn verification_stage(stage: &str, zh: bool) -> &'static str {
+    let (cn, en) = match stage {
+        "queued" => ("等待同一证明的核验", "Waiting for matching proof"),
+        "pinning" => ("核对原模型和授权", "Checking model and policy"),
+        "challenge" => ("编译目标规格", "Compiling specification"),
+        "solution" => ("编译 Lean 证明", "Compiling Lean proof"),
+        "kernel" => ("Lean 内核复核", "Checking Lean kernel"),
+        "native_compile" => ("编译 Native 计算", "Compiling native code"),
+        "native_run" => ("执行 Native 计算", "Running native code"),
+        "solving" => ("核对求解事实", "Checking solver facts"),
+        "paused" => ("核验已暂停", "Verification paused"),
+        "finalizing" => ("核对回执", "Checking receipt"),
+        _ => ("核验证明", "Verifying proof"),
+    };
+    if zh { cn } else { en }
+}
+
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct ProofMessage {
     pub elapsed_ms: u64,
@@ -166,6 +183,17 @@ impl Publisher {
         });
     }
 
+    pub fn verification(&self, elapsed: u64, attempt: &str, stage: &str, wall_ms: u64) {
+        if self.0.receiver_count() > 0 {
+            self.send(
+                elapsed,
+                json!({"type":"verification_progress","attempt_id":attempt,
+                "stage":stage,"verification_ms":wall_ms}),
+                None,
+            );
+        }
+    }
+
     pub fn draft(&self, elapsed: u64, result: &Value) {
         if self.0.receiver_count() > 0 {
             let mut update = json!({"type":"draft","attempt_id":result["attempt_id"],
@@ -203,9 +231,14 @@ impl Publisher {
                 Some(json!({"type":"proof_submitted","goal":attempt.goal,"attempt_id":attempt.id}))
             }
             Event::ProofChecked {
-                attempt, receipt, ..
+                attempt,
+                receipt,
+                diagnostic,
             } => {
                 let mut row = json!({"type":"proof_checked","attempt_id":attempt.id,"verified":receipt.is_some()});
+                if diagnostic.as_deref() == Some("verification cancelled or client disconnected") {
+                    row["cancelled"] = json!(true);
+                }
                 if let Some(id) = self.0.borrow().issued_id(attempt.goal) {
                     row["goal"] = json!(id);
                 } else {
@@ -363,6 +396,25 @@ mod tests {
             reader.borrow().since(&mut cursor)[0]["type"],
             "proof_goal_invalidated"
         );
+    }
+
+    #[test]
+    fn verification_progress_preserves_attempt_and_stage_across_pause() {
+        let feed = Publisher::default();
+        let reader = feed.subscribe();
+        let mut cursor = 0;
+        for (i, stage) in ["native_compile", "native_run", "paused", "native_run"]
+            .iter()
+            .enumerate()
+        {
+            feed.verification(500 + i as u64, "A1", stage, 100 + i as u64);
+            let rows = reader.borrow().since(&mut cursor);
+            assert_eq!(
+                rows[0],
+                json!({"type":"verification_progress","attempt_id":"A1",
+                "stage":stage,"verification_ms":100+i,"elapsed_ms":500+i})
+            );
+        }
     }
 
     #[test]

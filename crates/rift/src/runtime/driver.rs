@@ -126,6 +126,25 @@ impl ObserverSink {
 }
 
 impl EventSink {
+    #[cfg(test)]
+    pub(super) fn acknowledge_probes(mut inbox: mpsc::Receiver<Arrival>) {
+        tokio::spawn(async move {
+            let mut id = 0;
+            while let Some(arrival) = inbox.recv().await {
+                if let Some(reply) = arrival.respond {
+                    id += 1;
+                    let _ = reply.send(ClaimReceipt {
+                        id: ClaimId(id),
+                        disposition: ClaimDisposition::Accepted,
+                        trust: TrustLevel::AgentReported,
+                        detail: None,
+                        verification_error: None,
+                    });
+                }
+            }
+        });
+    }
+
     pub(super) fn channel(clock: Clock, capacity: usize) -> (Self, mpsc::Receiver<Arrival>) {
         let (sender, inbox) = mpsc::channel(capacity);
         let (admission, _) = watch::channel(Admission::Open);

@@ -753,6 +753,22 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
     }
     for event in updates.iter().rev() {
         let (cn, en) = match event["type"].as_str() {
+            Some("verification_progress") => {
+                let stage = crate::runtime::proof_updates::verification_stage(
+                    event["stage"].as_str().unwrap_or_default(),
+                    zh,
+                );
+                let secs = event["verification_ms"].as_u64().unwrap_or_default() / 1000;
+                text += &if zh {
+                    format!(" VERIFT 核验已用 {secs} 秒，当前阶段为{stage}。")
+                } else {
+                    format!(" VERIFT · {stage} · {secs} s elapsed.")
+                };
+                break;
+            }
+            Some("proof_checked") if event["cancelled"] == true => {
+                ("本次核验已取消。", "Verification cancelled.")
+            }
             Some("proof_submitted") if event["independent"] == true => (
                 "Proof 已独立提交证明，等待核验。",
                 "An independent proof was submitted for verification.",
@@ -795,8 +811,8 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
                     ("本次草稿检查未通过。", "A draft check did not pass.")
                 }
                 _ => (
-                    "草稿检查已完成，仍需正式提交核验。",
-                    "A draft check completed. Formal submission is separate.",
+                    "草稿检查已完成，仍需运行 verify。",
+                    "Draft check complete. Full verification still needs verify.",
                 ),
             },
             _ => continue,
@@ -960,7 +976,7 @@ mod tests {
         let miss = json!({"type":"draft","operation":"prefetch","status":"unverified","code":"MISSING_FACT"});
         assert!(summary(snapshot, "en", &[miss]).contains("unavailable for reuse"));
         let checked = json!({"type":"proof_checked","verified":false});
-        assert!(summary(snapshot, "zh", &[draft]).contains("仍需正式提交"));
+        assert!(summary(snapshot, "zh", &[draft]).contains("仍需运行 verify"));
         assert!(summary(snapshot, "en", &[checked]).contains("did not pass"));
         assert!(verified_summary(snapshot, "zh", &Default::default()).is_none());
         Ok(())

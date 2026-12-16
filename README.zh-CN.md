@@ -26,7 +26,7 @@ rift solve examples/first.mps
 
 Proof 在独立的 Codex Goal 中使用随版本校验的 VERIFT Skill。没有规定证明路线。Proof 可随时独立提交全局界或不可行性证明，无需等待 Adaptive 报告界。Controller 结合核验结果和最新可行解判定能否结案。候选 Gap 即使为零，也可能仍在等待正式核验。Adaptive 可用 `rift finish` 结束自己的工作，已受理的任务继续执行。
 
-Proof 工作区的 `verift verify` 和 Python `session.verify` 将单模型草稿交给受控 Worker。Lean 定理和获准的求解事实可在本次会话复用。草稿不会自动结案。运行 `rift-proof submit --case out/case --proof out/proof` 后，宿主核对原件、命题和策略。`rift replay RUN/review --model ORIGINAL.mps` 在空状态复核，复核 Baseline 时仍信任其原生全局结论。
+Proof 工作区的 `verift verify`、`session.verify()` 和 `session.verify_async()` 直接发起正式核验。宿主核对原件、命题和策略，通过后自动通知 Controller 判断能否结案。异步任务可暂停、继续或取消。`rift replay RUN/review --model ORIGINAL.mps` 在空状态复核，复核 Baseline 时仍信任其原生全局结论。
 
 `rift solver-env` 显示 RIFT 管理的 HiGHS 和 OR-Tools 库、版本及构建身份。VERIFT 不单独安装求解器。允许使用 CP-SAT 时，Adaptive 和 Proof 只读共享同一份 OR-Tools。RIFT 在后台并行预热，完成后将耗时和状态写入运行目录的 `ortools-warmup.json`。`rift doctor` 会说明各项能力是否可用。默认允许受控 NATIVE 和 CP-SAT，数值 HiGHS MIP 默认关闭。详见[验证与部署](docs/verification.md)。
 

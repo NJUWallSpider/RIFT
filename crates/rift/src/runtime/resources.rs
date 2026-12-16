@@ -40,16 +40,23 @@ impl Resources {
         "none"
     }
 
-    pub fn spawn(&self, command: Command, role: Role) -> Result<ManagedProcess> {
+    fn place(&self, command: &mut Command, role: Role) {
         #[cfg(target_os = "linux")]
-        let command = {
-            let mut command = command;
-            self.placement.place(&mut command, role);
-            command
-        };
+        self.placement.place(command, role);
         #[cfg(not(target_os = "linux"))]
-        let _ = role;
+        let _ = (command, role);
+    }
+
+    pub fn spawn(&self, mut command: Command, role: Role) -> Result<ManagedProcess> {
+        self.place(&mut command, role);
         ManagedProcess::spawn(command)
+    }
+
+    /// The VERIFT supervisor must survive RIFT shutdown to handle EOF on
+    /// its private control pipe and reap its own separate worker group.
+    pub fn spawn_supervisor(&self, mut command: Command) -> Result<tokio::process::Child> {
+        self.place(&mut command, Role::Proof);
+        Ok(command.process_group(0).kill_on_drop(false).spawn()?)
     }
 }
 
