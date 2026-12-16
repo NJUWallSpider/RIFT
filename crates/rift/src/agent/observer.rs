@@ -698,6 +698,22 @@ fn summary(snapshot: &SolveSnapshot, language: &str, updates: &[Value]) -> Strin
                 "A witness invalidated the previous goal.",
             ),
             Some("draft") => match event["status"].as_str() {
+                Some("resolved") if event["operation"] == "prefetch" => (
+                    "已取得所选辅助问题的求解事实，原命题仍需证明。",
+                    "The requested solver premises are ready. The original claim still needs proof.",
+                ),
+                Some("preparing") if event["operation"] == "prefetch" => (
+                    "正在获取辅助问题的求解事实。",
+                    "The proof session is requesting solver premises.",
+                ),
+                Some("unverified") if event["code"] == "MISSING_FACT" => (
+                    "所需的求解事实暂时无法复用。",
+                    "A requested solver fact is unavailable for reuse.",
+                ),
+                Some("checked") => (
+                    "Lean 草稿已通过编译，尚未完成完整核验。",
+                    "The Lean draft compiled. Full verification is still pending.",
+                ),
                 Some("preparing") => ("正在检查证明草稿。", "A draft check is running."),
                 Some("unverified" | "rejected") => {
                     ("本次草稿检查未通过。", "A draft check did not pass.")
@@ -823,6 +839,13 @@ mod tests {
         )?;
         let snapshot = controller.snapshot();
         let draft = json!({"type":"draft","status":"accepted","theorem_hit":true});
+        let check = json!({"type":"draft","operation":"check_lean","status":"checked"});
+        assert!(summary(snapshot, "zh", &[check]).contains("已通过编译"));
+        let ready =
+            json!({"type":"draft","operation":"prefetch","status":"resolved","fact_hits":7});
+        assert!(summary(snapshot, "zh", &[ready]).contains("原命题仍需证明"));
+        let miss = json!({"type":"draft","operation":"prefetch","status":"unverified","code":"MISSING_FACT"});
+        assert!(summary(snapshot, "en", &[miss]).contains("unavailable for reuse"));
         let checked = json!({"type":"proof_checked","verified":false});
         assert!(summary(snapshot, "zh", &[draft]).contains("仍需正式提交"));
         assert!(summary(snapshot, "en", &[checked]).contains("did not pass"));

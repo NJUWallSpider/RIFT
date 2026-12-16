@@ -52,12 +52,18 @@ impl Publisher {
 
     pub fn draft(&self, elapsed: u64, result: &Value) {
         if self.0.receiver_count() > 0 {
-            self.send(
-                elapsed,
-                json!({"type":"draft","attempt_id":result["attempt_id"],
-                "status":result["status"],"theorem_hit":result["theorem_hit"],
-                "fact_hits":result["fact_hits"],"solver_run_us":result["solver_run_us"]}),
-            );
+            let mut update = json!({"type":"draft","attempt_id":result["attempt_id"],
+                "operation":result["operation"],"status":result["status"],
+                "theorem_hit":result["theorem_hit"],"fact_hits":result["fact_hits"],
+                "solver_run_us":result["solver_run_us"]});
+            if result["operation"] == "prefetch" {
+                for key in ["fact_count", "code"] {
+                    if !result[key].is_null() {
+                        update[key] = result[key].clone();
+                    }
+                }
+            }
+            self.send(elapsed, update);
         }
     }
 
@@ -165,11 +171,33 @@ mod tests {
     }
 
     #[test]
+    fn prefetch_projection_exposes_only_counts_and_error_codes() {
+        let feed = Publisher::default();
+        let reader = feed.subscribe();
+        feed.draft(
+            42,
+            &json!({"attempt_id":"D1", "operation":"prefetch", "status":"resolved",
+            "fact_count":7,"fact_hits":7,"solver_run_us":0,"uses":[{"secret":true}]}),
+        );
+        feed.draft(
+            43,
+            &json!({"attempt_id":"D2", "operation":"prefetch", "status":"unverified",
+            "code":"MISSING_FACT","diagnostic":"private"}),
+        );
+        let mut cursor = 0;
+        let events = reader.borrow().since(&mut cursor);
+        assert_eq!(events[0]["fact_count"], 7);
+        assert_eq!(events[0]["fact_hits"], 7);
+        assert_eq!(events[1]["code"], "MISSING_FACT");
+        assert!(events[0].get("uses").is_none() && events[1].get("diagnostic").is_none());
+    }
+
+    #[test]
     fn burst_keeps_recent_draft_results_and_reports_skipped_count() {
         let feed = Publisher::default();
         let reader = feed.subscribe();
         for i in 0..LIMIT + 2 {
-            feed.draft(i as u64,&json!({"attempt_id":format!("D{i}"), "status":"accepted",
+            feed.draft(i as u64,&json!({"attempt_id":format!("D{i}"), "operation":"verify", "status":"accepted",
                 "theorem_hit":true,"fact_hits":1,"solver_run_us":0,"diagnostic":"private","uses":[{}]}));
         }
         let mut cursor = 0;
@@ -178,7 +206,7 @@ mod tests {
         assert_eq!(events[0]["count"], 2);
         assert_eq!(
             events[1],
-            json!({"type":"draft","attempt_id":"D2","status":"accepted",
+            json!({"type":"draft","attempt_id":"D2","operation":"verify","status":"accepted",
             "theorem_hit":true,"fact_hits":1,"solver_run_us":0,"elapsed_ms":2})
         );
         assert!(reader.borrow().since(&mut cursor).is_empty());

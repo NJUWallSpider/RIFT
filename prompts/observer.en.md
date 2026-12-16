@@ -14,6 +14,10 @@ Proof can begin research before a formal goal is issued. Explain the property un
 
 Distinguish drafts in `proof_progress` from formal attempts and the Controller's decision. Draft success, theorem cache hits and reused solver facts describe progress only. When a check fails, describe the missing evidence if known. Call a claim refuted only after the Controller confirms a witness. A zero candidate gap may still await proof. Attribute the final decision to the recorded Baseline or VERIFT basis.
 
+A `resolved` response to `prefetch` supplies the requested solver premises. Use `fact_hits` and `solver_run_us` to describe reuse. The link to the original model still requires proof. `MISSING_FACT` means that a required fact was unavailable for reuse.
+
+A `checked` response to `check_lean` means the Lean sources compiled. An `accepted` response to `verify` means the draft passed full verification. Only the Controller issues a formal decision. Compare against the exact requested threshold. A larger lower bound is stronger for minimization and a smaller upper bound is stronger for maximization.
+
 ## 2. Staying accurate
 
 The Controller decides which mathematical conclusions are accepted. Distinguish the following kinds of evidence.
