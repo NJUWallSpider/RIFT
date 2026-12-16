@@ -10,21 +10,52 @@ Certification of infeasibility needs no incumbent. Native success takes priority
 
 ## Authoring and reuse
 
-Proof starts with an independent mathematical brief, a persistent Goal and the pinned VERIFT skill, including its three examples and reference manuals. Its prompt records the source path, gap, capabilities and read-only history. No proof strategy or time allocation is prescribed.
+Baseline dual bounds stay in the event journal. They never interrupt Proof. The controller can end the solve directly when the verified incumbent and the Baseline bound meet the configured tolerance and outstanding conflicts have been resolved. Routine Adaptive updates are grouped at least 30 seconds apart. Goal publication, invalidation and verification results bypass this interval.
+
+For standalone Lean experiments, `rift doctor` reports whether the top-level Mathlib module is installed. Fresh managed installs fetch the pinned Mathlib cache (several GB unpacked). A prebuilt package directory may contain only the modules used by VERIFT. If a new VERIFT import is missing, setup builds it offline from the pinned local dependencies in a private copy and leaves the supplied cache intact. Focused imports such as `Mathlib.Data.Rat.Cast.Order` also reduce startup time. Use the VERIFT session for generated proof modules.
+
+Proof starts with an independent mathematical brief, a persistent Goal and the pinned VERIFT skill, including four examples and reference manuals. Its prompt records the source path, gap, capabilities and read-only history. No proof strategy or time allocation is prescribed.
 
 | Operation in the session | Semantics |
 | --- | --- |
 | `rift-proof events --after 0 --wait` | Read ordered updates, including repeated bounds, attempts and invalidations. |
 | `rift-proof status --json` | Inspect progress and any current mathematical request. |
-| `rift-proof draft --case out/case --solve` | Prepare an independent draft and resolve authorized facts. Optional `--proof out/proof` checks Lean. |
-| `verift verify --case out/case/case.json --proof-dir out/proof --out receipt.json` | Ask the controlled worker to verify a single-source draft. Sealed `--job` and Python `session.verify` use the same route. |
+| `job = session.prepare(case)` | Prepare the original specification and obligations in the Proof sandbox. |
+| `session.prefetch(job, facts=[ref])` | Resolve selected premises on the host while writing the proof. Omit `facts` for all slots. No Lean file or claim receipt is involved. |
+| `session.check_lean(job, proof=proof)` | Get a Lean editor report from the host. A successful check carries no proof authority. |
+| `session.verify(job, proof=proof)` or `verift verify` | Run full verification on the host and obtain a receipt and replay bundle on success. |
 | `rift-proof submit --goal G1 --case out/case --proof out/proof` | Freeze an attempt against the actual active request. Inspect it with `rift-proof result --attempt ID`. |
 | `rift-proof refute --claim C41 --solution witness.sol` | Supply an original-space counterexample for independent checking. |
 | `rift broker submit request.json` or `rift-proof broker submit request.json` | Start or join an allowed solver task. The task ID identifies a snapshot. VERIFT determines mathematical reuse. |
 
-The Proof sandbox has a local draft directory for preparing and inspecting jobs. With the managed runtime, both CLI and Python verification transport the frozen inputs and Lean sources through the Proof channel. The host independently pins the original file, import profile and permitted builds. Caller restrictions can narrow the policy. The projected receipt includes `rift_draft` and the client reconstructs a portable bundle. Managed drafts have no authority over the session outcome. Ordinary log text, local solver objects and agent-authored receipts cannot populate the host cache.
+The Proof sandbox prepares a single-source job locally. The synchronous and asynchronous VERIFT calls transport only frozen case files and Lean sources through the Proof channel. Lean checks use a fresh private editor for each call. Inspect `check.checked` and `check.log_tail` for diagnostics. These checks do not resolve solver obligations or publish theorems. Full verification can reuse authorized facts. The host independently pins the original file, import profile and permitted builds. Caller restrictions can narrow the policy. The projected receipt includes `rift_draft` and the client reconstructs a portable bundle. Managed drafts have no authority over the session outcome. Ordinary log text, local solver objects and agent-authored receipts cannot populate the host cache.
 
-The formal worker checks an accepted submission against the current session, model, frozen goal and policy. It may reuse an identical checked theorem or compatible authenticated solver facts. Changing the proof forces a fresh theorem check. Empty-state review disables all reuse. Issuer keys and the private cache stay outside the agent workspaces and review package.
+The formal worker checks an accepted submission against the current session, model, frozen goal and policy. It may reuse an identical checked theorem or compatible authenticated solver facts. If verification of the same frozen case and proof is already running, the host waits for the supervisor to publish its result before the next reuse-enabled check. Each request still checks its own policy and target and receives its own receipt. Changing the proof forces a fresh theorem check. Empty-state review disables all reuse. Issuer keys and the private cache stay outside the agent workspaces and review package.
+
+## Reusing CP-SAT work
+
+When both CP-SAT and the managed worker are available, RIFT installs an adapter in each authorized agent's per-run Python environment. Proof can also reuse its own direct searches. Adaptive can list only its own requests. Ordinary OR-Tools `CpSolver.solve` and `Solve` support feasibility searches with bounded integer rows, Boolean guards and clauses, optional intervals, NoOverlap, NoOverlap2D, Cumulative and AllDifferent. The host caps worker count and accepts explicit seeds, time limits, randomized search and the two 2D timetable and energy options. A plain feasibility model and the empty objective from `minimize(0)` share the same problem identity. Native responses supply status, values and statistics. For `log_search_progress`, the host captures search logs in the solver response and the client delivers them at completion according to `log_to_stdout` and `log_to_response`. Logs are excluded from certified facts. A cached infeasibility result has no new search statistics. Callbacks, nonzero objectives, unsupported parameters and other model families keep local behavior. `solver.rift_fallback_reason` explains a fallback. `solver.rift_task_id` identifies the request, and `solver.rift_fact_ids` lists its authenticated facts. A feasible witness, UNKNOWN, and a local solver response cannot certify infeasibility.
+
+Proof can read the snapshot as data through `rift_broker.cp_model(task_id)`. The helper uses `rift-proof broker model TASK --full` to assemble bounded IPC frames. No Python code from Adaptive is evaluated. For example, after checking the available capabilities and choosing the original-direction bound, a proof session can do the following.
+
+```python
+import rift_broker
+import verift as v
+
+case = v.Case.dual_bound(source, bound)
+refs = [case.infeasible(rift_broker.cp_model(task), solver="cp-sat", name=f"box{i}")
+        for i, task in enumerate(task_ids)]
+policy = v.TrustPolicy(solvers=[v.CpSat(), v.CpSatGlobal()])
+with v.Session(policy=policy, expected_inputs=v.ExpectedInputs(source),
+               expected_claim=v.Claim.dual_bound(bound)) as session:
+    job = session.prepare(case)
+    facts = session.prefetch(job, facts=refs, reuse="only").result()
+    print(facts.summary(), facts.fact_refs)
+```
+
+The affine contract remains `integer-linear-v1`. The separate `cp-sat-global-v1` contract pins the variable domains, constraint order, guards, interval references, dimensions and resource loads. A solver build and trust domain must match. A cache miss can be followed by an ordinary prefetch if solving is authorized. Only an applicable authenticated result becomes a premise. A Lean proof must still cover all original counterexamples, including rounding and symmetry arguments. Closed native computations such as enumeration require separate `native=True` authorization. The installed skill's `packing` example includes a complete reduction and proof.
+
+The ignored regression `real_codex_snowy_broker_reuse` takes `RIFT_TEST_SNOWY_MPS` pointing to the original neos-4338804-snowy MPS gzip file. It checks seven infeasible layouts in the real agent sandboxes, compares fact IDs under cache-only prefetch, and validates a new 1471 placement against every original row. This regression exercises the interface without a remote model call.
 
 ## Shared solver installation
 
@@ -37,6 +68,8 @@ rift solver-env
 export RIFT_VERIFT_HOME="$(rift solver-env --home)"
 export VERIFT_RIFT_LOCK="$RIFT_VERIFT_HOME/dependencies.json"
 ~~~
+
+The standalone verifier can locate Lean, Mathlib, the two solver libraries and the Linux sandbox from `RIFT_VERIFT_HOME` alone. The lock variable is for building VERIFT. Use `"$RIFT_VERIFT_HOME/.venv/bin/python"` to author models with the same pinned Python wheels.
 
 The JSON returned by `rift solver-env` includes the canonical executable and interpreter and a map of solver, Lean and sandbox paths. The managed environment is read-only for authors. Use the map to launch an external process with the same builds. A local VERIFT checkout can read the sibling RIFT lock when no explicit lock is set. The shared engine requires no separately maintained solver version list.
 

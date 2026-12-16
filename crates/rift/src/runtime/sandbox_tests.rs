@@ -339,20 +339,36 @@ async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
 #[tokio::test]
 #[ignore = "requires a real Codex sandbox, the VERIFT deployment and locked RIFT wheels"]
 async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
+    probe_managed_solvers(None).await
+}
+
+#[tokio::test]
+#[ignore = "requires RIFT_TEST_SNOWY_MPS, the real Codex sandbox and installed VERIFT"]
+async fn real_codex_snowy_broker_reuse() -> Result<()> {
+    let input = std::env::var_os("RIFT_TEST_SNOWY_MPS")
+        .context("set RIFT_TEST_SNOWY_MPS to neos-4338804-snowy.mps.gz")?;
+    probe_managed_solvers(Some(Path::new(&input))).await
+}
+
+async fn probe_managed_solvers(snowy: Option<&Path>) -> Result<()> {
     use crate::{agent::codex::Client, verification::Engine};
     use clap::Parser;
     use std::fs;
     let temp = tempfile::tempdir_in("/tmp")?;
     let id = SessionId(uuid::Uuid::new_v4());
-    let paths = SessionPaths::create(temp.path(), id, false)?;
+    let paths = SessionPaths::create(temp.path(), id, snowy.is_some())?;
     let private = paths.proof_paths()?;
     fs::create_dir(paths.root.join("public"))?;
     let history = paths.root.join("public/adaptive.jsonl");
     fs::write(&history, b"{}\n")?;
-    fs::write(
-        paths.model(),
-        include_bytes!("../../../../examples/first.mps"),
-    )?;
+    if let Some(input) = snowy {
+        fs::copy(input, paths.model())?;
+    } else {
+        fs::write(
+            paths.model(),
+            include_bytes!("../../../../examples/first.mps"),
+        )?;
+    }
     let model = ModelId::of(&fs::read(paths.model())?);
     let args = crate::cli::Cli::try_parse_from([
         "rift",
@@ -364,7 +380,7 @@ async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
         "--no-tui",
     ])?;
     let config = crate::config::Settings::default().resolve(args.solve)?;
-    let resources = Resources::prepare(id, 2);
+    let resources = Resources::prepare(id, if snowy.is_some() { 4 } else { 2 });
     let install = Installation::locate_in(temp.path().join("codex")).await?;
     let state = paths.root.join("private-state");
     use std::os::unix::fs::DirBuilderExt;
@@ -378,42 +394,53 @@ async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
     fs::write(&goal, "private")?;
     let uv = crate::bootstrap::local_uv().await?;
     let stop = CancellationToken::new();
-    for (is_proof, lane) in [(true, &private), (false, &paths)] {
-        let socket = ReportSocket::bind()?;
+    let controller = Controller::new(
+        id,
+        ControllerConfig {
+            model_id: model,
+            objective_sense: ObjectiveSense::Minimize,
+            relative_gap_limit: config.gap_limit,
+            time_limit_ms: 240000,
+        },
+    )?;
+    let (_snapshots, view) = watch::channel(controller.snapshot().clone());
+    let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
+    let broker = Arc::new(crate::broker::Broker::new(
+        engine.clone(),
+        paths.root.join("broker"),
+        &config,
+    ));
+    let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
+    for (is_proof, lane) in [(false, &paths), (true, &private)] {
+        let mut socket = ReportSocket::bind()?;
         #[cfg(target_os = "linux")]
         let relay =
             crate::ipc_relay::Relay::create(lane.report_mailbox(), socket.path().to_owned())?;
         let mut env = Environment::adaptive(lane, &config, model, socket.path(), &uv, &stop)?;
         if is_proof {
             env.proof_access(&paths, &engine)?;
-            let controller = Controller::new(
-                id,
-                ControllerConfig {
-                    model_id: model,
-                    objective_sense: ObjectiveSense::Minimize,
-                    relative_gap_limit: config.gap_limit,
-                    time_limit_ms: 240000,
-                },
-            )?;
-            let (_snapshots, view) = watch::channel(controller.snapshot().clone());
-            let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(240)), 8);
-            let broker = Arc::new(crate::broker::Broker::new(
-                engine.clone(),
-                paths.root.join("broker"),
-                &config,
-            ));
             let service = crate::proof_service::Service::new(
                 paths.clone(),
                 engine.clone(),
-                broker,
-                Arc::new(ArtifactStore::new(&paths.artifacts)?),
-                sink,
-                view,
+                broker.clone(),
+                artifacts.clone(),
+                sink.clone(),
+                view.clone(),
             );
             tokio::spawn(service.serve(socket, stop.clone()));
-            #[cfg(target_os = "linux")]
-            tokio::spawn(relay.serve(stop.clone()));
+        } else {
+            env.enable_cp_broker()?;
+            socket.broker = Some(broker.clone());
+            tokio::spawn(socket.serve(
+                model,
+                artifacts.clone(),
+                sink.clone(),
+                view.clone(),
+                stop.clone(),
+            ));
         }
+        #[cfg(target_os = "linux")]
+        tokio::spawn(relay.serve(stop.clone()));
         env.prepare_python().await?;
         if is_proof {
             env.link_verift()?;
@@ -431,6 +458,46 @@ async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
         )
         .await?;
         client.initialize().await?;
+        #[cfg(target_os = "macos")]
+        env.probe_command(
+            &client,
+            Path::new("/bin/zsh"),
+            &[
+                "-ec",
+                r#"cat > probe.py <<'PY'
+print("ready")
+PY
+test "$(python probe.py)" = ready"#,
+            ],
+            true,
+        )
+        .await?;
+        let probe = if snowy.is_some() {
+            include_str!("../broker/probe_snowy.py")
+        } else if is_proof {
+            include_str!("../broker/probe_proof.py")
+        } else {
+            include_str!("../broker/probe_adaptive.py")
+        };
+        fs::write(lane.workspace.join("probe_broker.py"), probe)?;
+        env.probe_command_until(
+            &client,
+            Path::new("/bin/sh"),
+            &["-ec", "python -I probe_broker.py"],
+            true,
+            240_000,
+        )
+        .await?;
+        if snowy.is_some() {
+            if is_proof {
+                eprintln!(
+                    "Snowy {}",
+                    fs::read_to_string(lane.workspace.join("reuse.json"))?
+                );
+            }
+            client.stop().await?;
+            continue;
+        }
         let shell = Path::new("/bin/sh");
         for p in [
             &secret,
@@ -449,6 +516,16 @@ async fn real_codex_proof_skill_and_one_way_access() -> Result<()> {
             .await?;
         }
         if is_proof {
+            let module = if engine.has_mathlib_root() {
+                "Mathlib"
+            } else {
+                "Mathlib.Data.Rat.Cast.Order"
+            };
+            env.probe_command_until(
+                &client, shell,
+                &["-ec", &format!("printf '%s\\n' 'import {module}' '#check Rat.cast_le' '#check Rat.cast_nonneg' '#check Rat.cast_div' > Test.lean\nlean Test.lean")],
+                true, 180_000,
+            ).await?;
             for p in [&scratch, &history] {
                 env.probe_command(
                     &client,
@@ -476,11 +553,34 @@ test -r "$RIFT_VERIFT_SKILL/SKILL.md"
 test -r "$RIFT_VERIFT_SKILL/references/dual-bound.md"
 test -f "$RIFT_SOURCE"
 rift-proof --help | grep submit
+if rift-proof draft --help >/dev/null 2>&1; then exit 1; fi
 lean --version
 python -I -c 'import verift as v; assert v.__version__=="0.3.0"'
 python -I "$RIFT_VERIFT_SKILL/prepare.py" draft --bound 4 --lp
 test -f draft/case/case.json
 test -f draft/proof/Solution.lean
+python -I - <<'PY'
+import os
+from pathlib import Path
+import verift as v
+# No local package checkout or usable local Lean toolchain for either API.
+os.environ.pop("VERIFT_PACKAGES", None)
+os.environ["VERIFT_LEAN_PREFIX"] = "/nonexistent"
+source = v.Model.from_mps(Path(os.environ["RIFT_SOURCE"]))
+case = v.Case.dual_bound(source, "4")
+case.bound(case.source, "4", solver="highs-lp-exact", name="relaxation")
+with v.Session(expected_inputs=v.ExpectedInputs(source), expected_claim=v.Claim.dual_bound("4")) as session:
+    job = session.prepare(case)
+    bad = v.LeanProof.from_sources({"Solution.lean":"import Generated.Spec\nexample : False := True.intro\n"})
+    error = session.check_lean_async(job, proof=bad).result()
+    assert error.status == "rejected" and "Solution.lean:2" in error.log_tail, error.summary()
+    proof = v.LeanProof.from_directory("draft/proof")
+    report = session.check_lean(job, proof=proof)
+    assert isinstance(report, v.LeanCheckReport) and report.checked, report.summary()
+    assert report.rift_draft != error.rift_draft and report.statement_id == job.statement_id
+    assert report.network is False and "receipt_id" not in report and "bundle" not in report
+    assert "validation" not in report and "accepted" not in report
+PY
 verift --json verify --case draft/case/case.json --proof-dir draft/proof --out cold.json 1>&2
 verift --json prepare --case draft/case/case.json --out sealed >/dev/null
 verift --reuse only verify --job sealed --out warm.json --proof-dir draft/proof 1>&2
@@ -506,7 +606,7 @@ with v.Session(expected_inputs=expected, expected_claim=claim, policy=policy) as
     assert result.cache_hit and result.rift_draft and result.fact_hits == 1
     result.export("sdk")
 assert Path("sdk/bundle/bundle.json").is_file()
-for name in ("cover", "schedule", "slack"):
+for name in ("cover", "schedule", "packing", "slack"):
     root = Path(os.environ["RIFT_VERIFT_SKILL"])/"assets"/name
     case, expected = runpy.run_path(str(root/"prove.py"))["build"]()
     with v.Session(expected_inputs=expected) as s:
@@ -518,7 +618,7 @@ PY
 "#,
                 ],
                 true,
-                240_000,
+                420_000,
             )
             .await?;
             env.probe_command(
