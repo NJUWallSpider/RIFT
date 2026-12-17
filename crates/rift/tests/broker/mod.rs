@@ -34,7 +34,7 @@ async fn probe(snowy: bool) -> Result<()> {
     )?;
     fs::write(
         tools.join("rift_broker.py"),
-        include_bytes!("../broker/rift_broker.py"),
+        include_bytes!("../../src/broker/rift_broker.py"),
     )?;
     fs::write(
         tools.join("rift_broker.pth"),
@@ -84,11 +84,11 @@ async fn probe(snowy: bool) -> Result<()> {
             "import site,sys;site.addsitedir(sys.argv[1]);exec(open(sys.argv[2]).read())",
         ])
         .arg(tools)
-        .arg(repo.join(if snowy {
-            "crates/rift/src/broker/probe_snowy.py"
-        } else {
-            "crates/rift/src/broker/probe.py"
-        }));
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/broker")
+                .join(if snowy { "probe_snowy.py" } else { "probe.py" }),
+        );
     let handle = tokio::spawn(socket.serve(
         model,
         Arc::new(ArtifactStore::new(&paths.artifacts)?),

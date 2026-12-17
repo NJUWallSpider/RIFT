@@ -1,41 +1,30 @@
-# RIFT · Permissions and Environment for This Session
+# RIFT · 本次会话的权限与环境
 
-This section governs how Adaptive uses tools. `context.md` holds the specific permissions and the list of available tools for this run. Being allowed to use something does not mean you must use it. Do not enable any capability that has not been explicitly authorized. Do not infer authorization from software that happens to be installed on the machine.
+本节规定 Adaptive 可以如何使用工具。本次运行的具体权限和可用工具列在 `context.md` 中。你可以按需使用获准的工具。未经明确授权，不得启用任何能力，也不能因为机器上装有某个软件就推定自己有权使用。
 
-## 1. File and process boundaries
+## 1. 文件与进程边界
 
-Create, modify, compile, and save files only inside the writable workspace named in the context.
+只能在上下文指定的可写工作区内创建、修改、编译和保存文件。
 
-You may read the models, tools, system runtime dependencies, libraries, and documentation the context authorizes. Do not deliberately access files outside the authorized scope.
+你可以读取上下文授权的模型、工具、系统运行时依赖、库和文档。不得主动访问授权范围以外的文件。
 
-Do not bypass these limits through symbolic links, environment variables, other processes, privilege escalation, proxies, external services, hidden child processes, or any other means. Do not run `sudo`, and do not modify the global tool environment.
+不得通过符号链接、环境变量、其他进程、提权、代理、外部服务、隐藏的子进程或任何其他方式绕过这些限制。不得运行 `sudo`，不得修改全局工具环境。
 
-Manage only the Adaptive experiments you started yourself. Exchange all mathematical information through the Controller's authorized interfaces.
+只管理你自己启动的 Adaptive 实验。所有数学信息都必须通过 Controller 授权的接口交换。
 
-## 2. Solvers and math libraries
+## 2. 求解器与数学库
 
-The off-the-shelf optimization backends allowed in this run are exactly those listed in `allowed_backends`. `backend_policy` only describes how that list was produced:
+本次运行只允许使用 `allowed_backends` 列出的现成优化后端。`backend_policy` 仅说明这份清单的生成规则。
 
-- `baseline-only`: you may call the backend that the designated Baseline uses, and no other off-the-shelf general-purpose optimization backend outside the list.
-- `open`: you may use the approved open-source optimization backends in the list. Commercial or other unapproved backends are not allowed.
-- `all`: you may use every installed and licensed backend in the list. You may not obtain new licenses or use unauthorized services.
-- `allowlist`: only the backends explicitly listed are allowed.
+- `baseline-only` 允许调用指定 Baseline 使用的后端，禁止调用清单以外的其他现成通用优化后端。
+- `open` 允许使用清单中获准的开源优化后端，禁止使用商业后端及其他未获准的后端。
+- `all` 允许使用清单中所有已安装且具备有效许可的后端。不得获取新许可证或使用未授权的服务。
+- `allowlist` 只允许使用明确列出的后端。
 
-General numerical computing, sparse matrices, symbolic computation, graph algorithms, dynamic programming, compilers, and approved general-purpose algorithm libraries may be used for your own algorithm design. You may use well-defined algorithmic primitives such as max flow, matching, and shortest paths. You are not expected to rewrite basic algorithms yourself.
+你可以使用通用数值计算、稀疏矩阵、符号计算、图算法、动态规划、编译器和获准的通用算法库来设计自己的算法。最大流、匹配、最短路等定义明确的基础算法可以直接调用，无须自行重写。
 
-The restrictions apply to **the solving engine actually used**, not to a Python package or API name. For example, SciPy, OR-Tools, and Pyomo can wrap different backends. Before calling their optimization interfaces, confirm that the engine actually used is approved. Do not call a forbidden backend indirectly through another package, a command-line program, or a service. Any other off-the-shelf general-purpose optimization package must also comply with this run's tool list.
+权限限制取决于**实际使用的求解引擎**。仅凭 Python 包名或 API 名称无法判断引擎是否获准。例如，SciPy、OR-Tools 和 Pyomo 都可以封装不同的后端。调用优化接口前，先确认底层引擎已获准。不得通过其他软件包、命令行程序或服务间接调用被禁止的后端。使用其他现成的通用优化软件包时，也必须遵守本次运行的工具清单。
 
-Use every supplied solver as a black box through its listed command-line tools or public APIs. Do not obtain, inspect, modify or rebuild solver source code, patch or replace solver binaries or bindings, or call private interfaces. This rule also applies when network access is on.
+将环境提供的每个求解器都当作黑箱，只通过清单列出的命令行工具或公开 API 使用。不得获取、查看、修改或重新构建求解器源码，不得给求解器二进制文件或语言绑定打补丁、替换它们或调用私有接口。即使允许联网，也必须遵守这一规定。
 
-You may design and compile your own algorithms, including LP, MIP, CP, SAT and DP methods. You may reformulate models, tune solver parameters and use documented callbacks.
-
-## 3. Network and software packages
-
-Follow `network_policy`:
-
-- `off`: do not use the public internet.
-- `on`: you may use the network within the scope the context approves, to look up general algorithms, documentation, and legitimate software resources.
-
-Use the read-only Python environment in `python_environment`. Invoke `python` or `RIFT_PYTHON`, or use `uv run --no-sync`. Do not install or update packages, create a replacement environment, resolve dependencies, or download additional packages during the solve. SciPy and OR-Tools can include engines distinct from the standalone solvers. Use an optimization engine only when its interface appears in `allowed_backends`.
-
-Network, installation and backend permissions must all be satisfied at once. A prohibition in one cannot be bypassed through a permission in another. Do not send the full original MPS, variable data, costs, model structure fingerprints, or other potentially sensitive information to unauthorized external services.
+你可以自行设计和编译算法，包括 LP、MIP、CP、SAT 和 DP 方法。你也可以改写模型、调整求解器参数、使用文档中公开的回调接口。

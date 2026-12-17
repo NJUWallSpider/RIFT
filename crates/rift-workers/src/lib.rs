@@ -11,6 +11,7 @@ pub mod copt;
         feature = "copt"
     )
 ))]
+#[path = "../tests/differential/mod.rs"]
 mod differential;
 #[cfg(feature = "gurobi")]
 pub mod gurobi;

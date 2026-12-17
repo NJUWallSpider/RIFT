@@ -436,16 +436,11 @@ fn goal_turn(output: &mut impl Write, turn: &str, status: &str) -> Result<()> {
 }
 
 fn extract_context_path(prompt: &str) -> Result<String> {
-    let marker = "run context RIFT provides: `";
-    let rest = prompt
-        .split_once(marker)
-        .context("initial prompt missing context_path")?
-        .1;
-    let path = rest
-        .split_once('`')
-        .context("initial prompt context_path missing closing backtick")?
-        .0;
-    Ok(path.to_owned())
+    prompt
+        .split('`')
+        .find(|part| Path::new(part).ends_with("input/context.md"))
+        .map(str::to_owned)
+        .context("initial prompt missing context_path")
 }
 
 fn extract_fenced_json(markdown: &str) -> Result<Value> {

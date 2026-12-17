@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[path = "../../tests/broker/mod.rs"]
 mod broker_tests;
 mod driver;
 #[cfg(target_os = "linux")]
@@ -6,6 +7,7 @@ mod linux;
 pub mod process;
 pub mod resources;
 #[cfg(test)]
+#[path = "../../tests/runtime/sandbox.rs"]
 mod sandbox_tests;
 mod verification;
 

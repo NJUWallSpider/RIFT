@@ -315,7 +315,7 @@ uv pip list | grep -F highspy
 python -c "$1"
 "#,
                 "offline-toolkit",
-                include_str!("../../tests/offline_toolkit.py"),
+                include_str!("../offline_toolkit.py"),
             ],
             true,
             120_000,

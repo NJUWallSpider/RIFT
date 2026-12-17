@@ -1,17 +1,17 @@
-# Controller · Feedback on Mathematical Results
+# Controller · 数学结果反馈
 
-The Controller produced the structured feedback below. It includes proof assignments, claim decisions and the current effective bounds.
+以下结构化反馈由 Controller 生成，包含下发的证明任务、对各项声明的处理决定，以及当前生效的界。
 
 ```json
 {{feedback_json}}
 ```
 
-Handle this feedback first, then return to the most valuable solving work.
+优先处理这些反馈，然后继续推进最有价值的求解工作。
 
-- For `proof_goal_issued`, read `$RIFT_GOAL`, import Goal in Solution.lean, and prove `theorem solution : Goal`. The Controller applies a successful `rift proof verify myproof` directly. For `proof_goal_invalidated`, stop using the old goal and check the latest status.
-- If a candidate solution failed verification against the original model, repair it based on the actual constraint violations, variable bounds, integrality, or mapping problems. Recompute the original objective, then submit the corrected candidate.
-- If a lower or upper bound conflicts with a verified primal feasible solution, recheck the objective sense, objective offset, numerical precision, equivalence of any reformulation, search coverage, relaxation or pruning conditions, and the actual solver status. Do not resolve the conflict by loosening tolerances, hiding solutions, changing the model, or simply clipping the wrong bound.
-- If an infeasibility or unboundedness claim was refuted, retract every related claim that is not yet retracted and rests on the same wrong assumption. A retracted claim can no longer serve as valid evidence.
-- Resubmit a global bound or closing claim only after you have new, valid justification for it. Keep verified feasible solutions and derivations that are still correct. There is no need to restart every experiment indiscriminately.
+- 收到 `proof_goal_issued` 时，读取 `$RIFT_GOAL`，在 Solution.lean 中写入 `import Goal`，证明 `theorem solution : Goal`。`rift proof verify myproof` 核验通过后，Controller 会直接采纳结果。收到 `proof_goal_invalidated` 时，停止使用旧目标，查看最新状态。
+- 如果候选解未通过原模型核验，根据具体问题修复约束违反、变量越界、整数性或变量映射错误。重新计算原目标值，再提交修正后的候选解。
+- 如果下界或上界与已核验的原问题可行解冲突，重新检查优化方向、目标常数项、数值精度、模型改写的等价性、搜索覆盖范围、松弛或剪枝条件，以及求解器的实际状态。禁止通过放宽容差、隐瞒可行解、修改模型或直接截断错误的界来消除冲突。
+- 如果不可行或无界声明被推翻，撤回所有依赖同一错误假设且尚未撤回的相关声明。已撤回的声明不能再作为有效依据。
+- 只有获得新的有效依据后，才能重新提交全局界或足以结案的声明。保留已经核验的可行解和仍然正确的推导，无须从头重做所有实验。
 
-A rejection or retraction from the Controller is a formal state update. Reread the current effective state and favor approaches that can still close the gap. You do not need to write a long explanation in response to feedback. Fix the problem and submit actual results.
+Controller 拒绝或撤回声明后，正式状态随之更新。重新读取当前生效的状态，优先尝试仍有希望闭合 gap 的方法。无须长篇解释，修正问题后提交实际结果。

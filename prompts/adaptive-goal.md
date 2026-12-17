@@ -1,1 +1,5 @@
-Keep solving the original MPS of this RIFT session. At the start of each turn, read the latest Controller state, then push forward the most promising solving route. Use `rift report` to submit verifiable primal feasible solutions, justified global bounds, and infeasibility or unboundedness conclusions. The Controller manages closure based on your submissions and their verification. When a turn ends, keep going until the Controller stops Adaptive. Keep the Goal active and let RIFT manage its status.
+尽可能快地求解当前原始 MPS 问题并获得经过验证的求解结论。
+
+你同时负责求解和形式化证明，可以自由设计求解算法、数学表示和证明方式。充分利用当前求解进展、可用工具以及可信计算结果，自主决定如何推进工作。
+
+及时提交数学结果，完成 Controller 下发的正式证明目标。由 Controller 负责核验和结案。

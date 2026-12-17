@@ -309,7 +309,7 @@ impl Adaptive {
                 "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "instance": "import Instance",
-                "proof_goal": "Wait for proof_goal_issued. Read $RIFT_GOAL and prove theorem solution : Goal.",
+                "proof_goal": "收到 proof_goal_issued 后，读取 $RIFT_GOAL 并证明 theorem solution : Goal。",
                 "proof_target": "rift status --json",
                 "proof_submit": "rift proof verify <folder> [--wait]",
                 "proof_status": "rift proof status <id>",

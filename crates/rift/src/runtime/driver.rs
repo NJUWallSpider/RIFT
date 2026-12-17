@@ -21,6 +21,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
+#[path = "../../tests/runtime/driver.rs"]
 mod tests;
 
 #[derive(Clone, Copy)]

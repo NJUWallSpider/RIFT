@@ -6,7 +6,7 @@ use std::{
     fs,
 };
 
-const FIXED_MPS: &str = include_str!("../tests/fixtures/native-shape.mps");
+const FIXED_MPS: &str = include_str!("../fixtures/native-shape.mps");
 
 #[cfg(feature = "highs")]
 #[test]
