@@ -20,6 +20,9 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
+    Broker {
+        command: BrokerCommand,
+    },
     PrimalSolution {
         solution_bytes: u64,
     },
@@ -89,4 +92,32 @@ pub enum WorkerStatus {
     Limit,
     Interrupted,
     Other,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BrokerCommand {
+    Submit {
+        bytes: u64,
+        digest: crate::ArtifactId,
+    },
+    Result {
+        task: String,
+    },
+    List {
+        offset: usize,
+    },
+    Read {
+        id: String,
+        part: BrokerPart,
+        offset: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrokerPart {
+    Model,
+    Response,
+    Fact,
 }

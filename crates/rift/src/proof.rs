@@ -17,6 +17,8 @@ fn install(dir: &Path) -> Result<()> {
     embed!(
         "verify.py",
         "broker.py",
+        "facts.py",
+        "RiftCP.lean",
         "comparator.json",
         "NativeGate.lean",
         "RiftModel.lean",
@@ -30,6 +32,9 @@ fn command(dir: &Path) -> Result<Command> {
     install(dir)?;
     let mut cmd = Command::new("python3");
     cmd.args(["-I", "-S"]).arg(dir.join("verify.py"));
+    cmd.env_remove("RIFT_FACT_CACHE")
+        .env_remove("RIFT_SOLVER_SITE")
+        .env_remove("RIFT_BROKER_ALLOWED");
     Ok(cmd)
 }
 
@@ -44,6 +49,7 @@ pub async fn verify(
     model: &PreparedModel,
     proof: &Path,
     remaining: Duration,
+    broker: Option<&crate::broker::Broker>,
 ) -> Result<ProofReceipt> {
     ensure!(
         model.id == goal.model && model.sense == goal.sense,
@@ -63,7 +69,10 @@ pub async fn verify(
         ObjectiveSense::Minimize => "min",
         ObjectiveSense::Maximize => "max",
     };
-    let mode = std::env::var("RIFT_PROOF_MODE").unwrap_or_else(|_| "native".into());
+    let mode = crate::broker::mode();
+    if let Some(broker) = broker {
+        broker.configure_replay(&mut cmd);
+    }
     cmd.arg("verify")
         .arg(proof)
         .arg("--model")

@@ -62,6 +62,11 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
+    #[command(hide = true)]
+    Broker {
+        #[command(subcommand)]
+        command: crate::broker::Action,
+    },
     /// Submit a mathematical claim from the adaptive workspace.
     #[command(hide = true)]
     Report {

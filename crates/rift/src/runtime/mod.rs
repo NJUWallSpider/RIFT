@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod broker_tests;
 mod driver;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -104,12 +106,15 @@ pub async fn solve(
     let (sink, mut inbox) = EventSink::channel(clock, 64);
     let stop_verifying = cancel.child_token();
     let journal = Journal::start(paths.root.join("events.jsonl"), config.format)?;
-    let verifier = Verifier::new(
+    let broker =
+        crate::broker::Broker::new(&paths, &config, resources.clone(), clock, cancel.clone())?;
+    let mut verifier = Verifier::new(
         Arc::clone(&model),
         Arc::clone(&artifacts),
         stop_verifying,
         config.budget.threads.min(2) as usize,
     );
+    verifier.broker = broker.clone();
     let mut run = Running::new(
         controller,
         journal,
@@ -121,7 +126,8 @@ pub async fn solve(
     );
     run.apply(Event::SessionStarted, 0, None).await?;
 
-    let socket = ReportSocket::bind()?;
+    let mut socket = ReportSocket::bind()?;
+    socket.broker = broker.clone();
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
     #[cfg(target_os = "linux")]
@@ -251,6 +257,9 @@ pub async fn solve(
     run.drive(&mut inbox, requested_cancel).await?;
     sink.close_claims();
     cancel.cancel();
+    if let Some(broker) = broker {
+        broker.shutdown().await;
+    }
     run.drain(&mut inbox, &mut tasks).await?;
     if let Some(primal) = run.controller.snapshot().effective.primal {
         let artifacts = Arc::clone(&artifacts);

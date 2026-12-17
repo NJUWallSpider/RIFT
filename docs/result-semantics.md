@@ -10,7 +10,7 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
 | `kernel` | Lean independently replayed the global claim against the frozen model and fixed semantics. |
 | `native` | A host-generated native check discharged an additional Boolean premise. |
-| `solver` | The Solver Broker supplied auxiliary infeasibility facts. The proof can also use a native check. |
+| `solver` | The Solver Broker supplied CP-SAT or HiGHS infeasibility facts or numerical HiGHS bounds. Each receipt records the backend version, model digest, fact ID and cache hit. The proof can also use a native check. |
 | `agent_reported` | Historical results and unverified submissions. New Adaptive global claims require successful replay. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 

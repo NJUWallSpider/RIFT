@@ -2,6 +2,7 @@ mod agent;
 mod artifact;
 mod backend;
 mod bootstrap;
+mod broker;
 mod cli;
 mod config;
 mod framing;
@@ -75,6 +76,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             bootstrap::checker(yes).await?;
             verify_solution(&model, &solution)
         }
+        Some(Command::Broker { command }) => crate::broker::client(command).await.map(|()| 0),
         Some(Command::Proof { args }) => proof::standalone(args).await,
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {

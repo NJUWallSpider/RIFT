@@ -88,6 +88,17 @@ with tempfile.TemporaryDirectory() as directory:
     highs.run()
 assert highs.getModelStatus() == HighsModelStatus.kOptimal
 assert highs.getObjectiveValue() == 1.0
+if os.environ.get("RIFT_PROOF_MODE") == "solver":
+    assert highs.rift_fact_ids, highs.rift_fallback_reason
+    import subprocess
+    impossible = cp_model.CpModel()
+    impossible.add(impossible.new_bool_var("x") >= 2)
+    search = cp_model.CpSolver()
+    assert search.solve(impossible) == cp_model.INFEASIBLE
+    assert search.rift_fact_ids, search.rift_fallback_reason
+    assert search.solve(impossible) == cp_model.INFEASIBLE and search.rift_cache_hit
+    subprocess.run(["rift", "broker", "fact", search.rift_fact_ids[0]], check=True, capture_output=True)
+
 
 cp = cp_model.CpModel()
 cp_x = cp.new_int_var(0, 3, "x")

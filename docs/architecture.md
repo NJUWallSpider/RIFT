@@ -11,7 +11,8 @@ flowchart TD
   C <-->|Verify solutions| V["MIPLIB Checker"]
   C -->|Frozen input and goal| L["Lean verifier"]
   L -->|Verified or rejected| C
-  L <-->|Auxiliary infeasibility| S["Solver Broker"]
+  A <-->|CP-SAT and HiGHS requests| S["Solver Broker"]
+  S -->|Session facts| L
   C -->|Status and feedback| A
   C --> R["Result and event log"]
   R --> O["TUI and Observer"]
@@ -27,9 +28,15 @@ Adaptive is a Codex session with a writable workspace, a read-only model copy, r
 
 RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
 
+## Session Solver Broker
+
+Adaptive’s Python environment routes supported OR-Tools feasibility calls and synchronous highspy LP/MIP calls over the existing report channel. The host enforces the backend allowlist and runs pinned bindings in a separate interpreter without client hooks. Identical running requests share a worker. Completed searches can return their full response, while a change to the search parameters starts a fresh task. Unsupported calls fall back locally without trusted facts.
+
+The broker stores frozen requests and responses under `broker/tasks` and mathematical facts under `broker/facts` in the private run directory. The fact hash covers the solver version, numerical or integer model, conclusion and bound. Search settings and names do not affect this hash. Proof preparation expands IDs into Lean premises. Online replay matches them to host records or solves again. Standalone replay checks the embedded snapshots with fresh searches. Lean checks the implication to the original goal. Only the Controller can accept a global claim.
+
 ## Controller and Checker
 
-Global claims from Adaptive remain pending while an independent worker builds a Lean challenge over the frozen model. Its proof goal includes the objective direction and exact decimal, where applicable. The worker validates the submission against this challenge and returns a typed receipt to the Controller. Solver assistance requires explicit host configuration. See [proof setup and examples](../proof/README.md).
+Global claims from Adaptive remain pending while an independent worker builds a Lean challenge over the frozen model. Its proof goal includes the objective direction and exact decimal, where applicable. The worker validates the submission against this challenge and returns a typed receipt to the Controller. The default proof ceiling is `solver`. Set `RIFT_PROOF_MODE=native` or `kernel` to disable brokered proof premises. See [proof setup and examples](../proof/README.md).
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 

@@ -314,7 +314,8 @@ impl Adaptive {
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "evidence_option": "--evidence",
                 "proof_format": "rift proof pack <folder>",
-                "proof_mode": std::env::var("RIFT_PROOF_MODE").unwrap_or_else(|_| "native".into()),
+                "proof_mode": crate::broker::mode(),
+                "broker_backends": crate::broker::allowed(&self.config),
                 "usage": {
                     "solution": "solution <file>",
                     "bound": "bound --value <value> [--prove-optimal] --evidence <file>",

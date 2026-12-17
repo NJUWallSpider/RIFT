@@ -14,6 +14,9 @@ import tempfile
 from fractions import Fraction
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import facts as store
+
 TARGET = "RiftProof.goal"
 # Lake.CLI.Check.primitiveTargets and builtinTargets for the pinned toolchain.
 ROOTS = """Nat.add Nat.sub Nat.mul Nat.pow Nat.gcd Nat.div Nat.mod Nat.beq Nat.ble
@@ -45,12 +48,34 @@ def load_model(path):
     return data
 
 
+def expand(ref):
+    require(isinstance(ref, dict), "invalid broker reference")
+    if "fact_id" not in ref or "model" in ref:
+        return ref
+    require(set(ref) == {"fact_id"}, "expected a single fact ID")
+    fid = ref["fact_id"]
+    require(isinstance(fid, str) and len(fid) == 64 and
+            all(c in "0123456789abcdef" for c in fid), "invalid fact ID")
+    client = os.environ.get("RIFT_CP_BROKER") or os.environ.get("RIFT_HIGHS_BROKER")
+    require(client, "pack the proof inside the active broker session")
+    fact = json.loads(subprocess.check_output([client, "broker", "fact", fid]))
+    store.validate(fact)
+    require(fact["fact_id"] == fid, "wrong broker snapshot")
+    return fact
+
+
+def references(data):
+    refs = json.loads(data)
+    require(isinstance(refs, list) and len(refs) <= 64, "invalid facts list")
+    return [expand(r) for r in refs]
+
+
 def pack(folder):
     bundle = {"solution": read(folder / "Solution.lean").decode()}
     if (folder / "Native.lean").is_file():
         bundle["native"] = read(folder / "Native.lean").decode()
     if (folder / "facts.json").is_file():
-        bundle["facts"] = json.loads(read(folder / "facts.json"))
+        bundle["facts"] = references(read(folder / "facts.json"))
     return bundle
 
 
@@ -72,9 +97,18 @@ def generate(base, source, args, bundle):
         imports.append("import Computations")
         premises.append("Computations.check original = true")
     for i, fact in enumerate(facts):
+        allowed = os.getenv("RIFT_BROKER_ALLOWED", "cp-sat,highs").split(",")
         require(args.mode == "solver" and isinstance(fact, dict)
-                and set(fact) == {"backend", "mps"} and fact["backend"] in ("cp-sat", "highs"),
+                and fact.get("backend") in allowed and fact["backend"] in store.VERSIONS,
                 "unsupported or disabled broker fact")
+        if "fact_id" in fact:
+            definition, premise = store.premise(i, fact)
+            if fact["backend"] == "cp-sat" and "import RiftCP" not in imports:
+                imports.append("import RiftCP")
+            defs.append(definition)
+            premises.append(premise)
+            continue
+        require(set(fact) == {"backend", "mps"}, "unexpected solver fields")
         text = source if fact["mps"] == "@original" else fact["mps"].encode()
         require(b"\0" not in text, "invalid auxiliary model")
         (base / f"fact{i}.mps").write_bytes(text)
@@ -158,13 +192,20 @@ class Replay:
                         outer += ["--bind" if write and p == cwd else "--ro-bind", p, p]
                 outer += ["--chdir", cwd, "--seccomp", "0", "--"]
             elif sys.platform == "darwin":
+                scratch = Path(tempfile.mkdtemp(dir=self.root)).resolve()
+                env.update(HOME=str(scratch), TMPDIR=str(scratch))
+                mounts = [p.resolve() for p in mounts] + [scratch]
                 allowed = " ".join(f"(subpath {json.dumps(str(p))})" for p in mounts)
                 policy = ('(version 1)(deny default)(allow process-exec process-fork '
-                          'sysctl-read mach-lookup)(allow file-read* (subpath "/usr") '
+                          'sysctl-read)(allow signal (target same-sandbox))(allow file-read-metadata)'
+                          '(allow file-read* (literal "/")(subpath "/private/var/db/dyld")'
+                          '(subpath "/usr/bin")(subpath "/usr/lib")(subpath "/usr/share")'
+                          '(subpath "/usr/libexec")(subpath "/Library/Developer/CommandLineTools") '
                           '(subpath "/System")(subpath "/dev")(subpath "/private/etc") '
                           '(subpath "/bin") ' + allowed + ')')
+                policy += f'(allow file-write* (literal "/dev/null")(subpath {json.dumps(str(scratch))}))'
                 if write:
-                    policy += f'(allow file-write* (subpath {json.dumps(str(cwd))}))'
+                    policy += f'(allow file-write* (subpath {json.dumps(str(cwd.resolve()))}))'
                 outer = ["/usr/bin/sandbox-exec", "-p", policy]
             else:
                 raise ValueError("no independent proof sandbox for this platform")
@@ -176,6 +217,8 @@ class Replay:
 
     def build(self, bundle, draft=False):
         modules = ["RiftMPS", "RiftModel"]
+        if any(f.get("backend") == "cp-sat" and "fact_id" in f for f in bundle.get("facts", [])):
+            modules.append("RiftCP")
         if "native" in bundle:
             modules.extend(["NativeGate", "Computations"])
         modules.append("Generated")
@@ -194,25 +237,46 @@ class Replay:
     def broker(self, facts):
         if not facts:
             return []
-        python = Path(os.environ["RIFT_SOLVER_PYTHON"])
-        require(python.is_absolute(), "expected a trusted absolute solver interpreter")
-        shutil.copyfile(HERE / "Export.lean", self.base / "Export.lean")
-        receipts = []
-        known = {}
+        root = os.getenv("RIFT_FACT_CACHE")
+        cache = Path(root) if root else None
+        known, receipts = {}, []
         for i, fact in enumerate(facts):
-            path = self.base / f"fact{i}.mps"
-            sha = hashlib.sha256(path.read_bytes()).hexdigest()
             backend = fact["backend"]
-            if (backend, sha) not in known:
+            snapshot = "fact_id" in fact
+            key = store.digest(fact)
+            if key in known:
+                receipts.append({**known[key], "cache_hit": True})
+                continue
+            actual = store.lookup(cache, fact) if cache and snapshot else None
+            hit = actual is not None
+            if not hit:
+                python = Path(os.environ["RIFT_SOLVER_PYTHON"])
+                require(python.is_absolute(), "expected a trusted absolute solver interpreter")
+                site = os.getenv("RIFT_SOLVER_SITE", "")
+                cmd = [python, "-I", "-B"]
+                if site:
+                    cmd.append("-S")
+                cmd.extend([HERE / "broker.py", "replay" if snapshot else "mps", site, backend])
                 with tempfile.TemporaryFile() as export:
-                    self.run(["lean", "--run", "Export.lean", path], self.base, output=export)
+                    if snapshot:
+                        export.write(store.encode(fact))
+                    else:
+                        path = self.base / f"fact{i}.mps"
+                        shutil.copyfile(HERE / "Export.lean", self.base / "Export.lean")
+                        self.run(["lean", "--run", "Export.lean", path], self.base, output=export)
                     export.seek(0)
-                    run = subprocess.run([python, "-I", HERE / "broker.py", backend],
-                                         cwd=self.root, env={"PATH": "/usr/bin:/bin"},
+                    env = {"PATH": "/usr/bin:/bin"}
+                    if cache:
+                        env["RIFT_FACT_CACHE"] = str(cache)
+                    run = subprocess.run(cmd, cwd=self.root, env=env,
                                          stdin=export, capture_output=True, timeout=600)
                     require(run.returncode == 0, run.stderr[-1500:].decode(errors="replace"))
-                    known[backend, sha] = run.stdout.decode().strip()
-            receipts.append({"sha256": sha, "solver": known[backend, sha]})
+                    actual, hit = json.loads(run.stdout)
+                    store.validate(actual)
+                    if cache and not hit:
+                        store.publish(cache, actual)
+            known[key] = store.receipt(actual, hit)
+            receipts.append(known[key])
         return receipts
 
     def compare(self, solution):
@@ -239,11 +303,13 @@ def main():
     p.add_argument("--kind", choices=["bound", "optimal", "infeasible", "unbounded"])
     p.add_argument("--value")
     p.add_argument("--sense", choices=["min", "max"], default="min")
-    p.add_argument("--mode", choices=["kernel", "native", "solver"], default=os.getenv("RIFT_PROOF_MODE", "native"))
+    p.add_argument("--mode", choices=["kernel", "native", "solver"], default=os.getenv("RIFT_PROOF_MODE", "solver"))
     p.add_argument("--out", type=Path)
     args = p.parse_args()
     if args.action == "pack":
-        print(json.dumps(pack(args.proof), ensure_ascii=False))
+        packed = store.encode(pack(args.proof))
+        require(len(packed) <= MAX, "packed proof exceeds 64 MiB")
+        print(packed.decode())
         return
     require(args.kind and args.model, "supply --kind and --model")
     source = load_model(args.model)
@@ -255,7 +321,7 @@ def main():
         for name, key in [("Native.lean", "native"), ("facts.json", "facts")]:
             if (args.proof / name).exists():
                 data = read(args.proof / name).decode()
-                bundle[key] = data if key == "native" else json.loads(data)
+                bundle[key] = data if key == "native" else references(data)
         generate(job.base, source, args, bundle)
         job.build(bundle, draft=True)
         print(job.base / "Generated.lean")

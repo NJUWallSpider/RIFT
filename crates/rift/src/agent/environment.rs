@@ -209,10 +209,17 @@ impl Environment {
             let path = format!("{}:{}/bin", environment["PATH"], string(&prefix)?);
             environment.insert("PATH".into(), path);
         }
-        environment.insert(
-            "RIFT_PROOF_MODE".into(),
-            std::env::var("RIFT_PROOF_MODE").unwrap_or_else(|_| "native".into()),
-        );
+        environment.insert("RIFT_PROOF_MODE".into(), crate::broker::mode());
+        if crate::broker::mode() == "solver" {
+            for backend in crate::broker::allowed(config) {
+                let key = if backend == "cp-sat" {
+                    "RIFT_CP_BROKER"
+                } else {
+                    "RIFT_HIGHS_BROKER"
+                };
+                environment.insert(key.into(), string(&report)?);
+            }
+        }
         let mut allowed_backends =
             install_solver_tools(config, &bin, &mut access, &mut environment)?;
         let wheelhouse = install_wheelhouse(config, &root, cancel)?;
@@ -334,6 +341,17 @@ impl Environment {
         )
         .await
         .context("check locked Adaptive Python dependencies")?;
+        if self.environment.keys().any(|key| key.ends_with("_BROKER")) {
+            let site = crate::broker::site(&self.python)?;
+            fs::write(
+                site.join("rift_broker.py"),
+                include_bytes!("../broker/rift_broker.py"),
+            )?;
+            fs::write(
+                site.join("rift_broker.pth"),
+                "import rift_broker; rift_broker.install()\n",
+            )?;
+        }
         Ok(())
     }
 

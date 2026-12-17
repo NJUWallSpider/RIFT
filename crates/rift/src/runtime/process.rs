@@ -84,7 +84,7 @@ pub async fn capture(
         .stdout
         .take()
         .context("subprocess stdout")?
-        .take(16 * 1024);
+        .take(rift_core::protocol::MAX_CONTROL_FRAME as u64);
     let mut err = process
         .child
         .stderr

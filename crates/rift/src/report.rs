@@ -84,7 +84,7 @@ pub async fn status(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn request(operation: ReportOperation) -> Result<ReportRequest> {
+pub(crate) fn request(operation: ReportOperation) -> Result<ReportRequest> {
     Ok(ReportRequest {
         protocol_version: PROTOCOL_VERSION,
         request_id: uuid::Uuid::new_v4().to_string(),
@@ -95,7 +95,7 @@ fn request(operation: ReportOperation) -> Result<ReportRequest> {
     })
 }
 
-async fn exchange<T: DeserializeOwned>(
+pub(crate) async fn exchange<T: DeserializeOwned>(
     request: &ReportRequest,
     artifact: Option<(File, u64)>,
 ) -> Result<T> {
@@ -125,7 +125,7 @@ pub(crate) async fn write_request(
     Ok(())
 }
 
-async fn open(path: &Path) -> Result<(File, u64)> {
+pub(crate) async fn open(path: &Path) -> Result<(File, u64)> {
     let file = File::open(path)
         .await
         .with_context(|| format!("open {}", path.display()))?;

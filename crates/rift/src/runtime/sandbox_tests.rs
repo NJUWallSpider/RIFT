@@ -89,7 +89,16 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
     let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(10)), 8);
-    let socket = ReportSocket::bind()?;
+    let mut socket = ReportSocket::bind()?;
+    if matches!(fixture, Some(SandboxFixture::OpenPackages)) {
+        socket.broker = crate::broker::Broker::new(
+            &paths,
+            &config,
+            resources.clone(),
+            Clock::start(Duration::from_secs(240)),
+            cancel.clone(),
+        )?;
+    }
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
     let uv = crate::bootstrap::local_uv().await?;
@@ -166,6 +175,19 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             }
             Some(SandboxFixture::OpenPackages) => {
                 probe_open_packages(&environment, &client).await?;
+                if crate::broker::mode() == "solver" {
+                    environment
+                        .probe(
+                            &client,
+                            &[
+                                "sandbox-probe",
+                                "read",
+                                paths.root.join("broker/broker.py").to_str().unwrap(),
+                            ],
+                            false,
+                        )
+                        .await?;
+                }
             }
             Some(SandboxFixture::Online) | None => {}
         }
