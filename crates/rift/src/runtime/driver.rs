@@ -314,6 +314,16 @@ impl Running {
         }
         for effect in effects {
             match effect {
+                Effect::ProofGoalIssued { .. } | Effect::ProofGoalInvalidated { .. } => {
+                    if let Some(session) = &self.verifier.proof {
+                        let snapshot = self.controller.snapshot();
+                        let target = match effect {
+                            Effect::ProofGoalIssued { target } => Some(target),
+                            _ => None,
+                        };
+                        session.dispatch(target, self.feedback.clone(), snapshot)?;
+                    }
+                }
                 Effect::NotifyAdaptive { feedback } => {
                     self.feedback.send_replace(Some(feedback));
                 }

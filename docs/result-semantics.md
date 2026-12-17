@@ -11,7 +11,7 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | `kernel` | Lean independently replayed the global claim against the frozen model and fixed semantics. |
 | `native` | A host-generated native check discharged an additional Boolean premise. |
 | `solver` | The Solver Broker supplied CP-SAT or HiGHS infeasibility facts or numerical HiGHS bounds. Each receipt records the backend version, model digest, fact ID and cache hit. The proof can also use a native check. |
-| `agent_reported` | Historical results and unverified submissions. New Adaptive global claims require successful replay. |
+| `agent_reported` | Candidate reports. These may trigger a proof goal and cannot change the certified bound or terminate a solve. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
@@ -30,10 +30,12 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
-- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. The numerical gap rule uses floating-point projections. The exact optimality theorem additionally proves attainability at the requested decimal.
-- `infeasible` and `unbounded` reflect an accepted solver or Adaptive claim. Inspect `termination.trust` for its origin.
+- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. The Lean path compares the certified decimal with the threshold computed from the checker’s GMP objective and the configured gap limit. The offline `optimal` theorem additionally proves attainability at the requested decimal.
+- `infeasible` requires a baseline conclusion or a verified proof. Only the baseline can close a live run as `unbounded`.
 - `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
 - `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.
+
+A crossing of at most `max(1e-7, 1e-14 × max(|primal|, |dual|))` against a tolerance-feasible assignment can count as zero gap. A strictly feasible witness can refute a candidate even inside this tolerance. A positive gap must still satisfy the requested limit. Certified bounds retain their proved values. When a strict assignment attains the certified optimum, the Controller prefers that solution over a slightly better floating-point incumbent. The journal records the checker’s exact objective and strict feasibility flag.
 
 For example, the first example model ends with the following fields.
 

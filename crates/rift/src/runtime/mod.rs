@@ -202,6 +202,7 @@ pub async fn solve(
         let stop = cancel.child_token();
         let sink = sink.clone();
         let model = model.id;
+        let proof = proof.clone();
         tasks.spawn(async move {
             let prepared = {
                 let paths = paths.clone();
@@ -212,6 +213,9 @@ pub async fn solve(
                 })
                 .await
             };
+            if let Err(e) = proof.instance().await {
+                eprintln!("Lean Instance preparation failed: {e}");
+            }
             if stop.is_cancelled() {
                 let _ = sink
                     .event(Event::LaneExited {

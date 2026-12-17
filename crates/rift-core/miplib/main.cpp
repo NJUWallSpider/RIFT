@@ -177,6 +177,9 @@ int check(Model& model, const char* path, const Rational& linear, const Rational
     model.maxViolations(integerViolation, boundViolation, rowViolation);
     std::cout << "{\"objective\":";
     number(objective);
+    std::cout << ",\"exact_objective\":\"" << objective.toString()
+              << "\",\"strict\":" << (integerViolation.isZero() && boundViolation.isZero()
+                   && rowViolation.isZero() ? "true" : "false");
     std::cout << ",\"max_bound_violation\":";
     number(boundViolation);
     std::cout << ",\"max_row_violation\":";

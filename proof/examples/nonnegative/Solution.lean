@@ -1,4 +1,4 @@
-import Generated
+import Goal
 import Mathlib.Tactic.NormNum
 open Rift Computations
 
@@ -37,4 +37,4 @@ theorem certificate (s : String) (h : check s = true) :
         · simpa using hb
     simpa [sense, MPS.value, offset, dot] using nonneg m.objective.toList data 0 le_rfl
 
-theorem RiftProof.goal : Contract := certificate original
+theorem solution : Goal := certificate original

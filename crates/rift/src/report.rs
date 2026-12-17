@@ -20,37 +20,9 @@ pub async fn submit(command: Report) -> Result<bool> {
                 Some((file, solution_bytes)),
             )
         }
-        Report::Bound {
-            value,
-            evidence,
-            prove_optimal,
-        } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::DualBound {
-                    formal: rift_core::claim::FormalBound {
-                        decimal: value,
-                        optimal: prove_optimal,
-                    },
-                    evidence_bytes,
-                },
-                Some((file, evidence_bytes)),
-            )
-        }
-        Report::Infeasible { evidence } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::Infeasible { evidence_bytes },
-                Some((file, evidence_bytes)),
-            )
-        }
-        Report::Unbounded { evidence } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::Unbounded { evidence_bytes },
-                Some((file, evidence_bytes)),
-            )
-        }
+        Report::Bound { value } => (ReportOperation::DualBound { value }, None),
+        Report::Infeasible => (ReportOperation::Infeasible, None),
+        Report::Unbounded => (ReportOperation::Unbounded, None),
         Report::Retract { claim_id } => (ReportOperation::Retract { claim_id }, None),
     };
     let request = request(operation)?;

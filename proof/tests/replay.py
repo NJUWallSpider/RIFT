@@ -9,7 +9,10 @@ root = Path(__file__).resolve().parents[2]
 cli = [root / "target/debug/rift", "proof"]
 folder = root / "proof/examples"
 original = root / "examples/first.mps"
-one = json.loads(subprocess.check_output([*cli, "pack", folder / "first"]))
+import sys
+sys.path.insert(0, str(root / "proof"))
+import verify
+one = verify.pack(folder / "first")
 
 
 def test(label, bundle, accept=None, *, model=original, goal="optimal", value="4", mode="native"):

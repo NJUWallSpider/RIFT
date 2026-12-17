@@ -29,6 +29,7 @@ impl Controller {
                 .values()
                 .filter(|record| {
                     record.source == Lane::Adaptive
+                        && !self.candidates.contains(&record.id)
                         && matches!(
                             record.claim,
                             Claim::DualBound { .. }
@@ -60,10 +61,17 @@ impl Controller {
         {
             dual = Some(candidate);
         }
+        let primal = match (primal, dual) {
+            (Some(p), Some(d)) if self.stop.is_none() && d.source == Lane::Adaptive => {
+                self.matching_witness(p, d).or(Some(p))
+            }
+            _ => primal,
+        };
         let uncorrected_dual = dual;
         let mut corrected_dual = false;
         if self.baseline_conflict.is_none()
             && let (Some(primal), Some(dual)) = (primal, dual.as_mut())
+            && dual.source == Lane::Baseline
             && dual.value > primal.bound.value
         {
             corrected_dual = true;
@@ -78,14 +86,19 @@ impl Controller {
                 });
             }
         }
-        let gap = if self.baseline_conflict.is_some() {
-            Gap::Unknown
-        } else {
-            relative_gap(
-                primal.map(|p| p.bound.value).into(),
-                dual.map(|d| d.value).into(),
-            )
+        let (gap, certified) = match (primal, dual) {
+            _ if self.baseline_conflict.is_some() => (Gap::Unknown, None),
+            (Some(p), Some(d)) if d.source == Lane::Adaptive => self.certified_gap(p, d.claim_id),
+            _ => (
+                relative_gap(
+                    primal.map(|p| p.bound.value).into(),
+                    dual.map(|d| d.value).into(),
+                ),
+                None,
+            ),
         };
+        let witness_changed = self.snapshot.effective.primal.map(|p| p.bound.claim_id)
+            != primal.map(|p| p.bound.claim_id);
         self.snapshot.effective = EffectiveBounds {
             primal: primal.map(|p| self.original_primal(p)),
             dual: dual.map(|d| self.original_bound(d)),
@@ -101,7 +114,16 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
-        let decision = self.decide(primal, dual, gap);
+        let decision = self.decide(primal, dual, gap, certified);
+        if decision.is_none()
+            && (witness_changed
+                || effects.iter().any(|effect|matches!(effect,Effect::ClaimChanged {claim_id,..} if self.witnesses.contains_key(claim_id)))
+                || self
+                    .candidates
+                    .contains(&ClaimId(self.snapshot.last_event.0)))
+        {
+            self.update_target(effects);
+        }
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
@@ -112,6 +134,7 @@ impl Controller {
         primal: Option<Incumbent>,
         dual: Option<AcceptedBound>,
         gap: Gap,
+        certified: Option<TerminationReason>,
     ) -> Option<Termination> {
         use TerminationReason as Reason;
         let at = self.snapshot.elapsed_ms.min(self.config.time_limit_ms);
@@ -142,11 +165,13 @@ impl Controller {
             let compatible_optimal =
                 matches!(self.ledger[&dual.claim_id].claim, Claim::Optimal { .. })
                     && !Self::above(primal.bound.value, dual.value);
-            let reason = if primal.bound.value == dual.value || compatible_optimal {
+            let reason = if dual.source == Lane::Adaptive {
+                certified
+            } else if primal.bound.value == dual.value || compatible_optimal {
                 Some(Reason::Optimal)
             } else if gap
                 .finite()
-                .is_some_and(|gap| gap <= self.config.relative_gap_limit)
+                .is_some_and(|g| g <= self.config.relative_gap_limit)
             {
                 Some(Reason::GapLimit)
             } else {
@@ -319,7 +344,7 @@ impl LaneMath {
                 self.unbounded
                     .get_or_insert_with(|| conclusion(ConclusionKind::Unbounded));
             }
-            Claim::Retract { .. } => {}
+            Claim::Proof { .. } | Claim::Retract { .. } => {}
         }
     }
 

@@ -1,5 +1,7 @@
 mod claims;
 mod decision;
+mod target;
+pub use target::ProofTarget;
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -21,6 +23,12 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    ProofGoalIssued {
+        target: ProofTarget,
+    },
+    ProofGoalInvalidated {
+        id: ClaimId,
+    },
     VerifyProof {
         goal: ProofGoal,
     },
@@ -60,6 +68,8 @@ pub struct AdaptiveFeedback {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeedbackKind {
+    ProofGoalIssued,
+    ProofGoalInvalidated,
     BoundConflict,
     InfeasibilityConflict,
     UnboundednessConflict,
@@ -120,6 +130,8 @@ pub struct Controller {
     baseline: LaneMath,
     adaptive: LaneMath,
     pending: BTreeMap<ClaimId, ArtifactId>,
+    candidates: std::collections::BTreeSet<ClaimId>,
+    witnesses: BTreeMap<ClaimId, target::Witness>,
     proofs: BTreeMap<ClaimId, ProofGoal>,
     awaiting_solution: BTreeMap<ClaimId, Vec<ClaimId>>,
     stop: Option<Termination>,
@@ -147,6 +159,7 @@ impl Controller {
             elapsed_ms: 0,
             remaining_ms: config.time_limit_ms,
             last_event: EventId(0),
+            proof_target: None,
             pending_verifications: 0,
             provisional: None,
             termination: None,
@@ -158,6 +171,8 @@ impl Controller {
             baseline: LaneMath::default(),
             adaptive: LaneMath::default(),
             pending: BTreeMap::new(),
+            candidates: Default::default(),
+            witnesses: Default::default(),
             proofs: BTreeMap::new(),
             awaiting_solution: BTreeMap::new(),
             stop: None,

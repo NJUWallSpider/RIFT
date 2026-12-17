@@ -179,6 +179,8 @@ pub struct SolveSnapshot {
     pub elapsed_ms: u64,
     pub remaining_ms: u64,
     pub last_event: EventId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_target: Option<crate::controller::ProofTarget>,
     pub pending_verifications: usize,
     pub provisional: Option<Termination>,
     pub termination: Option<Termination>,
@@ -194,6 +196,8 @@ pub struct AdaptiveStatus {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_target: Option<crate::controller::ProofTarget>,
     pub pending_verifications: usize,
     pub provisional: Option<Termination>,
     pub termination: Option<Termination>,
@@ -209,6 +213,7 @@ impl SolveSnapshot {
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),
             effective: self.effective,
+            proof_target: self.proof_target.clone(),
             pending_verifications: self.pending_verifications,
             provisional: self.provisional.clone(),
             termination: self.termination.clone(),

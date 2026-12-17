@@ -214,6 +214,8 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
                 let claim = Claim::PrimalSolution { solution: artifact };
                 let claim_id = apply(&mut controller, ms, Event::ClaimReceived { lane, claim });
                 let result = VerificationResult::Accepted {
+                    exact_objective: Some(value.to_string()),
+                    strict: true,
                     solution: VerifiedSolution {
                         model_id,
                         artifact_id: artifact,

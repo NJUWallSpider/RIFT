@@ -74,6 +74,7 @@ async fn probe(snowy: bool) -> Result<()> {
         .env("RIFT_REPORT_SOCKET", socket.path())
         .env("RIFT_MODEL_ID", model.to_string())
         .env("RIFT_CP_BROKER", &exe)
+        .env("RIFT_TEST_PROOF_SRC", repo.join("proof"))
         .env("RIFT_HIGHS_BROKER", &exe)
         .env("RIFT_MPS", paths.model())
         .args([

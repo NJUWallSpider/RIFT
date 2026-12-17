@@ -31,20 +31,46 @@ def wait(task):
     raise TimeoutError(task)
 
 
+goal = Path(os.environ["RIFT_GOAL"])
+instance = Path(os.environ["RIFT_INSTANCE"])
+assert instance.with_suffix(".olean").is_file() and not goal.exists()
 early = call("native", folder)
-args = ["prepare", folder, "--kind", "optimal", "--value", "4.0000", "--out", "draft"]
-first = call(*args)
-second = call(*args)
-assert second["target_hit"] and first["target_id"] == second["target_id"]
-assert Path("draft/base/Generated.olean").is_file()
+solution.write_text("import Goal\ntheorem solution : True := trivial\n")
+assert subprocess.run([exe, "proof", "verify", folder]).returncode != 0
+
+def report(*args):
+    return json.loads(subprocess.check_output([exe, "report", *args]))
+
+def status():
+    return json.loads(subprocess.check_output([exe, "status", "--json"]))
+
+Path("first.sol").write_text("=obj= 4\nX 2\nY 1\n")
+assert report("solution", "first.sol")["accepted"]
+assert report("bound", "--value", "3.999999999999999999")["accepted"]
+assert not status().get("proof_target") and not goal.exists()
+assert report("bound", "--value", "4.0000")["accepted"]
+target = status()["proof_target"]
+assert target["kind"]["bound"]["decimal"] == "4"
+assert report("bound", "--value", "4")["accepted"]
+assert status()["proof_target"] == target and not status()["effective"]["dual"]
+for _ in range(600):
+    if goal.is_file():
+        break
+    time.sleep(.2)
+assert "m.bound (4 : Rat)" in goal.read_text()
 assert wait(early)["status"] == "completed"
 assert wait(call("native", folder))["result"]["cache_hit"]
-solution.write_text("import Generated\ntheorem RiftProof.goal : True := trivial\n")
+(folder / "Solution.olean").write_text("forged")
+(folder / ".rift").mkdir(exist_ok=True)
+(folder / ".rift/receipt.json").write_text('{"status":"accepted"}')
 bad = call("verify", folder, "--wait", success=False)
 assert bad["status"] == "rejected"
+assert status()["proof_target"] == target and not status()["effective"]["dual"]
+source = source.split("  · refine ⟨fun j")[0].replace("rfl, ?_, ?_⟩", "rfl, ?_⟩")
 solution.write_text(source)
 if os.getenv("RIFT_LEAN_LIB"):
-    env = dict(os.environ, LEAN_PATH=os.environ["RIFT_LEAN_LIB"] + ":" + os.environ["RIFT_MATHLIB"])
+    env = dict(os.environ, LEAN_PATH=":".join([str(goal.parent), str(instance.parent),
+                                              os.environ["RIFT_LEAN_LIB"], os.environ["RIFT_MATHLIB"]]))
     scratch = Path("Test.lean")
     scratch.write_text("""
 #check Finset.sum_comm
@@ -66,18 +92,19 @@ example : (3 : ℝ) < 5 := by norm_num
         (cursor.parent / (slot + ".deps")).unlink()
         subprocess.run(["python3", "-I", here / "editor.py", solution], env=env, check=True, timeout=140)
     print("editor cursor", cursor.is_file(), flush=True)
-(folder / "Solution.olean").write_text("forged")
-(folder / ".rift/receipt.json").write_text('{"status":"accepted"}')
-assert call("prepare", folder, "--kind", "bound", "--value", "4")["target_id"] != first["target_id"]
-assert call(*args)["target_hit"]
+    marker = folder / ".rift/goal.json"
+    current = json.loads(marker.read_bytes())
+    marker.write_text(json.dumps(dict(current, target=-1)))
+    assert subprocess.run([exe, "proof", "verify", folder]).returncode != 0
+    marker.write_text(json.dumps(current))
 receipt = wait(call("verify", folder))
 assert receipt["status"] == "accepted", receipt
 detail = receipt["result"]["detail"]
-assert detail["value"] == "4.0000"
+assert detail["value"] == "4"
 assert detail["native"]["cache_hit"] and detail["stages"]["challenge_hit"]
 assert detail["native"]["id"] == wait(early)["result"]["id"]
 with (folder / "Native.lean").open("a") as f:
     f.write("\n-- changed definition source\n")
 changed = wait(call("native", folder))
 assert not changed["result"]["cache_hit"] and changed["result"]["id"] != detail["native"]["id"]
-print("online native reuse, changed goal, rejected draft, async receipt OK", flush=True)
+print("online native reuse, unique closing goal, rejected draft, async receipt OK", flush=True)

@@ -60,6 +60,8 @@ fn checker_uses_gzipped_original_maximization_model_and_offset() {
     assert_eq!(metadata.objective_offset, 7.0);
     let checked = fixture.check("=obj= 12.000001\nx 1\nz 3\n").unwrap();
     assert_eq!(checked.quality.objective.get(), 12.0);
+    assert!(checked.strict);
+    assert_eq!(checked.exact_objective, "12");
     let mut sol = Vec::new();
     checked.write_sol(&mut sol, || false).unwrap();
     assert_eq!(sol, b"=obj= 1.2e1\nx 1\nz 3\n");
@@ -72,6 +74,8 @@ fn applies_checker_tolerances_to_the_submitted_values() {
         .check("=obj= 11.999987\nx 0.999994\nz 2.999999\n")
         .unwrap();
     assert_eq!(checked.quality.objective.get(), 11.999987);
+    assert!(!checked.strict);
+    assert_eq!(checked.exact_objective, "11999987/1000000");
     assert_eq!(checked.quality.max_integrality_violation.get(), 0.000006);
     assert_eq!(checked.quality.max_row_violation.get(), 0.000001);
 

@@ -26,7 +26,7 @@ Baseline is a separate process for a pinned native solver. HiGHS is the default.
 
 Adaptive is a Codex session with a writable workspace, a read-only model copy, read access to the Baseline log, and the solver interfaces permitted for the run. It can inspect coefficients, derive a reformulation, write or compile programs, and use their results in a claim. When HiGHS is enabled for Adaptive, it can work on its own copy of the HiGHS source.
 
-RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
+RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or global claims without evidence files. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
 
 ## Session Solver Broker
 
@@ -36,9 +36,11 @@ The broker stores frozen requests and responses under `broker/tasks` and mathema
 
 ## Controller and Checker
 
-Online `rift proof verify` submits a claim asynchronously over the report transport. A host-owned session caches the input, immutable goal modules, challenge export and successful Native decisions. The draft workspace sees only read-only goal dependencies. The independent verifier checks the mathematical proof again on each submission and can run its native and solver checks concurrently with kernel replay.
+The host publishes the read-only Lean module `Instance` before Adaptive starts. A candidate declaration goes into the ledger with `agent_reported` trust. Only a checked incumbent together with a compatible Adaptive bound meeting the gap limit can trigger a numeric goal. For incumbent p and gap tolerance ε, the required lower bound is p − ε|p| for minimization. The required upper bound is p + ε|p| for maximization. The Controller compares decimal quantities before rounding for display. Infeasibility can trigger a goal without a feasible witness.
 
-Global claims from Adaptive remain pending while an independent worker builds a Lean challenge over the frozen model. Its proof goal includes the objective direction and exact decimal, where applicable. The worker validates the submission against this challenge and returns a typed receipt to the Controller. The default proof ceiling is `solver`. Set `RIFT_PROOF_MODE=native` or `kernel` to disable brokered proof premises. See [proof setup and examples](../proof/README.md).
+At most one goal is active. The Controller freezes its threshold, publishes `Goal.lean` and notifies Adaptive. A report can be superseded or refuted without changing that threshold. When a new witness contradicts the threshold, outstanding attempts become invalid. The baseline can finish independently.
+
+Online `rift proof verify` freezes the sources and referenced models in one submission. The Controller resolves the supplied goal ID at admission. The host constructs premises from the frozen definitions, checks them independently and replays the theorem against a separate export. The host caches immutable modules, challenge exports, successful Native checks and broker facts within this solve. Only a successful replay can promote an Adaptive conclusion. See [proof setup and examples](../proof/README.md).
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 

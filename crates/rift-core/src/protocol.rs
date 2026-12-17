@@ -20,28 +20,13 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
-    Proof {
-        command: ProofCommand,
-    },
-    Broker {
-        command: BrokerCommand,
-    },
-    PrimalSolution {
-        solution_bytes: u64,
-    },
-    DualBound {
-        formal: crate::claim::FormalBound,
-        evidence_bytes: u64,
-    },
-    Infeasible {
-        evidence_bytes: u64,
-    },
-    Unbounded {
-        evidence_bytes: u64,
-    },
-    Retract {
-        claim_id: ClaimId,
-    },
+    Proof { command: ProofCommand },
+    Broker { command: BrokerCommand },
+    PrimalSolution { solution_bytes: u64 },
+    DualBound { value: String },
+    Infeasible,
+    Unbounded,
+    Retract { claim_id: ClaimId },
     Status,
 }
 
@@ -134,17 +119,13 @@ pub enum ProofCommand {
     Native {
         bytes: u64,
     },
-    Prepare {
+    Draft {
         bytes: u64,
-        kind: String,
-        value: Option<String>,
-        sense: Option<String>,
+        target: ClaimId,
     },
     Verify {
         bytes: u64,
-        kind: String,
-        value: Option<String>,
-        sense: Option<String>,
+        target: ClaimId,
         wait: bool,
     },
 }

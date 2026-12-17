@@ -80,9 +80,16 @@ global_solver = cp.CpSolver()
 assert global_solver.solve(global_model) == cp.INFEASIBLE
 Path("facts.json").write_text(json.dumps([{"fact_id": solver.rift_fact_ids[0]}
                                          for solver in (global_solver, t)]))
-subprocess.run([exe, "proof", "prepare", ".", "--kind", "bound", "--value", "4", "--out", "draft"],
-               check=True)
-lean = Path("draft/base/Generated.lean").read_text()
+import sys
+sys.path.insert(0, os.environ["RIFT_TEST_PROOF_SRC"])
+import verify
+from types import SimpleNamespace
+draft = Path("draft")
+draft.mkdir()
+args = SimpleNamespace(kind="bound", value="4", sense="min", mode="solver")
+verify.generate(draft,verify.load_model(Path(os.environ["RIFT_MPS"])),args,
+                {"solution":"", "facts":verify.references(Path("facts.json").read_bytes())})
+lean = (draft/"Goal.lean").read_text()
 assert ".allDifferent" in lean and "Rift.CP.infeasible aux0" in lean
 assert "def aux1 : Rift.MPS := ⟨true," in lean
 for val in (0.1, 4.1):
@@ -94,11 +101,11 @@ os.environ.pop("RIFT_HIGHS_BROKER_STRICT")
 t.solve()
 assert t.rift_fallback_reason and not t.rift_fact_ids
 Path("facts.json").write_text(json.dumps([{"fact_id": a.rift_fact_ids[0]}, {"fact_id": fid}]))
-Path("Solution.lean").write_text("""import Generated
+Path("Solution.lean").write_text("""import Goal
 open Rift
 set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000
-theorem RiftProof.goal : Contract := by
+theorem solution : Goal := by
   intro _ hb
   let model : MPS := ⟨false, #[⟨"X", true, some 0, some 2⟩, ⟨"Y", true, some 0, some 1⟩],
     #[⟨"DEMAND", #[(0,1),(1,1)], some 3, none⟩], #[(0,1),(1,2)], 0⟩
@@ -116,7 +123,7 @@ theorem RiftProof.goal : Contract := by
     subst row
     exact hx.2 model.rows[0] (by simp [model])
 """)
-Path("bundle.json").write_bytes(subprocess.check_output([exe, "proof", "pack", "."]))
+Path("bundle.json").write_text(json.dumps(verify.pack(Path("."))))
 
 # An incomplete search is never cached as a terminal response.
 tiny = cp.CpModel()

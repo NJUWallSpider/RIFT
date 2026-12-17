@@ -1,4 +1,4 @@
-import Generated
+import Goal
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
 open Rift
@@ -8,7 +8,7 @@ def expected : Rift.MPS :=
 
 set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000
-theorem RiftProof.goal : Contract := by
+theorem solution : Goal := by
   have ok : Rift.parseMPS original = some expected := by decide +kernel
   refine ⟨expected, ok, rfl, ?_, ?_⟩
   · intro x hx

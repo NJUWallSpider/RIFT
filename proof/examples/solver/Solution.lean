@@ -1,8 +1,8 @@
-import Generated
+import Goal
 open Rift
 set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000
-theorem RiftProof.goal : Contract := by
+theorem solution : Goal := by
   rintro ⟨m, hm, h⟩
   refine ⟨m, hm, ?_, h⟩
   have he : parseMPS aux0 = some

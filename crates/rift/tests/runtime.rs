@@ -378,28 +378,24 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
 }
 
 #[test]
-fn agent_report_cli_requires_nonempty_evidence_and_omits_optimal() {
+fn candidate_report_commands_do_not_take_evidence() {
     let fixture = Fixture::new();
-    let empty = fixture.temp.path().join("empty.txt");
-    fs::write(&empty, b"").unwrap();
     for args in [
         &["bound", "--value", "4"][..],
         &["infeasible"],
         &["unbounded"],
     ] {
-        let missing = fixture.rift().arg("report").args(args).output().unwrap();
-        assert_eq!(missing.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("--evidence"));
-        let empty = fixture
+        let outside = fixture.rift().arg("report").args(args).output().unwrap();
+        assert_eq!(outside.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&outside.stderr).contains("no active RIFT model"));
+        let extra = fixture
             .rift()
             .arg("report")
             .args(args)
-            .arg("--evidence")
-            .arg(&empty)
+            .args(["--evidence", "ignored"])
             .output()
             .unwrap();
-        assert_eq!(empty.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&empty.stderr).contains("artifact file is empty"));
+        assert_eq!(extra.status.code(), Some(2));
     }
     let removed = fixture.rift().args(["report", "optimal"]).output().unwrap();
     assert_eq!(removed.status.code(), Some(2));
@@ -407,9 +403,7 @@ fn agent_report_cli_requires_nonempty_evidence_and_omits_optimal() {
 }
 
 #[test]
-fn unbounded_text_is_archived_and_cannot_close_the_solve() {
-    use rift_core::ArtifactId;
-
+fn unverified_unbounded_report_cannot_close_the_solve() {
     let fixture = Fixture::new();
     fs::write(
         &fixture.model,
@@ -426,24 +420,18 @@ fn unbounded_text_is_archived_and_cannot_close_the_solve() {
     );
     assert_eq!(result.status, TerminationReason::TimeLimit);
     assert_eq!(result.termination.trust, None);
-    let evidence = b"x = 4 + t, t >= 0; objective = -4 - t\n";
-    let id = ArtifactId::of(evidence).to_string();
     let root = fixture.root();
-    assert_eq!(
-        fs::read(root.join("artifacts/evidence").join(&id)).unwrap(),
-        evidence
-    );
     let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
     assert!(events.lines().any(|line| {
         let event: serde_json::Value = serde_json::from_str(line).unwrap();
         event["type"] == "claim_received"
             && event["claim"]["type"] == "unbounded"
-            && event["claim"]["evidence"] == id
+            && event["claim"]["evidence"].is_null()
     }));
 }
 
 #[test]
-fn invalid_adaptive_proof_is_rejected_and_the_active_turn_is_steered() {
+fn refuted_candidate_is_revoked_and_the_active_turn_is_steered() {
     let fixture = Fixture::new();
     let trace = fixture.temp.path().join("codex.trace");
     let result = checked(
@@ -457,7 +445,7 @@ fn invalid_adaptive_proof_is_rejected_and_the_active_turn_is_steered() {
     );
     assert_eq!(result.status, TerminationReason::TimeLimit);
     assert_eq!(result.statistics.accepted_dual_bounds, 0);
-    assert_eq!(result.statistics.revoked_claims, 0);
+    assert_eq!(result.statistics.revoked_claims, 1);
     assert!(fs::read_to_string(trace).unwrap().contains("turn/steer"));
 }
 

@@ -18,6 +18,17 @@ impl Controller {
         claim: Claim,
         effects: &mut Vec<Effect>,
     ) {
+        // Resolve at event admission, after any intervening refutation.
+        let claim = match claim {
+            Claim::Proof { target, evidence } if lane == Lane::Adaptive => self
+                .snapshot
+                .proof_target
+                .as_ref()
+                .filter(|t| t.id == target)
+                .map(|t| t.submission(evidence))
+                .unwrap_or(claim),
+            _ => claim,
+        };
         let lane_running = self.lane_state_mut(lane).status == LaneStatus::Running;
         let trust = match lane {
             Lane::Baseline => TrustLevel::SolverReported,
@@ -67,7 +78,10 @@ impl Controller {
             | Claim::Unbounded { evidence: None }
                 if lane == Lane::Adaptive =>
             {
-                self.reject(id, "adaptive claims require evidence".into(), None, effects);
+                self.report_candidate(id, effects);
+            }
+            Claim::Proof { .. } => {
+                self.reject(id, "no matching active proof goal".into(), None, effects)
             }
             Claim::DualBound {
                 evidence: Some(evidence),
@@ -166,9 +180,21 @@ impl Controller {
             return;
         }
         match result {
-            VerificationResult::Accepted { solution }
-                if solution.model_id == self.config.model_id =>
-            {
+            VerificationResult::Accepted {
+                solution,
+                exact_objective,
+                strict,
+            } if solution.model_id == self.config.model_id => {
+                let Some(witness) = self.witness(
+                    solution.quality.objective,
+                    exact_objective.as_deref(),
+                    strict,
+                ) else {
+                    self.reject(id, "invalid exact checker objective".into(), None, effects);
+                    self.resolve_dependents(id, effects);
+                    return;
+                };
+                self.witnesses.insert(id, witness);
                 let record = self.ledger.get_mut(&id).expect("pending claim in ledger");
                 record.trust = TrustLevel::MiplibVerified;
                 record.verified = Some(solution);
@@ -284,7 +310,7 @@ impl Controller {
         effects.push(change(id, ClaimDisposition::Accepted));
     }
 
-    fn reject(
+    pub(super) fn reject(
         &mut self,
         id: ClaimId,
         detail: String,
@@ -311,6 +337,8 @@ impl Controller {
         let record = self.ledger.get_mut(&id).expect("known claim");
         record.disposition = ClaimDisposition::Revoked;
         record.detail = Some(detail.into());
+        self.candidates.remove(&id);
+        self.witnesses.remove(&id);
         self.pending.remove(&id);
         self.proofs.remove(&id);
         self.snapshot.statistics.revoked_claims += 1;
@@ -320,11 +348,9 @@ impl Controller {
     pub(super) fn rebuild_math(&mut self) {
         self.baseline = LaneMath::default();
         self.adaptive = LaneMath::default();
-        for record in self
-            .ledger
-            .values()
-            .filter(|r| r.disposition == ClaimDisposition::Accepted)
-        {
+        for record in self.ledger.values().filter(|r| {
+            r.disposition == ClaimDisposition::Accepted && !self.candidates.contains(&r.id)
+        }) {
             let math = match record.source {
                 Lane::Baseline => &mut self.baseline,
                 Lane::Adaptive => &mut self.adaptive,

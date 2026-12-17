@@ -108,6 +108,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             resources.clone(),
             vec![],
         )?);
+        socket.proof.as_ref().unwrap().instance().await?;
     }
     if matches!(fixture, Some(SandboxFixture::OpenPackages)) {
         socket.broker = crate::broker::Broker::new(
@@ -124,6 +125,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let environment =
         Environment::adaptive(&paths, &config, model_id, socket.path(), &uv, &cancel)?;
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
+    let sandbox_proof = socket.proof.clone();
     let ipc = tokio::spawn(socket.serve(model_id, artifacts, sink, view, cancel.clone()));
     #[cfg(target_os = "linux")]
     let relay = tokio::spawn(relay.serve(cancel.clone()));
@@ -191,12 +193,12 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                         r#"
 test -r "$RIFT_MATHLIB_SRC/Mathlib/Data/Finset/Basic.lean"
 mkdir myproof
-rift proof prepare myproof --kind bound --value 0 --out draft
-test -r draft/base/Generated.olean
-test ! -w draft/base/Generated.olean
+test -r "$RIFT_INSTANCE"
+test ! -w "$RIFT_INSTANCE"
+test ! -e "$RIFT_GOAL"
 echo '#check Finset.sum_le_sum' > Test.lean
 lean Test.lean
-printf 'import Generated\n#check Contract\n#check Finset.sum_comm\n' > myproof/Solution.lean
+printf 'import Instance\n#check original\n#check Rift.MPS.bound\n#check Finset.sum_comm\n' > myproof/Solution.lean
 lean myproof/Solution.lean
 "#,
                     ],
@@ -204,6 +206,22 @@ lean myproof/Solution.lean
                     120_000,
                 )
                 .await?;
+            // Publish a new read-only module *after* the sandbox has started.
+            use rift_core::{ClaimId,controller::{ProofKind,ProofTarget}};
+            let (feedback,mut notice)=watch::channel(None);
+            let session=sandbox_proof.as_ref().unwrap();
+            session.dispatch(Some(ProofTarget {
+                id:ClaimId(7),trigger:ClaimId(7),anchor:None,kind:ProofKind::Infeasible,
+            }), feedback,controller.snapshot())?;
+            tokio::time::timeout(Duration::from_secs(90),notice.changed()).await??;
+            environment.probe_command_until(&client,Path::new("/bin/sh"), &["-ec",r#"
+test -r "$RIFT_GOAL"
+test ! -w "$RIFT_GOAL"
+echo 'def check (_ : String) : Bool := true' > myproof/Native.lean
+printf 'import Goal\n#print Goal\n#check Computations.check\n' > myproof/Solution.lean
+lean myproof/Solution.lean
+"#],true,120_000).await?;
+            session.shutdown().await;
         }
         match fixture.as_ref() {
             #[cfg(target_os = "linux")]

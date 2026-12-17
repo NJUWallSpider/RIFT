@@ -214,7 +214,20 @@ impl Environment {
                 .map_err(|_| anyhow::anyhow!("invalid Lean paths"))?;
             environment.insert("RIFT_MATHLIB".into(), libs.clone());
             let mut path = format!("{}:{}/bin", environment["PATH"], string(&prefix)?);
-            let mut lean_path = libs;
+            environment.insert(
+                "RIFT_INSTANCE".into(),
+                string(&targets.join("instance/Instance.lean"))?,
+            );
+            environment.insert(
+                "RIFT_GOAL".into(),
+                string(&targets.join("current/Goal.lean"))?,
+            );
+            let mut lean_path = format!(
+                "{}:{}:{}",
+                string(&targets.join("current"))?,
+                string(&targets.join("instance"))?,
+                libs
+            );
             if let Some(lib) = profile.lib {
                 let home = lib.parent().context("invalid Lean library")?;
                 for dir in ["lib", "imports", "native", "profile.json"] {
@@ -223,10 +236,10 @@ impl Environment {
                 environment.insert("RIFT_LEAN_LIB".into(), string(&lib)?);
                 lean_path = format!("{}:{lean_path}", string(&lib)?);
                 path.push_str(&format!(":{}", string(&home.join("native"))?));
-                let wrapper = bin.join("lean");
-                fs::write(&wrapper, include_bytes!("../../../../proof/editor.py"))?;
-                fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
             }
+            let wrapper = bin.join("lean");
+            fs::write(&wrapper, include_bytes!("../../../../proof/editor.py"))?;
+            fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
             environment.insert("LEAN_PATH".into(), lean_path);
             environment.insert("PATH".into(), path);
         }

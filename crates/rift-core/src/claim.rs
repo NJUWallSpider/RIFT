@@ -31,6 +31,11 @@ pub enum ClaimDisposition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Claim {
+    /// A frozen submission against a specific Controller-issued target.
+    Proof {
+        target: ClaimId,
+        evidence: ArtifactId,
+    },
     PrimalSolution {
         solution: ArtifactId,
     },

@@ -15,36 +15,47 @@ Linux 正式核验需要可创建用户命名空间的 Bubblewrap、libseccomp �
 
 可以继续使用宿主指定的 `RIFT_LEAN_PREFIX` 和 `RIFT_MATHLIB`（用冒号分隔的可信 Lean 库目录）。若安装时指定外部 Mathlib，应当提供完整、锁定版本的 Lake 包目录。仅有部分库的旧环境仍可使用原有基础语义及宿主的 `native_decide` 路径。删除这两个环境变量即可使用 RIFT 管理的版本。
 
-## 一次正式提交
+## 声明和证明
 
-在 Adaptive 工作区建立 `myproof`。例如要证明最小化问题的下界 4，可以按以下顺序操作。
+Adaptive 启动时可直接写 `import Instance`。只读的 `$RIFT_INSTANCE` 提供冻结原件 `original`、标准解析器和 MILP 数学语义。探索、编写引理和启动耗时计算都不需要目标。
 
 ```sh
-# 可选。写完 Native.lean 即可启动，无须等待 Solution.lean
-rift proof native myproof
-rift proof prepare myproof --kind bound --value 4 --out draft
-cat draft/base/Generated.lean
-
-# 写好 Solution.lean 后可以随时检查
-lean myproof/Solution.lean
-
-# 正式提交，返回任务 ID
-rift proof verify myproof
-rift proof status <id>
+lean Test.lean
+rift proof native myproof    # 可选，只需 Native.lean
 ```
 
-- `prepare` 在宿主构建正式目标依赖，在 `myproof/.rift` 记录草稿信息。在线方向由 Controller 决定。改动 Native 或 Fact 后重新运行相同的准备命令。省略 `--out` 也可使用编辑包装器。准备不会自动执行 Native 检查。
-- `verify` 自动打包并提交，直接由 Controller 核验。也可显式传 `--kind` 和 `--value`。目标可选 `bound`、`optimal`、`infeasible`、`unbounded`，后两者省略数值。异步返回的 `pending` 表示已入队，`accepted` 表示正式声明被接受。用 `--wait` 同步等待。无需再执行 report。
-- `status` 对 Native 和正式提交都适用。Native 的 `completed` 只确认计算前提。数学推导、其他前提和原问题目标仍须独立核验。Agent 退出命令后任务由宿主持有，整个会话结束时取消未完成任务。
-- 精确最优性证明仍须提供可交付的原变量赋值，通过 `rift report solution` 交给 MIPLIB Checker，或使用已有 incumbent。确认结果时可核对 events.jsonl 中的正式目标、信任等级和收据。
+可行解仍用 `rift report solution candidate.sol` 提交给 MIPLIB Checker。全局声明无需证据文件，例如 `rift report bound --value 1000`。Controller 记录候选界，只有正式核验通过才能把它作为 Adaptive 的可信界。Baseline 仍可独立结案。
 
-## 编写证明
+**数值目标只在候选 Gap 闭合时派发。** 最佳已检查可行值 p 可来自任一通道，候选界必须来自 Adaptive。两者到达顺序不限。最小化需要证明下界 p − ε|p|，最大化需要证明上界 p + ε|p|。例如最小化时 p 为 1000、相对 Gap 限制为 0.01%，申报 1000 后只需证明 999.9。p 为零时需要闭合到零。申报值和阈值按十进制比较。
 
-`Solution.lean` 导入 `Generated` 并证明 `theorem RiftProof.goal : Contract`。查看生成文件中的正式目标，证明各前提如何推出冻结原件上的结论。目标值从十进制文本构造有理数，优化界与 gap 的显示沿用有限浮点表示。
+轻微交叉的处理与正向 Gap 分开。令 P 为可行值，D 为申报界或证明界。对只在 Checker 容差内可行的解，若界越过可行值的幅度不超过 `max(1e-7, 1e-14 × max(|P|, |D|))`，交叉本身不会导致撤销。正式证明通过后可按零 Gap 结案，保留实际证明值。若存在恰好达到该值的严格可行解，优先交付该解。正向 Gap 仍必须满足设定限制。
+
+Checker 用 GMP 输出精确目标值及变量界、约束行、整数性三类违反量是否全部为零。零违反的严格可行解可以精确反驳越界的声明，即使差距小于浮点容差。
+
+同时只有一个目标。重复报告不会更换目标。若新可行解仅反驳原声明，原阈值仍适用。若严格可行解反驳阈值，Controller 会撤销旧目标并拒绝过期提交。没有可行解时，`rift report infeasible` 可触发不可行性证明。`rift report unbounded` 只记录声明，在线无界结案由 Baseline 确认。
+
+收到 `proof_goal_issued` 后读取 `$RIFT_GOAL`，用 `rift status --json` 可查看 `proof_target`。在 `myproof/Solution.lean` 中编写证明。
+
+```lean
+import Goal
+
+theorem solution : Goal := by
+  -- 按需引入 Native 和 Solver 前提，再推导原始模型结论
+  ...
+```
+
+```sh
+lean myproof/Solution.lean
+rift proof verify myproof
+```
+
+编辑检查和提交自动读取同目录的 `Native.lean`、`facts.json`。可用 `#print Goal` 查看含前提的完整命题。核验时宿主从冻结的提交和权威目标重新构建命题。直接提交也可以跳过编辑检查。在线无需填写目标数值、方向或模型。
+
+默认异步返回任务 ID。`rift proof status <id>` 可查询 Native 或核验收据，`rift proof verify myproof --wait` 可同步等待。失败后允许修改证明并重试。成功后 Controller 直接更新状态。
 
 公共环境 [RiftPrelude](RiftPrelude.lean) 包含 Finset 求和、linarith、norm_num、ring、positivity 和 field_simp。可追加任意已安装的 Mathlib 模块，包括 `import Mathlib`。查找当前版本的准确定义可用 `rg 'sum_le_sum' "$RIFT_MATHLIB_SRC/Mathlib"`、`#check`、`#print`、`exact?` 和 `apply?`。
 
-Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。准备后的 `lean myproof/Solution.lean` 自动定位只读目标并尝试交替使用两份增量快照。额外编译参数走原生 Lean。快照不可用时退回普通检查。正式核验不使用 Agent 目录中的快照、收据、编译产物或可执行文件。
+Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。`lean myproof/Solution.lean` 自动定位只读目标并尝试交替使用两份增量快照。额外编译参数走原生 Lean。快照不可用时退回普通检查。正式核验不使用 Agent 目录中的快照、收据、编译产物或可执行文件。
 
 ## 三条路径
 
@@ -63,13 +74,12 @@ Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。�
 ## 离线重放与兼容性
 
 ```sh
-rift proof pack proof/examples/first > proof.json
-rift proof verify proof.json --offline --model examples/first.mps --kind optimal --value 4
+rift proof verify proof/examples/first --offline --model examples/first.mps --kind optimal --value 4
 ```
 
 会话外的 verify 默认离线重放。离线时显式提供原件和目标，最大化使用 `--sense max`，可用 `--mode` 指定上限。支持 MPS 和 MPS.GZ，解压后最多 512 MiB。证明包最多 64 MiB。包只包含源码与数据，不接受自报的计算结论。
 
-旧的 `rift report bound --value 4 --evidence proof.json` 及 `infeasible`、`unbounded` 接口继续有效。对应 `optimal` 时还需 `--prove-optimal`。同一份证明只需选择一个提交入口。
+离线核验可直接接收源码目录或已冻结的 JSON 证明包。已导出的旧版 `Generated` / `RiftProof.goal` 证明包仍可独立重放。在线的目标类型、模型、方向和数值由 Controller 唯一确定。
 
 ## Solver Broker
 
@@ -95,7 +105,7 @@ Path("myproof/facts.json").write_text(json.dumps(
     [{"fact_id": fid} for fid in s.rift_fact_ids]))
 ```
 
-运行 `rift proof prepare myproof --kind bound --value 4 --out draft` 后，在 `draft/base/Generated.lean` 中查看 `aux0` 和 `Contract`。示例只演示取回事实。Agent 需要另外证明原始模型的每个反例会导出辅助模型的可行解。顺序与 `facts.json` 一致，最多 64 项。用 `rift proof pack myproof` 在本次会话内将快照嵌入证明包。
+将事实 ID 写入 `facts.json` 后，编辑检查和提交自动解析引用。用 `#print Goal` 和 `#print aux0` 查看前提和模型。Agent 需要证明原始模型的反例会导出辅助模型的可行解。前提顺序与 `facts.json` 一致，最多 64 项。
 
 | Python 入口 | 可用的 Lean 前提 |
 | --- | --- |

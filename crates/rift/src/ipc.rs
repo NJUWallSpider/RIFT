@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
-    ArtifactId, ModelId,
+    ModelId,
     claim::{Claim, ClaimDisposition},
     event::Lane,
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
@@ -200,37 +200,21 @@ async fn read_claim(
                     .await?,
             }
         }
-        ReportOperation::DualBound {
-            formal,
-            evidence_bytes,
-        } => Claim::DualBound {
-            value: formal.decimal.parse::<f64>()?.try_into()?,
-            formal: Some(formal),
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
+        ReportOperation::DualBound { value } => Claim::DualBound {
+            value: value.parse::<f64>()?.try_into()?,
+            formal: Some(rift_core::claim::FormalBound {
+                decimal: value,
+                optimal: false,
+            }),
+            evidence: None,
         },
-        ReportOperation::Infeasible { evidence_bytes } => Claim::Infeasible {
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
-        },
-        ReportOperation::Unbounded { evidence_bytes } => Claim::Unbounded {
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
-        },
+        ReportOperation::Infeasible => Claim::Infeasible { evidence: None },
+        ReportOperation::Unbounded => Claim::Unbounded { evidence: None },
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
         ReportOperation::Status
         | ReportOperation::Broker { .. }
         | ReportOperation::Proof { .. } => unreachable!(),
     })
-}
-
-async fn receive_evidence(
-    artifacts: &ArtifactStore,
-    bytes: u64,
-    socket: &mut UnixStream,
-) -> Result<ArtifactId> {
-    ensure!(bytes > 0, "evidence file is empty");
-    ensure!(bytes <= 64 * 1024 * 1024, "proof exceeds 64 MiB");
-    artifacts
-        .receive(ArtifactKind::Evidence, bytes, socket)
-        .await
 }
 
 pub async fn connect() -> Result<UnixStream> {

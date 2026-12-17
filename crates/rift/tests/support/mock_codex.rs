@@ -344,27 +344,13 @@ fn serve(
                             true,
                         )?;
                     } else if scenario == "unbounded" {
-                        std::fs::write("evidence.txt", b"x = 4 + t, t >= 0; objective = -4 - t\n")?;
-                        run_report(
-                            &path,
-                            &environment,
-                            &["report", "unbounded", "--evidence", "evidence.txt"],
-                            false,
-                        )?;
+                        run_report(&path, &environment, &["report", "unbounded"], true)?;
                     } else {
                         wait_for_primal(&path, &environment)?;
-                        std::fs::write("bound.txt", b"test bound evidence\n")?;
                         run_report(
                             &path,
                             &environment,
-                            &[
-                                "report",
-                                "bound",
-                                "--value",
-                                "99",
-                                "--evidence",
-                                "bound.txt",
-                            ],
+                            &["report", "bound", "--value", "99"],
                             false,
                         )?;
                     }
@@ -408,7 +394,7 @@ fn serve(
                     .context("steering prompt")?;
                 let feedback = extract_fenced_json(prompt)?;
                 ensure!(
-                    feedback["kind"] == "rejected_claim"
+                    feedback["kind"] == "bound_conflict"
                         && feedback.get("remaining_ms").is_none()
                         && feedback["snapshot"].get("remaining_ms").is_none()
                         && feedback["snapshot"].get("resources").is_none(),

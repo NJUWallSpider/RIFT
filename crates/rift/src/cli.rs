@@ -64,7 +64,7 @@ pub enum Command {
         header: String,
         body: Option<PathBuf>,
     },
-    /// Prepare, pack or independently verify a Lean proof. Use "rift proof verify --help".
+    /// Submit a Lean proof, run a Native check or query its status. Use "rift proof verify --help".
     #[command(disable_help_flag = true)]
     Proof {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -169,24 +169,16 @@ pub struct SolveArgs {
 #[derive(Subcommand)]
 pub enum Report {
     /// Submit a MIPLIB SOL file for independent verification.
-    Solution { path: PathBuf },
+    Solution {
+        path: PathBuf,
+    },
+    /// Report a candidate global bound. Only the Controller can request a proof.
     Bound {
         #[arg(long, allow_hyphen_values = true)]
         value: String,
-        /// Include attainability of this exact value in the requested theorem.
-        #[arg(long)]
-        prove_optimal: bool,
-        #[arg(long)]
-        evidence: PathBuf,
     },
-    Infeasible {
-        #[arg(long)]
-        evidence: PathBuf,
-    },
-    Unbounded {
-        #[arg(long)]
-        evidence: PathBuf,
-    },
+    Infeasible,
+    Unbounded,
     Retract {
         #[arg(long, value_parser = |s: &str| s.parse::<u64>().map(ClaimId))]
         claim_id: ClaimId,

@@ -1,8 +1,8 @@
-import Generated
+import Goal
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
 open Rift Computations
-theorem RiftProof.goal : Contract := by
+theorem solution : Goal := by
   intro ok
   unfold check at ok
   have hp := of_decide_eq_true ok

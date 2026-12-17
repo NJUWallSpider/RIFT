@@ -100,6 +100,8 @@ impl Run {
         let artifact = ArtifactId::of(&value.to_le_bytes());
         let id = self.claim(lane, Claim::PrimalSolution { solution: artifact });
         let result = VerificationResult::Accepted {
+            exact_objective: Some(value.to_string()),
+            strict: true,
             solution: VerifiedSolution {
                 model_id: self.config.model_id,
                 artifact_id: artifact,
@@ -119,6 +121,20 @@ impl Run {
                 result,
             },
         )
+    }
+
+    fn floating(&mut self, lane: Lane, value: f64) -> ClaimId {
+        let (id, mut event) = self.pending_primal(lane, value);
+        let Event::SolutionVerified {
+            result: VerificationResult::Accepted { strict, .. },
+            ..
+        } = &mut event
+        else {
+            unreachable!()
+        };
+        *strict = false;
+        self.event(event);
+        id
     }
 
     fn primal(&mut self, lane: Lane, value: f64) -> ClaimId {
@@ -237,28 +253,253 @@ fn objective_direction_and_central_gap_are_consistent() {
 }
 
 #[test]
-fn adaptive_mathematical_claims_require_evidence_and_leave_optimality_to_the_controller() {
-    let mut run = Run::min();
-    let solution = run.primal(Lane::Adaptive, 8.0);
-    for claim in [
-        solved_bound(8.0),
-        Claim::Infeasible { evidence: None },
-        Claim::Unbounded { evidence: None },
-        Claim::Optimal {
-            solution,
-            bound: number(8.0),
-            evidence: Some(evidence()),
-        },
+fn only_a_checked_primal_and_a_closing_candidate_issue_a_numeric_target() {
+    use rift_core::controller::ProofKind;
+    for (sense, p, d, expected) in [
+        (ObjectiveSense::Minimize, 1000., 999.9, "999.9"),
+        (ObjectiveSense::Maximize, 1000., 1000.1, "1000.1"),
+        (ObjectiveSense::Minimize, -1000., -1000.1, "-1000.1"),
+        (ObjectiveSense::Maximize, -1000., -999.9, "-999.9"),
+        (ObjectiveSense::Maximize, 0., 0., "0"),
     ] {
-        let id = run.claim(Lane::Adaptive, claim);
+        let mut run = Run::new(sense, 0.0001);
+        let trigger = run.claim(Lane::Adaptive, solved_bound(d));
+        let (anchor, verified) = run.pending_primal(Lane::Baseline, p);
+        assert!(run.controller.snapshot().proof_target.is_none());
+        run.event(verified);
+        let t = run.controller.snapshot().proof_target.clone().unwrap();
+        assert_eq!((t.trigger, t.anchor), (trigger, Some(anchor)));
+        let ProofKind::Bound(f) = &t.kind else {
+            panic!()
+        };
+        assert_eq!(f.decimal, expected);
+        run.claim(Lane::Adaptive, solved_bound(p));
         assert_eq!(
-            run.controller.claim(id).unwrap().disposition,
-            ClaimDisposition::Rejected
+            run.journal
+                .iter()
+                .flat_map(|(_, e)| e)
+                .filter(|e| matches!(e, Effect::ProofGoalIssued { .. }))
+                .count(),
+            1
         );
-        assert!(run.controller.snapshot().provisional.is_none());
+        assert!(run.controller.snapshot().effective.dual.is_none());
+        assert!(!run.controller.can_commit());
+        run.claim(
+            Lane::Adaptive,
+            Claim::Proof {
+                target: t.id,
+                evidence: evidence(),
+            },
+        );
+        run.finish(if p == 0. {
+            TerminationReason::Optimal
+        } else {
+            TerminationReason::GapLimit
+        });
     }
-    run.claim(Lane::Adaptive, agent_bound(8.0));
-    run.finish(TerminationReason::Optimal);
+}
+
+#[test]
+fn target_survives_a_refuted_trigger_but_not_a_refuted_threshold() {
+    let mut run = Run::new(ObjectiveSense::Minimize, 0.0001);
+    run.primal(Lane::Adaptive, 1000.);
+    run.claim(Lane::Adaptive, solved_bound(999.89));
+    assert!(run.controller.snapshot().proof_target.is_none());
+    let trigger = run.claim(Lane::Adaptive, solved_bound(1000.));
+    let t = run.controller.snapshot().proof_target.clone().unwrap();
+    run.primal(Lane::Baseline, 999.95);
+    assert_eq!(
+        run.controller.claim(trigger).unwrap().disposition,
+        ClaimDisposition::Revoked
+    );
+    assert_eq!(run.controller.snapshot().proof_target, Some(t.clone()));
+    let running = issue(
+        &mut run,
+        Claim::Proof {
+            target: t.id,
+            evidence: evidence(),
+        },
+    );
+    run.primal(Lane::Baseline, 999.);
+    assert!(run.controller.snapshot().proof_target.is_none());
+    run.event(Event::ProofVerified {
+        goal: running,
+        result: Ok(rift_core::controller::ProofReceipt {
+            path: rift_core::controller::ProofPath::Kernel,
+            detail: "late".into(),
+        }),
+    });
+    assert!(run.controller.snapshot().effective.dual.is_none());
+    let stale = run.claim(
+        Lane::Adaptive,
+        Claim::Proof {
+            target: t.id,
+            evidence: evidence(),
+        },
+    );
+    assert_eq!(
+        run.controller.claim(stale).unwrap().disposition,
+        ClaimDisposition::Rejected
+    );
+    assert!(!run.controller.can_commit());
+}
+
+#[test]
+fn rounding_an_exact_threshold_to_the_primal_does_not_prove_optimality() {
+    let mut run = Run::new(ObjectiveSense::Minimize, 1e-20);
+    run.primal(Lane::Baseline, 1.);
+    run.claim(Lane::Adaptive, solved_bound(1.));
+    let target = run.controller.snapshot().proof_target.as_ref().unwrap().id;
+    run.claim(
+        Lane::Adaptive,
+        Claim::Proof {
+            target,
+            evidence: evidence(),
+        },
+    );
+    assert_eq!(
+        run.controller.snapshot().effective.gap.finite(),
+        Some(number(1e-20))
+    );
+    run.finish(TerminationReason::GapLimit);
+}
+
+#[test]
+fn crossing_tolerance_is_one_sided_and_never_overrides_strict_refutation() {
+    for (sense, sign) in [
+        (ObjectiveSense::Minimize, 1.),
+        (ObjectiveSense::Maximize, -1.),
+    ] {
+        for (p, over, too_far) in [(20., 1e-9, 1e-6), (1e12, 0.005, 0.02)] {
+            let mut run = Run::new(sense, 0.);
+            run.floating(Lane::Baseline, sign * p);
+            run.claim(Lane::Adaptive, solved_bound(sign * (p - over)));
+            assert!(
+                run.controller.snapshot().proof_target.is_none(),
+                "positive gap"
+            );
+            let bad = run.claim(Lane::Adaptive, solved_bound(sign * (p + too_far)));
+            assert_eq!(
+                run.controller.claim(bad).unwrap().disposition,
+                ClaimDisposition::Revoked
+            );
+            assert!(run.controller.snapshot().proof_target.is_none());
+            let good = run.claim(Lane::Adaptive, solved_bound(sign * (p + over)));
+            assert_eq!(
+                run.controller
+                    .snapshot()
+                    .proof_target
+                    .as_ref()
+                    .unwrap()
+                    .trigger,
+                good
+            );
+            assert_eq!(
+                run.controller.claim(good).unwrap().disposition,
+                ClaimDisposition::Accepted
+            );
+            assert!(!run.controller.can_commit());
+            let mut strict = Run::new(sense, 0.);
+            strict.primal(Lane::Baseline, sign * p);
+            strict.claim(Lane::Adaptive, solved_bound(sign * (p + over)));
+            assert!(strict.controller.snapshot().proof_target.is_none());
+        }
+    }
+}
+
+#[test]
+fn crossing_during_a_proof_preserves_the_threshold_and_selects_a_strict_optimum() {
+    for strict in [false, true] {
+        for (sense, sign) in [
+            (ObjectiveSense::Minimize, 1.),
+            (ObjectiveSense::Maximize, -1.),
+        ] {
+            let mut run = Run::new(sense, 0.);
+            let anchor = if strict {
+                run.primal(Lane::Baseline, sign * 4521.)
+            } else {
+                run.floating(Lane::Baseline, sign * 4521.)
+            };
+            run.claim(Lane::Adaptive, solved_bound(sign * 4521.));
+            let target = run.controller.snapshot().proof_target.as_ref().unwrap().id;
+            let proof = issue(
+                &mut run,
+                Claim::Proof {
+                    target,
+                    evidence: evidence(),
+                },
+            );
+            let other = run.floating(Lane::Baseline, sign * 4520.999999999948);
+            assert_eq!(
+                run.controller.snapshot().proof_target.as_ref().unwrap().id,
+                target
+            );
+            run.event(Event::ProofVerified {
+                goal: proof,
+                result: Ok(rift_core::controller::ProofReceipt {
+                    path: rift_core::controller::ProofPath::Kernel,
+                    detail: "verified".into(),
+                }),
+            });
+            let effective = run.controller.snapshot().effective;
+            assert_eq!(effective.gap, Gap::Finite(Finite::ZERO));
+            assert_eq!(effective.dual.unwrap().value, number(sign * 4521.));
+            assert!(!effective.corrected_dual);
+            assert_eq!(
+                effective.primal.unwrap().bound.claim_id,
+                if strict { anchor } else { other }
+            );
+            run.finish(TerminationReason::Optimal);
+        }
+    }
+}
+
+#[test]
+fn exact_checker_objective_survives_binary64_rounding() {
+    let mut run = Run::min();
+    let (_, mut event) = run.pending_primal(Lane::Baseline, 1.);
+    let Event::SolutionVerified {
+        result: VerificationResult::Accepted {
+            exact_objective, ..
+        },
+        ..
+    } = &mut event
+    else {
+        unreachable!()
+    };
+    *exact_objective = Some("99999999999999999999/100000000000000000000".into());
+    run.event(event);
+    run.claim(Lane::Adaptive, solved_bound(1.));
+    assert!(run.controller.snapshot().proof_target.is_none());
+    let text = "0.99999999999999999999";
+    run.claim(
+        Lane::Adaptive,
+        Claim::DualBound {
+            value: number(1.),
+            formal: Some(rift_core::claim::FormalBound {
+                decimal: text.into(),
+                optimal: false,
+            }),
+            evidence: None,
+        },
+    );
+    let t = run.controller.snapshot().proof_target.as_ref().unwrap();
+    let rift_core::controller::ProofKind::Bound(f) = &t.kind else {
+        panic!()
+    };
+    assert_eq!(f.decimal, text);
+}
+
+#[test]
+fn infeasibility_needs_a_proof_and_is_invalidated_by_a_witness() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, Claim::Infeasible { evidence: None });
+    assert!(run.controller.snapshot().proof_target.is_some());
+    assert!(!run.controller.can_commit());
+    run.primal(Lane::Baseline, 5.);
+    assert!(run.controller.snapshot().proof_target.is_none());
+    run.claim(Lane::Adaptive, Claim::Unbounded { evidence: None });
+    assert!(!run.controller.can_commit());
 }
 
 #[test]

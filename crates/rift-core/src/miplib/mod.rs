@@ -55,7 +55,18 @@ impl SolutionChecker {
         if !metadata.is_file() {
             return Err(decode_error("SOL input must be a regular file"));
         }
-        let quality = process::read_json(process::invoke(
+        #[derive(Deserialize)]
+        struct Evaluation {
+            #[serde(flatten)]
+            quality: SolutionQuality,
+            exact_objective: String,
+            strict: bool,
+        }
+        let Evaluation {
+            quality,
+            exact_objective,
+            strict,
+        } = process::read_json(process::invoke(
             Command::new(&self.executable)
                 .arg(&self.model)
                 .arg(solution)
@@ -64,12 +75,16 @@ impl SolutionChecker {
         )?)?;
         Ok(CheckedSolution {
             quality,
+            exact_objective,
+            strict,
             source: solution.to_owned(),
         })
     }
 }
 
 pub struct CheckedSolution {
+    pub exact_objective: String,
+    pub strict: bool,
     pub quality: SolutionQuality,
     source: PathBuf,
 }
@@ -133,8 +148,16 @@ pub struct VerifiedSolution {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum VerificationResult {
-    Accepted { solution: VerifiedSolution },
-    Rejected { error: VerificationError },
+    Accepted {
+        solution: VerifiedSolution,
+        #[serde(default)]
+        exact_objective: Option<String>,
+        #[serde(default)]
+        strict: bool,
+    },
+    Rejected {
+        error: VerificationError,
+    },
 }
 
 #[derive(Clone, Debug, Error, PartialEq, Serialize, Deserialize)]

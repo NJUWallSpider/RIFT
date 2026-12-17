@@ -115,5 +115,8 @@ adaptive()
 import subprocess
 records = json.loads(Path("snowy.json").read_text())
 Path("facts.json").write_text(json.dumps([{"fact_id": fid} for _, fid, _ in records]))
-Path("Solution.lean").write_text("import Generated\n")
-Path("bundle.json").write_bytes(subprocess.check_output([os.environ["RIFT_CP_BROKER"], "proof", "pack", "."]))
+Path("Solution.lean").write_text("import Goal\n")
+import sys
+sys.path.insert(0, os.environ["RIFT_TEST_PROOF_SRC"])
+import verify
+Path("bundle.json").write_text(json.dumps(verify.pack(Path("."))))

@@ -29,26 +29,54 @@ def main():
     if len(args) != 1 or args[0].startswith("-") or not args[0].endswith(".lean"):
         plain()
     path = Path(args[0]).resolve(strict=True)
-    home = Path(os.environ["RIFT_LEAN_LIB"]).parent
-    profile = json.loads((home / "profile.json").read_bytes())
     marker = path.parent / ".rift/goal.json"
-    if path.name == "Solution.lean" and marker.is_file():
-        goal = json.loads(marker.read_bytes())
-        os.environ["LEAN_PATH"] = goal["base"] + os.pathsep + os.environ["LEAN_PATH"]
     header = json.loads(subprocess.check_output(
         [lean, "--deps-json", *args], stderr=subprocess.DEVNULL))["imports"][0]
     if header["errors"] or header["result"]["isModule"]:
         plain()
     modules = [e["module"] for e in header["result"]["imports"]]
+    if path.name == "Solution.lean" and "Goal" in modules:
+        current = Path(os.environ["RIFT_GOAL"]).parent
+        if not current.is_symlink():
+            sys.exit("No active proof goal. Check rift status --json.")
+        target = int(os.readlink(current).removeprefix("issued-"))
+        base = current.resolve(strict=True)
+        deps = hashlib.sha256()
+        auxiliary = False
+        for name in ("Native.lean", "facts.json"):
+            source = path.parent / name
+            if source.is_file():
+                auxiliary = True
+                deps.update(name.encode() + hashlib.sha256(source.read_bytes()).digest())
+        goal = dict(model=os.environ["RIFT_MODEL_ID"], target=target, deps=deps.hexdigest())
+        if auxiliary:
+            previous = json.loads(marker.read_bytes()) if marker.exists() else {}
+            if all(previous.get(k) == v for k, v in goal.items()):
+                base = Path(previous["base"])
+            else:
+                cmd = [os.environ["RIFT_PROOF_CLIENT"], "proof", "verify", path.parent, "--draft"]
+                draft = subprocess.run(cmd, stdout=subprocess.PIPE)
+                if draft.returncode:
+                    sys.exit(draft.returncode)
+                result = json.loads(draft.stdout)
+                if target != result["target"]:
+                    sys.exit("Goal changed during compilation. Recheck Solution.lean.")
+                base = Path(result["base"])
+        goal["base"] = str(base)
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text(json.dumps(goal))
+        os.environ["LEAN_PATH"] = str(base) + os.pathsep + os.environ["LEAN_PATH"]
+    home = Path(os.environ["RIFT_LEAN_LIB"]).parent
+    profile = json.loads((home / "profile.json").read_bytes())
     cursor = None
     if modules == ["Init", "Init"]:
         args.insert(0, f"--setup={home}/imports/setup.json")
         if not profile["header"] or not snapshot_stamp(home / "imports/header"):
             plain()
         extra = [f"--incr-load={home}/imports/header"]
-    elif (profile["incremental"] and "Generated" in modules and marker.is_file()
+    elif (profile["incremental"] and "Goal" in modules and marker.is_file()
           and path.name == "Solution.lean"
-          and all(m in ("Generated", "Init") or m.startswith("Mathlib.") for m in modules)):
+          and all(m in ("Goal", "Init") or m.startswith("Mathlib.") for m in modules)):
         key = hashlib.sha256(json.dumps([str(home), goal, header, os.environ["LEAN_PATH"]],
                                         sort_keys=True).encode()).hexdigest()
         editor = marker.parent

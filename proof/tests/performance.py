@@ -52,8 +52,9 @@ with tempfile.TemporaryDirectory() as tmp:
         for file in here.glob(ext):
             shutil.copyfile(file, frozen / file.name)
     here = frozen
-    bundle = json.loads(subprocess.check_output(
-        ["python3", "-I", "-S", here / "verify.py", "pack", folder]))
+    sys.path.insert(0, str(here))
+    import verify
+    bundle = verify.pack(folder)
     path = Path(tmp) / "proof.json"
     for trial in range(2):
         if trial:

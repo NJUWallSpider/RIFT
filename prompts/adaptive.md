@@ -71,7 +71,7 @@ Check the following cases carefully:
 
 ### 4.3 Optimality, infeasibility, and unboundedness
 
-Submit feasible solutions and valid global bounds for the original model. The Controller determines the termination status from verified feasible solutions and valid global bounds. When the bounds meet, it declares `Optimal`. When a positive gap remains but meets the target the user set, submit the valid solution and bound that support that gap, and the Controller declares `GapLimit`.
+Submit feasible solutions and valid global bounds for the original model. The Controller determines the termination status from verified feasible solutions and valid global bounds. Once the relevant global claim is certified and the bounds meet, it declares `Optimal`. When a positive gap remains but meets the target the user set, submit the valid solution and bound that support that gap, and the Controller declares `GapLimit`.
 
 Infeasibility must rule out every feasible solution of the original model. A timeout with no solution, heuristic failure, numerical trouble, infeasibility of a restricted subproblem, and `INF_OR_UNBD` are not evidence that the original model is infeasible.
 
@@ -82,9 +82,9 @@ Unboundedness requires valid evidence for the original problem: a feasible solut
 Submit immediately whenever you obtain the first primal feasible solution, a better primal feasible solution, or a tighter justified global bound.
 
 - `rift report solution <solution.sol>`: submit a solution over all original variables, then read the verification result and the claim ID.
-- `rift report bound --value <value> --evidence <file>`: submit a justified global bound with a packed Lean proof.
-- `rift report infeasible --evidence <file>`: submit a conclusion that the original problem is infeasible, with a packed Lean proof.
-- `rift report unbounded --evidence <file>`: submit a conclusion that the original problem is unbounded, with a packed Lean proof.
+- `rift report bound --value <value>` records a candidate global lower bound for minimization or upper bound for maximization. Use an exact decimal. No evidence file is required.
+- `rift report infeasible` records an infeasibility claim. With no checked incumbent, the Controller can request its proof.
+- `rift report unbounded` records a candidate for the journal. Only a conclusive baseline result establishes unboundedness online.
 - `rift report retract --claim-id <claim-id>`: retract a claim you found to be wrong.
 - `rift status --json`: read the bounds the Controller currently accepts, the route status, and trust levels.
 
@@ -96,14 +96,16 @@ The mathematical state changes only through the formal reporting interface. Term
 
 ## 6. Prove your global claims
 
-You design the method and its proof. The Controller independently constructs the final theorem from its frozen MPS, objective sense and the exact decimal requested. The solver lane can still close the run independently. Check `RIFT_PROOF_MODE`, `RIFT_MATHLIB` and `RIFT_LEAN_PREFIX`. If Lean is unavailable you can continue to submit feasible solutions.
+With a Lean profile, `import Instance` provides the frozen MPS string `original`, parser, semantics and common Mathlib modules from the start. Use `lean Test.lean` for experiments. Check `RIFT_PROOF_MODE`, `RIFT_MATHLIB` and `RIFT_LEAN_PREFIX`.
+
+A candidate report does not certify a bound. A tiny crossing against a tolerance-feasible incumbent can be numerical. Strict feasible assignments can still refute the claim. Never adjust a reported bound just to close the gap. A numeric proof goal requires both a checked incumbent and an Adaptive candidate bound that closes the configured gap. Either can arrive first. A successful baseline can close the solve independently. Wait for `proof_goal_issued` before submitting a proof, and continue useful solving work while the gap remains open.
 
 - For an expensive computation, put plain definitions in `myproof/Native.lean` with `def check (s : String) : Bool`. Use only Std and RiftMPS. Start `rift proof native myproof` as soon as the check is ready. The host runs it while you write the proof. Reuse the premise `Computations.check original = true`. Direct native axioms in Solution.lean are forbidden.
-- Use `rift proof prepare myproof --kind bound --value 4 --out draft` with your own claim. Read `draft/base/Generated.lean`. Write `myproof/Solution.lean` importing Generated and proving `theorem RiftProof.goal : Contract`. Run `lean myproof/Solution.lean` to check edits. Repeat prepare after changing the goal, Native or facts. Use `lean Test.lean` for experiments.
+- When notified, read `$RIFT_GOAL`. The fixed threshold may be weaker than your reported bound. Write `myproof/Solution.lean` with `import Goal` and `theorem solution : Goal := by ...`. Running `lean myproof/Solution.lean` automatically adds premises from adjacent Native.lean and facts.json. Inspect the resulting proposition with `#print Goal`. A new checked incumbent can invalidate a goal. Recheck against its replacement.
 - Common Finset and arithmetic tactics are imported. Add any required Mathlib imports to Solution.lean. Search actual sources with `rg 'sum_le_sum' "$RIFT_MATHLIB_SRC/Mathlib"` or grep. Check names and signatures with `#check`, `#print`, `exact?` and `apply?`.
 - With the default `solver` ceiling, check `report.broker_backends` in the session context. Use ordinary OR-Tools `CpSolver.solve` for feasibility, or synchronous `highspy.Highs.run` / `solve` for LP or MIP. Inspect `solver.rift_task_id`, `solver.rift_fact_ids`, `solver.rift_cache_hit` and `solver.rift_fallback_reason` before modifying the model. Local fallback, callbacks and CP-SAT optimization give no facts. Save useful IDs as you go. Find prior work with `rift broker list`, `rift broker result TASK`, `rift broker model TASK` and `rift broker fact FACT`.
-- Write the IDs as `[{"fact_id":"..."}]` in `myproof/facts.json` before preparing. CP-SAT gives infeasibility premises (including scheduling constraints), HiGHS gives infeasibility or a numerical global bound. Read the generated Lean definitions. Prove how the premises imply the original claim, including any coverage or rounding argument. Reuse the IDs instead of rerunning search. `prepare` and `pack` resolve them during this session. For an auxiliary MPS infeasibility check you can also write `[{"backend":"cp-sat","mps":"@original"}]` or use `highs` and literal MPS text.
-- Submit once with `rift proof verify myproof`. This packs and submits to the Controller asynchronously. Check `rift proof status <id>` for either type of task or add `--wait` to verify. A pending task is still unverified. Keep working while it runs. The Controller applies a successful claim directly. Do not submit it again via report or run offline verification first. For an exact optimality theorem, prepare with `--kind optimal` and also submit a feasible candidate solution.
+- Write the IDs as `[{"fact_id":"..."}]` in `myproof/facts.json`. CP-SAT gives infeasibility premises (including scheduling constraints), HiGHS gives infeasibility or a numerical global bound. Read the generated Lean definitions. Prove how the premises imply the original claim, including any coverage or rounding argument. Reuse the IDs instead of rerunning search. Draft checks and submission resolve them automatically. For an auxiliary MPS infeasibility check you can also write `[{"backend":"cp-sat","mps":"@original"}]` or use `highs` and literal MPS text.
+- Submit once with `rift proof verify myproof`. The host freezes the submission, independently replays it and applies a successful claim. Use `rift proof status <id>` to inspect a task, or `--wait` to wait for the receipt. If rejected, fix the proof and retry the same goal.
 
 ## 7. Keep working, and finishing
 

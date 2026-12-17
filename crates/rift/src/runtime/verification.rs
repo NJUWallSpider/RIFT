@@ -83,7 +83,7 @@ impl Verifier {
             })
             .await;
             let result = match result {
-                Ok(Ok(solution)) => VerificationResult::Accepted { solution },
+                Ok(Ok(result)) => result,
                 Ok(Err(error)) => VerificationResult::Rejected { error },
                 Err(error) => VerificationResult::Rejected {
                     error: VerificationError::Decode {
@@ -108,7 +108,7 @@ fn verify_artifact(
     artifacts: &ArtifactStore,
     artifact: ArtifactId,
     mut interrupted: impl FnMut() -> bool,
-) -> Result<VerifiedSolution, VerificationError> {
+) -> Result<VerificationResult, VerificationError> {
     let checked = checker.check(
         &artifacts.path(ArtifactKind::Solution, artifact),
         &mut interrupted,
@@ -124,9 +124,13 @@ fn verify_artifact(
                 }
             }
         })?;
-    Ok(VerifiedSolution {
-        model_id,
-        artifact_id,
-        quality: checked.quality,
+    Ok(VerificationResult::Accepted {
+        exact_objective: Some(checked.exact_objective),
+        strict: checked.strict,
+        solution: VerifiedSolution {
+            model_id,
+            artifact_id,
+            quality: checked.quality,
+        },
     })
 }

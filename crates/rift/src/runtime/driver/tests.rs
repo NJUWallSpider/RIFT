@@ -270,6 +270,7 @@ async fn online_proof_tasks_and_controller() -> Result<()> {
     )?;
     let mut listener = ReportSocket::bind()?;
     let endpoint = listener.path().to_owned();
+    session.instance().await?;
     listener.proof = Some(session.clone());
     let mut verifier = Verifier::new(model.clone(), artifacts.clone(), cancel.clone(), 1);
     verifier.proof = Some(session.clone());
@@ -310,6 +311,14 @@ async fn online_proof_tasks_and_controller() -> Result<()> {
             .env("RIFT_MPS", path)
             .env("RIFT_MODEL_ID", model.id.to_string())
             .env("RIFT_PROOF_CLIENT", &exe)
+            .env(
+                "RIFT_GOAL",
+                temp.path().join("proof/targets/current/Goal.lean"),
+            )
+            .env(
+                "RIFT_INSTANCE",
+                temp.path().join("proof/targets/instance/Instance.lean"),
+            )
             .env("RIFT_REPORT_SOCKET", endpoint)
             .arg("-I")
             .arg(root.join("proof/tests/online.py"));
