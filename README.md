@@ -11,6 +11,8 @@
 
 ## What is RIFT?
 
+Default `rift setup` requires Git, Python 3.10+ and elan to install Lean 4.36.0 and full Mathlib. Use `rift setup --no-lean` for a solver-only installation.
+
 This branch adds [independent Lean replay](proof/README.md) for the Adaptive lane. Run `rift proof --help` to prepare or verify a proof. The baseline still works without Lean. The historical benchmarks below predate this change.
 
 RIFT solves linear and mixed-integer programs in MPS format by running a native solver alongside a Codex agent that writes and executes instance-specific solution methods during the solve.

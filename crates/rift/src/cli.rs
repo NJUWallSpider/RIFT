@@ -24,6 +24,9 @@ pub enum Command {
     Solve(Box<SolveArgs>),
     /// Download and verify RIFT's pinned runtime dependencies.
     Setup {
+        /// Skip the Lean toolchain, full Mathlib and proof accelerators.
+        #[arg(long)]
+        no_lean: bool,
         /// Install optional SCIP or check a locally installed Gurobi or COPT.
         #[arg(
             long = "with",
@@ -55,6 +58,11 @@ pub enum Command {
         /// Approve downloading the pinned checker dependency if missing.
         #[arg(short, long)]
         yes: bool,
+    },
+    #[command(hide = true)]
+    ProofIpc {
+        header: String,
+        body: Option<PathBuf>,
     },
     /// Prepare, pack or independently verify a Lean proof. Use "rift proof verify --help".
     #[command(disable_help_flag = true)]

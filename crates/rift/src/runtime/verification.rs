@@ -13,6 +13,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Verifier {
+    pub(super) proof: Option<Arc<crate::proof::session::Session>>,
     pub(super) broker: Option<Arc<crate::broker::Broker>>,
     model: Arc<PreparedModel>,
     artifacts: Arc<ArtifactStore>,
@@ -30,6 +31,7 @@ impl Verifier {
         concurrency: usize,
     ) -> Self {
         Self {
+            proof: None,
             broker: None,
             model,
             artifacts,
@@ -45,6 +47,7 @@ impl Verifier {
     pub(super) fn start_proof(&mut self, goal: rift_core::controller::ProofGoal, sink: EventSink) {
         let model = Arc::clone(&self.model);
         let broker = self.broker.clone();
+        let session = self.proof.clone();
         let proof = self.artifacts.path(ArtifactKind::Evidence, goal.evidence);
         let cancel = self.cancel.clone();
         let gate = Arc::clone(&self.proof_worker);
@@ -54,7 +57,7 @@ impl Verifier {
                 _ = cancel.cancelled() => return,
             };
             let result = tokio::select! {
-                res = crate::proof::verify(&goal, &model, &proof, sink.clock.remaining(), broker.as_deref()) =>
+                res = crate::proof::verify(&goal, &model, &proof, sink.clock.remaining(), broker.as_deref(),session.as_deref()) =>
                     res.map_err(|e| format!("Lean verification failed: {e:#}")),
                 _ = cancel.cancelled() => return,
             };

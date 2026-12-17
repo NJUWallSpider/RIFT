@@ -30,6 +30,7 @@ pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 pub(crate) const CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub struct ReportSocket {
+    pub proof: Option<Arc<crate::proof::session::Session>>,
     pub broker: Option<Arc<crate::broker::Broker>>,
     listener: UnixListener,
     path: PathBuf,
@@ -45,6 +46,7 @@ impl ReportSocket {
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         Ok(Self {
+            proof: None,
             broker: None,
             listener,
             path,
@@ -84,12 +86,13 @@ impl ReportSocket {
                     if can_connect {
                         let artifacts = Arc::clone(&artifacts);
                         let broker = self.broker.clone();
+                        let proof = self.proof.clone();
                         let sink = sink.clone();
                         let snapshots = snapshots.clone();
                         connections.spawn(async move {
                             let result = tokio::time::timeout(
                                 CONNECTION_TIMEOUT,
-                                handle(socket, model, artifacts, sink, snapshots, broker),
+                                handle(socket, model, artifacts, sink, snapshots, broker, proof),
                             ).await;
                             if let Ok(Err(error)) = result {
                                 eprintln!("report socket: {error:#}");
@@ -116,6 +119,7 @@ async fn handle(
     sink: EventSink,
     snapshots: watch::Receiver<SolveSnapshot>,
     broker: Option<Arc<crate::broker::Broker>>,
+    proof: Option<Arc<crate::proof::session::Session>>,
 ) -> Result<()> {
     let Some(request) = framing::read::<ReportRequest>(&mut socket).await? else {
         return Ok(());
@@ -126,6 +130,17 @@ async fn handle(
     );
     if request.model_id != model || request.protocol_version != PROTOCOL_VERSION {
         bail!("report model ID or protocol version does not match this session");
+    }
+    if let ReportOperation::Proof { command } = request.operation {
+        let response = async {
+            proof
+                .context("proof session unavailable")?
+                .handle(command, &mut socket, &artifacts, sink)
+                .await
+        }
+        .await
+        .unwrap_or_else(|e| serde_json::json!({"error":format!("{e:#}")}));
+        return Ok(framing::write(&mut socket, &response).await?);
     }
     if let ReportOperation::Broker { command } = request.operation {
         let response = async {
@@ -200,7 +215,9 @@ async fn read_claim(
             evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
-        ReportOperation::Status | ReportOperation::Broker { .. } => unreachable!(),
+        ReportOperation::Status
+        | ReportOperation::Broker { .. }
+        | ReportOperation::Proof { .. } => unreachable!(),
     })
 }
 

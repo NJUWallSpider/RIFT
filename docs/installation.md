@@ -9,6 +9,8 @@ Release archives target Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 
 
 Get the archive and `SHA256SUMS` from the same [GitHub release](https://github.com/NJUWallSpider/RIFT/releases). To try a development build, download the matching artifact from a successful [Native build and tests run](https://github.com/NJUWallSpider/RIFT/actions/workflows/native.yml), then extract the outer ZIP to get the archive. You can also [build from source](#build-from-source).
 
+Default `rift setup` also prepares Lean 4.36.0 and full Mathlib with Git, Python 3.10+ and elan. Use `rift setup --no-lean` to skip the proof tools. See [Lean setup](../proof/README.md).
+
 ## Install the CLI
 
 In the directory containing the release archive, set `rift_target` to your target from the table. If you downloaded `SHA256SUMS`, check that your archive matches before extracting it.

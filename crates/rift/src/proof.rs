@@ -1,4 +1,6 @@
 //! The controller and the standalone replay command share this embedded verifier.
+pub mod profile;
+pub mod session;
 use crate::{runtime::process::capture, session::PreparedModel};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
@@ -16,6 +18,12 @@ fn install(dir: &Path) -> Result<()> {
     }
     embed!(
         "verify.py",
+        "setup.py",
+        "lean-toolchain",
+        "lakefile.toml",
+        "lake-manifest.json",
+        "InspectMPS.lean",
+        "RiftPrelude.lean",
         "broker.py",
         "facts.py",
         "RiftCP.lean",
@@ -32,7 +40,16 @@ fn command(dir: &Path) -> Result<Command> {
     install(dir)?;
     let mut cmd = Command::new("python3");
     cmd.args(["-I", "-S"]).arg(dir.join("verify.py"));
-    cmd.env_remove("RIFT_FACT_CACHE")
+    if let Some(s) = profile::load() {
+        cmd.env("RIFT_LEAN_PREFIX", s.prefix)
+            .env("RIFT_MATHLIB", s.mathlib);
+        if let Some(lib) = s.lib {
+            cmd.env("RIFT_LEAN_LIB", lib);
+        }
+    }
+    cmd.env_remove("RIFT_HOST_STAGE")
+        .env_remove("RIFT_PROOF_CACHE")
+        .env_remove("RIFT_FACT_CACHE")
         .env_remove("RIFT_SOLVER_SITE")
         .env_remove("RIFT_BROKER_ALLOWED");
     Ok(cmd)
@@ -50,6 +67,7 @@ pub async fn verify(
     proof: &Path,
     remaining: Duration,
     broker: Option<&crate::broker::Broker>,
+    session: Option<&session::Session>,
 ) -> Result<ProofReceipt> {
     ensure!(
         model.id == goal.model && model.sense == goal.sense,
@@ -70,10 +88,17 @@ pub async fn verify(
         ObjectiveSense::Maximize => "max",
     };
     let mode = crate::broker::mode();
+    let _permit = if let Some(session) = session {
+        session.configure(&mut cmd);
+        session.formal_permit().await?
+    } else {
+        None
+    };
     if let Some(broker) = broker {
         broker.configure_replay(&mut cmd);
     }
     cmd.arg("verify")
+        .arg("--offline")
         .arg(proof)
         .arg("--model")
         .arg(model.checker.model_path())

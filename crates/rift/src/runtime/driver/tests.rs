@@ -229,3 +229,124 @@ async fn controller_closes_after_independent_lean_replay() -> Result<()> {
     run.journal.finish().await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires built debug rift, prepared Lean profile and real proof sandbox"]
+async fn online_proof_tasks_and_controller() -> Result<()> {
+    use std::{fs, path::Path};
+    use tokio::process::Command;
+    let temp = tempfile::tempdir()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join("examples/first.mps").canonicalize()?;
+    let model = Arc::new(PreparedModel {
+        id: ModelId::of(&fs::read(&path)?),
+        name: "first".into(),
+        sense: ObjectiveSense::Minimize,
+        checker: SolutionChecker::new(&path)?,
+    });
+    let controller = Controller::new(
+        SessionId(uuid::Uuid::new_v4()),
+        ControllerConfig {
+            model_id: model.id,
+            objective_sense: model.sense,
+            relative_gap_limit: Finite::ZERO,
+            time_limit_ms: 600_000,
+        },
+    )?;
+    let (snapshots, view) = watch::channel(controller.snapshot().clone());
+    let (feedback, _) = watch::channel(None);
+    let clock = Clock::start(Duration::from_secs(600));
+    let (sink, mut inbox) = EventSink::channel(clock, 8);
+    let cancel = CancellationToken::new();
+    let artifacts = Arc::new(ArtifactStore::new(temp.path())?);
+    let session = crate::proof::session::Session::new(
+        temp.path().join("proof"),
+        model.clone(),
+        2,
+        clock,
+        cancel.child_token(),
+        crate::runtime::resources::Resources::prepare(SessionId(uuid::Uuid::new_v4()), 2),
+        vec![],
+    )?;
+    let mut listener = ReportSocket::bind()?;
+    let endpoint = listener.path().to_owned();
+    listener.proof = Some(session.clone());
+    let mut verifier = Verifier::new(model.clone(), artifacts.clone(), cancel.clone(), 1);
+    verifier.proof = Some(session.clone());
+    let mut run = Running::new(
+        controller,
+        Journal::start(temp.path().join("events"), Format::Json)?,
+        sink.clone(),
+        snapshots,
+        feedback,
+        None,
+        verifier,
+    );
+    run.apply(Event::SessionStarted, 0, None).await?;
+    run.apply(
+        Event::LaneStarted {
+            lane: Lane::Adaptive,
+        },
+        0,
+        None,
+    )
+    .await?;
+    #[cfg(target_os = "linux")]
+    let mailbox = temp.path().join("mailbox");
+    #[cfg(target_os = "linux")]
+    let relay = tokio::spawn(
+        crate::ipc_relay::Relay::create(mailbox.clone(), endpoint.clone())?.serve(cancel.clone()),
+    );
+    let socket = tokio::spawn(listener.serve(model.id, artifacts, sink, view, cancel.clone()));
+    let exe = std::env::current_exe()?
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("rift");
+    let worker = async {
+        let mut cmd = Command::new("python3");
+        cmd.current_dir(temp.path())
+            .env("RIFT_MPS", path)
+            .env("RIFT_MODEL_ID", model.id.to_string())
+            .env("RIFT_PROOF_CLIENT", &exe)
+            .env("RIFT_REPORT_SOCKET", endpoint)
+            .arg("-I")
+            .arg(root.join("proof/tests/online.py"));
+        if let Some(profile) = crate::proof::profile::load()
+            && let Some(lib) = profile.lib
+        {
+            cmd.env("RIFT_LEAN_LIB", lib)
+                .env("RIFT_LEAN_PREFIX", profile.prefix)
+                .env("RIFT_MATHLIB", profile.mathlib);
+        }
+        #[cfg(target_os = "linux")]
+        cmd.env("RIFT_REPORT_MAILBOX", mailbox);
+        cmd.status().await
+    };
+    tokio::pin!(worker);
+    let result = loop {
+        tokio::select! {
+            arrival=inbox.recv()=>run.arrived(arrival.context("closed")?).await?,
+            status=&mut worker=>break status?,
+        }
+    };
+    cancel.cancel();
+    session.shutdown().await;
+    socket.await?;
+    #[cfg(target_os = "linux")]
+    relay.await?;
+    anyhow::ensure!(result.success(), "proof command integration failed");
+    assert_eq!(
+        run.controller
+            .snapshot()
+            .effective
+            .dual
+            .unwrap()
+            .value
+            .get(),
+        4.0
+    );
+    run.journal.finish().await?;
+    Ok(())
+}

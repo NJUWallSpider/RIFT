@@ -1,5 +1,9 @@
 """Build a frozen Lean challenge, then compare the submitted proof in isolation."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
+import time
 import ctypes
 import decimal
 import gzip
@@ -79,6 +83,31 @@ def pack(folder):
     return bundle
 
 
+def parallel_ok():
+    if sys.platform == "linux":
+        try:
+            available = next(line for line in Path("/proc/meminfo").read_text().splitlines()
+                             if line.startswith("MemAvailable:"))
+            if int(available.split()[1]) < 4 * 1024 * 1024:
+                return False
+            limit = Path("/sys/fs/cgroup/memory.max")
+            if limit.is_file() and (n := limit.read_text().strip()).isdigit() and int(n) < 4 << 30:
+                return False
+        except (OSError, StopIteration, ValueError):
+            return False
+    return (os.cpu_count() or 1) >= 2
+
+
+def ms(start):
+    return round((time.monotonic() - start) * 1000)
+
+
+def prelude():
+    return bool(os.getenv("RIFT_LEAN_LIB")) or any(
+        (Path(p) / "Mathlib/Tactic/Ring.olean").is_file()
+        for p in os.getenv("RIFT_MATHLIB", "").split(os.pathsep) if p)
+
+
 def generate(base, source, args, bundle):
     require(isinstance(bundle, dict) and set(bundle) <= {"solution", "native", "facts"},
             "expected a RIFT proof bundle")
@@ -86,8 +115,8 @@ def generate(base, source, args, bundle):
     facts = bundle.get("facts", [])
     require(isinstance(facts, list) and len(facts) <= 64, "invalid facts list")
     (base / "original.mps").write_bytes(source)
-    imports = ["import RiftModel"]
-    defs = ['def original : String := include_str "original.mps"']
+    imports = ["import RiftPrelude" if prelude() else "import RiftModel", "import RiftInput"]
+    defs = []
     premises = []
     if "native" in bundle:
         require(args.mode in ("native", "solver"), "native path disabled")
@@ -132,12 +161,7 @@ def generate(base, source, args, bundle):
     premises.append(f"Rift.onInput original (fun m => m.maximize = {sense} ∧ {goal})")
     contract = "def Contract : Prop :=\n  " + " →\n  ".join(premises)
     (base / "Generated.lean").write_text("\n".join(imports + defs + [contract]) + "\n")
-    gate = ""
-    if "native" in bundle:
-        conclusion = " → ".join(premises[1:])
-        gate = (f"theorem RiftProof.discharge (p : Contract) : {conclusion} :=\n"
-                "  p (by native_decide)\n")
-    (base / "Challenge.lean").write_text("import Generated\n" + gate +
+    (base / "Challenge.lean").write_text("import Generated\n" +
                                         f"theorem {TARGET} : Contract := by sorry\n")
     return facts
 
@@ -171,12 +195,28 @@ class Replay:
         require(deps, "RIFT_MATHLIB contains no Lean libraries")
         version = subprocess.check_output([self.prefix / "bin/lean", "--version"], text=True)
         require(version.startswith("Lean (version 4.36.0,"), "expected Lean 4.36.0")
+        self.lib = Path(os.environ["RIFT_LEAN_LIB"]).resolve() if os.getenv("RIFT_LEAN_LIB") else None
+        self.native_bin = self.lib.parent / "native" if self.lib else None
+        if self.lib:
+            deps.insert(0, self.lib)
         self.mounts = [self.prefix, *deps]
+        self.cache = Path(os.environ.get("RIFT_PROOF_CACHE", self.root / "cache"))
+        self.jobs = max(1, min(2, int(os.getenv("RIFT_PROOF_THREADS", "2"))))
+        self.stats = {}
+        self.draft = False
+        binaries = [self.prefix / "bin/lean"]
+        if self.native_bin:
+            binaries.extend([self.prefix / "bin/leanc", self.native_bin / "libRift.a"])
+        self.environment = store.digest([version, list(map(str, self.mounts)), sys.platform,
+            [(p.stat().st_size, p.stat().st_mtime_ns) for p in binaries],
+            *[hashlib.sha256((HERE / f).read_bytes()).hexdigest() for f in
+              ("NativeGate.lean", "RiftMPS.lean", "verify.py")]])
+
         self.env = {"PATH": str(self.prefix / "bin") + ":/usr/bin:/bin", "HOME": "/tmp",
                     "LEAN_SYSROOT": str(self.prefix),
                     "LEAN_PATH": ":".join(map(str, [self.base, *deps])), "LANG": "C.UTF-8"}
 
-    def run(self, cmd, cwd, readonly=(), write=False, output=None):
+    def run(self, cmd, cwd, readonly=(), write=False, output=None, expected=0):
         env = self.env.copy()
         mounts = list(dict.fromkeys([*self.mounts, *readonly, cwd]))
         if cwd == self.work:
@@ -184,7 +224,7 @@ class Replay:
         with tempfile.TemporaryFile() as filt, tempfile.TemporaryFile() as log:
             if sys.platform == "linux":
                 net_filter(filt)
-                outer = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-user",
+                outer = [shutil.which("bwrap") or "/usr/bin/bwrap", "--die-with-parent", "--unshare-user",
                          "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session",
                          "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
                 for p in [Path("/usr"), Path("/bin"), Path("/lib"), Path("/lib64"), Path("/etc/alternatives/which"), *mounts]:
@@ -211,28 +251,134 @@ class Replay:
                 raise ValueError("no independent proof sandbox for this platform")
             status = subprocess.run([*outer, *cmd], env=env, cwd=cwd, stdin=filt,
                                     stdout=output or log, stderr=log, timeout=600)
-            if status.returncode:
+            if status.returncode != expected:
                 log.seek(max(0, log.tell() - 3000))
                 raise ValueError(f"{cmd[0]} failed ({status.returncode}): " + log.read().decode(errors="replace"))
 
-    def build(self, bundle, draft=False):
-        modules = ["RiftMPS", "RiftModel"]
-        if any(f.get("backend") == "cp-sat" and "fact_id" in f for f in bundle.get("facts", [])):
-            modules.append("RiftCP")
+    @contextmanager
+    def stage(self, key):
+        """One producer per immutable cache entry, including across processes."""
+        entry = self.cache / key
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        with (entry.parent / (entry.name + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if entry.is_dir():
+                yield entry, True
+                return
+            with tempfile.TemporaryDirectory(dir=self.cache) as temp:
+                staging = Path(temp)
+                yield staging, False
+                staging.rename(entry)
+
+    def modules(self, key, names):
+        with self.stage(key) as (folder, hit):
+            for name in names:
+                source = self.base / (name + ".lean")
+                if not source.exists():
+                    shutil.copyfile(HERE / source.name, source)
+                outputs = [name + ".olean"]
+                cmd = ["lean", "-j" + str(self.jobs), "-o", outputs[0]]
+                if name == "Computations" and self.native_bin:
+                    outputs.append(name + ".c")
+                    cmd.extend(["-c", outputs[1]])
+                if not hit:
+                    cmd.append(source)
+                    if self.draft:
+                        subprocess.run(cmd, cwd=self.base, env=self.env, check=True)
+                    else:
+                        self.run(cmd, self.base, write=True)
+                for f in outputs:
+                    if hit:
+                        shutil.copyfile(folder / f, self.base / f)
+                    else:
+                        shutil.copyfile(self.base / f, folder / f)
+        return hit
+
+    def input(self, source=None):
+        original = self.base / "original.mps"
+        if source is not None:
+            original.write_bytes(source)
+        else:
+            source = original.read_bytes()
+        self.model = hashlib.sha256(source).hexdigest()
+        (self.base / "RiftInput.lean").write_text('def original : String := include_str "original.mps"\n')
+        self.stats["input_hit"] = self.modules("input/" + self.model, ["RiftInput"])
+
+    def build(self, bundle, draft=False, native_only=False):
+        self.draft = draft
+        start = time.monotonic()
+        self.input()
+        common = ["RiftMPS", "NativeGate", "RiftCP", "RiftModel"]
+        if prelude():
+            common.append("RiftPrelude")
+        if self.lib:
+            for name in common:
+                shutil.copyfile(HERE / (name + ".lean"), self.base / (name + ".lean"))
+        else:
+            self.modules("common", common)
         if "native" in bundle:
-            modules.extend(["NativeGate", "Computations"])
-        modules.append("Generated")
-        if not draft:
-            modules.append("Challenge")
-        for m in modules:
-            path = self.base / f"{m}.lean"
-            if not path.exists():
-                shutil.copyfile(HERE / path.name, path)
-            cmd = ["lean", "-j2", "-o", m + ".olean", path]
-            if draft:
-                subprocess.run(cmd, cwd=self.base, env=self.env, check=True)
+            self.native_id = store.digest([self.model, bundle["native"], self.environment,
+                                           "leanc-O3" if self.native_bin else "native_decide"])
+            self.stats["definitions_hit"] = self.modules(
+                "native/" + self.native_id + "/modules", ["Computations"])
+        if native_only:
+            return
+        self.target = store.digest([self.model, self.environment, bundle.get("native"),
+                                    bundle.get("facts", []), (self.base / "Generated.lean").read_text()])
+        with self.stage("targets/" + self.target) as (folder, hit):
+            if hit:
+                shutil.copyfile(folder / "Generated.olean", self.base / "Generated.olean")
             else:
-                self.run(cmd, self.base, write=True)
+                self.modules("generated/" + self.target, ["Generated"])
+                # The only session directory mounted read-only for Adaptive.
+                for f in self.base.iterdir():
+                    if f.suffix in (".lean", ".olean", ".mps") and f.name != "Challenge.lean":
+                        shutil.copyfile(f, folder / f.name)
+        self.stats.update(target_hit=hit, target_id=self.target, prepare_ms=ms(start))
+
+    def challenge(self):
+        start = time.monotonic()
+        with self.stage("challenges/" + self.target) as (folder, hit):
+            if not hit:
+                self.run(["lean", "-j1", "-o", "Challenge.olean", "Challenge.lean"], self.base, write=True)
+                with (folder / "export").open("wb") as f:
+                    self.run(["leanexport", "Challenge", "--", TARGET, *ROOTS], self.base, output=f)
+            shutil.copyfile(folder / "export", self.out / "Challenge")
+        self.stats.update(challenge_hit=hit, challenge_ms=ms(start))
+
+    def native(self):
+        start = time.monotonic()
+        with self.stage("native/" + self.native_id + "/result") as (folder, hit):
+            receipt = folder / "receipt.json"
+            if not hit:
+                # No Solution module or agent-built artifact is visible in this tree.
+                work = self.root / "decision"
+                work.mkdir()
+                if self.native_bin:
+                    (work / "Decision.lean").write_text(
+                        'import Computations\n'
+                        'def main : IO UInt32 := do\n'
+                        '  let text ← IO.FS.readFile "original.mps"\n'
+                        '  return if Computations.check text then 42 else 43\n')
+                    shutil.copyfile(self.base / "original.mps", work / "original.mps")
+                    self.run(["lean", "-j1", "-c", "Decision.c", "Decision.lean"], work, [self.base], True)
+                    self.run(["leanc", "-O3", "-o", "decision", "Decision.c", self.base / "Computations.c",
+                              self.native_bin / "libRift.a"], work, [self.base, self.native_bin], True)
+                    compiled = ms(start)
+                    self.run([work / "decision"], work, expected=42)
+                else:
+                    (work / "Decision.lean").write_text(
+                        "import Computations\nimport RiftInput\n"
+                        "example : Computations.check original = true := by native_decide\n")
+                    compiled = 0
+                    self.run(["lean", "-j1", "Decision.lean"], work, [self.base])
+                result = dict(id=self.native_id, engine="leanc-O3" if self.native_bin else "native_decide",
+                              compile_ms=compiled, execute_ms=ms(start)-compiled)
+                receipt.write_bytes(store.encode(result))
+            result = json.loads(receipt.read_bytes())
+        if hit:
+            result.update(compile_ms=0, execute_ms=0)
+        return dict(**result, cache_hit=hit, elapsed_ms=ms(start))
 
     def broker(self, facts):
         if not facts:
@@ -262,8 +408,11 @@ class Replay:
                         export.write(store.encode(fact))
                     else:
                         path = self.base / f"fact{i}.mps"
-                        shutil.copyfile(HERE / "Export.lean", self.base / "Export.lean")
-                        self.run(["lean", "--run", "Export.lean", path], self.base, output=export)
+                        if self.native_bin:
+                            self.run([self.native_bin / "Export", path], self.base, [self.native_bin], output=export)
+                        else:
+                            shutil.copyfile(HERE / "Export.lean", self.base / "Export.lean")
+                            self.run(["lean", "--run", "Export.lean", path], self.base, output=export)
                     export.seek(0)
                     env = {"PATH": "/usr/bin:/bin"}
                     if cache:
@@ -280,12 +429,15 @@ class Replay:
         return receipts
 
     def compare(self, solution):
+        self.challenge()
+        start = time.monotonic()
         (self.work / "Solution.lean").write_text(solution)
-        self.run(["lean", "-j2", "-s", "65536", "-o", "Solution.olean",
+        self.run(["lean", "-j" + str(self.jobs), "-s", "65536", "-o", "Solution.olean",
                   self.work / "Solution.lean"], self.work, [self.base], write=True)
-        for mod, folder in [("Challenge", self.base), ("Solution", self.work)]:
-            with (self.out / mod).open("wb") as f:
-                self.run(["leanexport", mod, "--", TARGET, *ROOTS], folder, [self.base], output=f)
+        with (self.out / "Solution").open("wb") as f:
+            self.run(["leanexport", "Solution", "--", TARGET, *ROOTS], self.work, [self.base], output=f)
+        self.stats["solution_ms"] = ms(start)
+        start = time.monotonic()
         shutil.copyfile(HERE / "comparator.json", self.out / "comparator.json")
         # Outer sandbox already encloses the comparator and its kernel subprocess.
         # Never mount the candidate's working directory for this step.
@@ -293,16 +445,102 @@ class Replay:
                   "--config", self.out / "comparator.json",
                   "--challenge-from-export", self.out / "Challenge",
                   "--solution-from-export", self.out / "Solution"], self.out)
+        self.stats["kernel_ms"] = ms(start)
+
+
+def online(args, client):
+    def request(action, bundle=None, **fields):
+        with tempfile.NamedTemporaryFile() as f:
+            data = store.encode(bundle) if bundle is not None else b""
+            require(len(data) <= MAX, "packed proof exceeds 64 MiB")
+            f.write(data)
+            f.flush()
+            header = dict(action=action, **fields)
+            if data:
+                header["bytes"] = len(data)
+            cmd = [client, "proof-ipc", json.dumps(header)]
+            if data:
+                cmd.append(f.name)
+            result = json.loads(subprocess.check_output(cmd))
+            require("error" not in result, result.get("error"))
+            return result
+
+    folder = args.proof
+    marker = folder / ".rift/goal.json"
+    if args.action == "status":
+        result = request("status", id=str(folder))
+    elif args.action == "native":
+        result = request("native", {"native": read(folder / "Native.lean").decode()})
+    else:
+        require(not args.model or args.model == Path(os.environ["RIFT_MPS"]),
+                "online verification uses the frozen MPS, use --offline for another file")
+        if not args.kind and marker.is_file():
+            previous = json.loads(read(marker))
+            require(previous["model"] == os.environ["RIFT_MODEL_ID"], "prepare for this model first")
+            args.kind = previous["kind"]
+            if args.value is None:
+                args.value = previous["value"]
+        require(args.kind, "supply --kind or run prepare first")
+        require((args.value is not None) == (args.kind in ("bound", "optimal")), "unexpected or missing value")
+        goal = dict(kind=args.kind, value=args.value, sense=args.sense)
+        if args.action == "prepare":
+            bundle = {"solution": ""}
+            if (folder / "Native.lean").is_file():
+                bundle["native"] = read(folder / "Native.lean").decode()
+            if (folder / "facts.json").is_file():
+                bundle["facts"] = references(read(folder / "facts.json"))
+            result = request("prepare", bundle, **goal)
+            base = Path(result["base"])
+            if args.out:
+                args.out.mkdir(exist_ok=True)
+                link = args.out / "base"
+                if link.is_symlink():
+                    link.unlink()
+                link.symlink_to(base, target_is_directory=True)
+            marker.parent.mkdir(exist_ok=True)
+            marker.write_bytes(store.encode(dict(goal, model=os.environ["RIFT_MODEL_ID"],
+                                               base=str(base), sense=result["sense"])))
+        else:
+            bundle = pack(folder) if folder.is_dir() else json.loads(read(folder))
+            result = request("verify", bundle, wait=args.wait, **goal)
+    print(json.dumps(result))
+    if result.get("status") in ("failed", "rejected"):
+        sys.exit(1)
+
+
+def host_job(action, source, args):
+    with tempfile.TemporaryDirectory() as tmp:
+        job = Replay(Path(tmp).resolve())
+        if action == "input":
+            job.input(source)
+            return job.stats
+        bundle = json.loads(read(args.proof))
+        native = action == "native"
+        if native:
+            require(args.mode != "kernel" and set(bundle) == {"native"}, "invalid or disabled native task")
+            bundle["solution"] = ""
+            args.kind, args.value = "infeasible", None
+        else:
+            require(bundle.get("solution") == "", "prepare does not accept a solution")
+        generate(job.base, source, args, bundle)
+        job.build(bundle, native_only=native)
+        if native:
+            return job.native()
+        if action == "warm":
+            job.challenge()
+        return dict(job.stats, base=str(job.cache / "targets" / job.target), sense=args.sense)
 
 
 def main():
     p = argparse.ArgumentParser(prog="rift proof")
-    p.add_argument("action", choices=["pack", "prepare", "verify"])
+    p.add_argument("action", choices=["pack", "prepare", "verify", "native", "status"])
     p.add_argument("proof", type=Path, help="source folder or packed JSON")
     p.add_argument("--model", type=Path, default=os.getenv("RIFT_MPS"))
     p.add_argument("--kind", choices=["bound", "optimal", "infeasible", "unbounded"])
     p.add_argument("--value")
-    p.add_argument("--sense", choices=["min", "max"], default="min")
+    p.add_argument("--sense", choices=["min", "max"])
+    p.add_argument("--wait", action="store_true", help="wait for the Controller receipt")
+    p.add_argument("--offline", action="store_true", help="independently replay without submitting")
     p.add_argument("--mode", choices=["kernel", "native", "solver"], default=os.getenv("RIFT_PROOF_MODE", "solver"))
     p.add_argument("--out", type=Path)
     args = p.parse_args()
@@ -311,7 +549,16 @@ def main():
         require(len(packed) <= MAX, "packed proof exceeds 64 MiB")
         print(packed.decode())
         return
+    job_type = os.getenv("RIFT_HOST_STAGE")
+    if job_type:
+        require(os.getenv("RIFT_PROOF_CACHE"), "missing private cache")
+        print(json.dumps(host_job(job_type, load_model(args.model), args)))
+        return
+    if not args.offline and os.getenv("RIFT_PROOF_CLIENT"):
+        return online(args, os.environ["RIFT_PROOF_CLIENT"])
+    require(args.action in ("verify", "prepare"), "this command needs an active session")
     require(args.kind and args.model, "supply --kind and --model")
+    args.sense = args.sense or "min"
     source = load_model(args.model)
     if args.action == "prepare":
         require(args.out and not args.out.exists(), "choose a new --out directory")
@@ -324,6 +571,9 @@ def main():
                 bundle[key] = data if key == "native" else references(data)
         generate(job.base, source, args, bundle)
         job.build(bundle, draft=True)
+        if job.lib:
+            for name in ("RiftModel", "RiftMPS", "RiftCP", "NativeGate", "RiftPrelude"):
+                (job.base / (name + ".olean")).symlink_to(job.lib / (name + ".olean"))
         print(job.base / "Generated.lean")
         return
     bundle = pack(args.proof) if args.proof.is_dir() else json.loads(read(args.proof))
@@ -331,12 +581,26 @@ def main():
         job = Replay(Path(tmp).resolve())
         facts = generate(job.base, source, args, bundle)
         job.build(bundle)
-        receipts = job.broker(facts)
-        job.compare(bundle["solution"])
+        def conditions():
+            result = job.native() if "native" in bundle else None
+            start = time.monotonic()
+            receipts = job.broker(facts)
+            job.stats["solver_ms"] = ms(start)
+            return result, receipts
+
+        if job.jobs > 1 and ("native" in bundle or facts) and parallel_ok():
+            job.jobs = 1
+            with ThreadPoolExecutor(1) as pool:
+                pending = pool.submit(conditions)
+                job.compare(bundle["solution"])
+                native, receipts = pending.result()
+        else:
+            native, receipts = conditions()
+            job.compare(bundle["solution"])
         level = "solver" if facts else ("native" if "native" in bundle else "kernel")
         print(json.dumps({"path": level, "sha256": hashlib.sha256(source).hexdigest(),
                           "kind": args.kind, "sense": args.sense, "value": args.value,
-                          "facts": receipts}, separators=(",", ":")))
+                          "facts": receipts, "native": native, "stages": job.stats}, separators=(",", ":")))
 
 
 if __name__ == "__main__":

@@ -114,6 +114,16 @@ pub async fn solve(
         stop_verifying,
         config.budget.threads.min(2) as usize,
     );
+    let proof = crate::proof::session::Session::new(
+        paths.root.join("proof"),
+        model.clone(),
+        config.budget.threads,
+        clock,
+        cancel.child_token(),
+        resources.clone(),
+        crate::broker::allowed(&config),
+    )?;
+    verifier.proof = Some(proof.clone());
     verifier.broker = broker.clone();
     let mut run = Running::new(
         controller,
@@ -127,6 +137,7 @@ pub async fn solve(
     run.apply(Event::SessionStarted, 0, None).await?;
 
     let mut socket = ReportSocket::bind()?;
+    socket.proof = Some(proof.clone());
     socket.broker = broker.clone();
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
@@ -257,6 +268,7 @@ pub async fn solve(
     run.drive(&mut inbox, requested_cancel).await?;
     sink.close_claims();
     cancel.cancel();
+    proof.shutdown().await;
     if let Some(broker) = broker {
         broker.shutdown().await;
     }

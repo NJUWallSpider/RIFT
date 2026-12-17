@@ -188,11 +188,19 @@ impl Environment {
             environment.insert(name.into(), config.budget.threads.to_string());
         }
         environment.insert("RIFT_MPS".into(), string(&paths.model())?);
-        if let (Some(prefix), Some(deps)) = (
-            std::env::var_os("RIFT_LEAN_PREFIX"),
-            std::env::var_os("RIFT_MATHLIB"),
-        ) {
-            let prefix = PathBuf::from(prefix).canonicalize()?;
+        if let Some(profile) = crate::proof::profile::load() {
+            let prefix = profile.prefix.canonicalize()?;
+            let deps = profile.mathlib;
+            environment.insert("RIFT_PROOF_CLIENT".into(), string(&report)?);
+            environment.insert("RIFT_SOLVER_PYTHON".into(), string(&python)?);
+            let targets = paths.root.join("proof/targets");
+            fs::create_dir_all(&targets)?;
+            access.insert(string(&targets)?, "read");
+            if let Some(src) = profile.src {
+                access.insert(string(&src.join("Mathlib"))?, "read");
+                access.insert(string(&src.join("Mathlib.lean"))?, "read");
+                environment.insert("RIFT_MATHLIB_SRC".into(), string(&src)?);
+            }
             let libs: Vec<_> = std::env::split_paths(&deps)
                 .filter(|p| p.is_dir())
                 .map(|p| p.canonicalize())
@@ -205,8 +213,21 @@ impl Environment {
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("invalid Lean paths"))?;
             environment.insert("RIFT_MATHLIB".into(), libs.clone());
-            environment.insert("LEAN_PATH".into(), libs);
-            let path = format!("{}:{}/bin", environment["PATH"], string(&prefix)?);
+            let mut path = format!("{}:{}/bin", environment["PATH"], string(&prefix)?);
+            let mut lean_path = libs;
+            if let Some(lib) = profile.lib {
+                let home = lib.parent().context("invalid Lean library")?;
+                for dir in ["lib", "imports", "native", "profile.json"] {
+                    access.insert(string(&home.join(dir))?, "read");
+                }
+                environment.insert("RIFT_LEAN_LIB".into(), string(&lib)?);
+                lean_path = format!("{}:{lean_path}", string(&lib)?);
+                path.push_str(&format!(":{}", string(&home.join("native"))?));
+                let wrapper = bin.join("lean");
+                fs::write(&wrapper, include_bytes!("../../../../proof/editor.py"))?;
+                fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
+            }
+            environment.insert("LEAN_PATH".into(), lean_path);
             environment.insert("PATH".into(), path);
         }
         environment.insert("RIFT_PROOF_MODE".into(), crate::broker::mode());

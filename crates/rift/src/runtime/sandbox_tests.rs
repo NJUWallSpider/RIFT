@@ -90,6 +90,25 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
     let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(10)), 8);
     let mut socket = ReportSocket::bind()?;
+    let test_lean =
+        fixture.is_none() && crate::proof::profile::load().is_some_and(|p| p.lib.is_some());
+    if test_lean {
+        let prepared = Arc::new(crate::session::PreparedModel {
+            id: model_id,
+            name: "sandbox".into(),
+            sense: ObjectiveSense::Minimize,
+            checker: rift_core::miplib::SolutionChecker::new(&model_path)?,
+        });
+        socket.proof = Some(crate::proof::session::Session::new(
+            paths.root.join("proof"),
+            prepared,
+            2,
+            Clock::start(Duration::from_secs(240)),
+            cancel.child_token(),
+            resources.clone(),
+            vec![],
+        )?);
+    }
     if matches!(fixture, Some(SandboxFixture::OpenPackages)) {
         socket.broker = crate::broker::Broker::new(
             &paths,
@@ -162,6 +181,30 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                 true,
             )
             .await?;
+        if test_lean {
+            environment
+                .probe_command_until(
+                    &client,
+                    Path::new("/bin/sh"),
+                    &[
+                        "-ec",
+                        r#"
+test -r "$RIFT_MATHLIB_SRC/Mathlib/Data/Finset/Basic.lean"
+mkdir myproof
+rift proof prepare myproof --kind bound --value 0 --out draft
+test -r draft/base/Generated.olean
+test ! -w draft/base/Generated.olean
+echo '#check Finset.sum_le_sum' > Test.lean
+lean Test.lean
+printf 'import Generated\n#check Contract\n#check Finset.sum_comm\n' > myproof/Solution.lean
+lean myproof/Solution.lean
+"#,
+                    ],
+                    true,
+                    120_000,
+                )
+                .await?;
+        }
         match fixture.as_ref() {
             #[cfg(target_os = "linux")]
             Some(SandboxFixture::LinuxTools(unapproved)) => {

@@ -36,6 +36,8 @@ The broker stores frozen requests and responses under `broker/tasks` and mathema
 
 ## Controller and Checker
 
+Online `rift proof verify` submits a claim asynchronously over the report transport. A host-owned session caches the input, immutable goal modules, challenge export and successful Native decisions. The draft workspace sees only read-only goal dependencies. The independent verifier checks the mathematical proof again on each submission and can run its native and solver checks concurrently with kernel replay.
+
 Global claims from Adaptive remain pending while an independent worker builds a Lean challenge over the frozen model. Its proof goal includes the objective direction and exact decimal, where applicable. The worker validates the submission against this challenge and returns a typed receipt to the Controller. The default proof ceiling is `solver`. Set `RIFT_PROOF_MODE=native` or `kernel` to disable brokered proof premises. See [proof setup and examples](../proof/README.md).
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.

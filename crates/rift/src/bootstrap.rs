@@ -43,6 +43,7 @@ mod tests {
 
 #[derive(Default)]
 struct Downloads {
+    lean: bool,
     archives: Vec<&'static str>,
     wheels: Vec<(&'static str, &'static Download)>,
 }
@@ -76,6 +77,9 @@ impl Downloads {
             .iter()
             .map(|&name| download_label(name))
             .collect();
+        if self.lean {
+            labels.push("Lean 4.36.0 and full Mathlib (requires elan and Git)".into());
+        }
         if !self.wheels.is_empty() {
             labels.push(format!("Adaptive Python packages ({})", self.wheels.len()));
         }
@@ -187,10 +191,12 @@ fn download_label(name: &str) -> String {
     }
 }
 
-pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
+pub async fn setup(requested: Vec<Backend>, yes: bool, lean: bool) -> Result<()> {
     local_uv().await?;
     let solvers = survey().await;
     let mut downloads = Downloads::default();
+    let install_lean = lean && !crate::proof::profile::ready()?;
+    downloads.lean = install_lean;
     for name in ["gmp", "highs-source"] {
         downloads.add(name);
     }
@@ -228,6 +234,9 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     }
     install(downloads).await?;
     Installation::locate().await?;
+    if install_lean {
+        crate::proof::profile::setup().await?;
+    }
     println!(
         "RIFT dependencies are ready in {}. Run rift login to sign in.",
         dependencies::root()?.display()

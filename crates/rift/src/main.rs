@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     let result = if std::env::args_os().len() == 1 {
-        bootstrap::setup(Vec::new(), false).await.map(|()| 0)
+        bootstrap::setup(Vec::new(), false, true).await.map(|()| 0)
     } else {
         dispatch(Cli::parse()).await
     };
@@ -49,8 +49,12 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
         Some(Command::Solve(args)) => solve(*args).await,
-        Some(Command::Setup { optional, yes }) => {
-            bootstrap::setup(optional, yes).await?;
+        Some(Command::Setup {
+            optional,
+            yes,
+            no_lean,
+        }) => {
+            bootstrap::setup(optional, yes, !no_lean).await?;
             Ok(0)
         }
         Some(Command::Login {
@@ -77,6 +81,9 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             verify_solution(&model, &solution)
         }
         Some(Command::Broker { command }) => crate::broker::client(command).await.map(|()| 0),
+        Some(Command::ProofIpc { header, body }) => {
+            proof::session::client(&header, body).await.map(|()| 0)
+        }
         Some(Command::Proof { args }) => proof::standalone(args).await,
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {
@@ -89,6 +96,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }
         Some(Command::Doctor) => {
             println!("RIFT Environment Check\n");
+            proof::profile::doctor();
             println!("Platform       {}", session::target());
             println!("Dependencies   {}", dependencies::root()?.display());
             match agent::auth::Installation::locate().await {

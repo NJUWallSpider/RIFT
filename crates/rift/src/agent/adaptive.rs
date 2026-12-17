@@ -314,6 +314,9 @@ impl Adaptive {
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "evidence_option": "--evidence",
                 "proof_format": "rift proof pack <folder>",
+                "proof_submit": "rift proof verify <folder> [--wait]",
+                "proof_status": "rift proof status <id>",
+                "native_start": "rift proof native <folder>",
                 "proof_mode": crate::broker::mode(),
                 "broker_backends": crate::broker::allowed(&self.config),
                 "usage": {

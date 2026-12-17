@@ -37,15 +37,15 @@ impl Resources {
         "none"
     }
 
-    pub fn spawn(&self, command: Command, role: Role) -> Result<ManagedProcess> {
+    pub fn place(&self, command: &mut Command, role: Role) {
         #[cfg(target_os = "linux")]
-        let command = {
-            let mut command = command;
-            self.placement.place(&mut command, role);
-            command
-        };
+        self.placement.place(command, role);
         #[cfg(not(target_os = "linux"))]
-        let _ = role;
+        let _ = (command, role);
+    }
+
+    pub fn spawn(&self, mut command: Command, role: Role) -> Result<ManagedProcess> {
+        self.place(&mut command, role);
         ManagedProcess::spawn(command)
     }
 }

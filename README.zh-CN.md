@@ -7,6 +7,8 @@ RIFT 在终端并行运行原生求解器和 Codex。Codex 可以针对当前 MP
 > [!IMPORTANT]
 > 模型内容和工具输出可能进入远端模型上下文。`--network off` 限制工具访问公网并关闭网页搜索。Codex 仍需连接远端模型服务。`baseline-only` 只限制 Adaptive 可用的求解器。
 
+默认 `rift setup` 使用 Git、Python 3.10+ 和 elan 安装 Lean 4.36.0 与完整 Mathlib。只安装传统求解依赖可使用 `rift setup --no-lean`。
+
 本分支新增 [Lean 证明与独立核验](proof/README.md)。Adaptive 同时负责求解和证明，Controller 发出正式证明目标并决定结案。原生求解器仍可独立结案。下文的历史跑分来自改动前的版本。
 
 ## 开始使用

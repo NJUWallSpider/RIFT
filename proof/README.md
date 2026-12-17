@@ -2,72 +2,74 @@
 
 Adaptive 负责求解、选择数学表示和编写证明。Controller 固定原始 MPS、优化方向、声明类型和十进制数值，独立核验后决定是否接受。没有单独的 Proof Agent、VERIFT 依赖或绑定语言。
 
-## 准备环境
-
-从仓库根目录运行。需要 Python 3.10+、Git、elan 和仓库指定的 Rust 工具链。Linux 需要可用的用户命名空间、`/usr/bin/bwrap`、`libseccomp.so.2` 和 `which`。macOS 使用 `sandbox-exec`。环境由宿主管理，`rift setup` 仍负责原有求解依赖。
+## 安装
 
 ```sh
-cargo build --locked -p rift --bin rift
-export PATH="$PWD/target/debug:$PATH"
-(
-  cd proof &&
-  lake update &&
-  lake exe cache get Mathlib/Basic/Real/Basic.lean Mathlib/Tactic/Linarith.lean Mathlib/Tactic/NormNum.lean
-)
-export RIFT_LEAN_PREFIX="$(cd proof && lean --print-prefix)"
-export RIFT_MATHLIB="$(cd proof && lake env printenv LEAN_PATH | python3 -c '
-import os, sys
-print(os.pathsep.join(os.path.realpath(p) for p in sys.stdin.read().strip().split(os.pathsep)
-                      if p and os.path.isdir(p) and ".lake/packages/" in p))')"
-export RIFT_PROOF_MODE=solver
+rift setup
+rift doctor
 ```
 
-Lean 固定为 4.36.0，mathlib 的提交见 [lakefile.toml](lakefile.toml)。其他数学库模块可通过 `lake exe cache get` 提前安装。宿主只应配置独立、可信、对 Adaptive 只读的工具链与库目录。核验器会把随 Rust 二进制嵌入的源码复制到新目录。修改核验代码后需重新编译 RIFT。
+默认安装需要 Python 3.10+、Git 和 elan。RIFT 使用 Lean 4.36.0 和 [锁定的 Mathlib 及传递依赖](lake-manifest.json)，执行完整的 `lake exe cache get`。首次安装需要网络和足够的磁盘空间。公共模块、原生静态库、`InspectMPS`、`Export` 和编辑快照按版本安装，供所有会话只读使用。重复运行会跳过完整的安装。只需传统求解依赖时，使用 `rift setup --no-lean`。该选项不会删除已有的 Lean 环境。
+
+Linux 正式核验需要可创建用户命名空间的 Bubblewrap、libseccomp 和 which，macOS 使用 sandbox-exec。求解过程中不下载证明依赖。缺少 Lean 时仍可提交原始变量赋值。
+
+可以继续使用宿主指定的 `RIFT_LEAN_PREFIX` 和 `RIFT_MATHLIB`（用冒号分隔的可信 Lean 库目录）。若安装时指定外部 Mathlib，应当提供完整、锁定版本的 Lake 包目录。仅有部分库的旧环境仍可使用原有基础语义及宿主的 `native_decide` 路径。删除这两个环境变量即可使用 RIFT 管理的版本。
+
+## 一次正式提交
+
+在 Adaptive 工作区建立 `myproof`。例如要证明最小化问题的下界 4，可以按以下顺序操作。
+
+```sh
+# 可选。写完 Native.lean 即可启动，无须等待 Solution.lean
+rift proof native myproof
+rift proof prepare myproof --kind bound --value 4 --out draft
+cat draft/base/Generated.lean
+
+# 写好 Solution.lean 后可以随时检查
+lean myproof/Solution.lean
+
+# 正式提交，返回任务 ID
+rift proof verify myproof
+rift proof status <id>
+```
+
+- `prepare` 在宿主构建正式目标依赖，在 `myproof/.rift` 记录草稿信息。在线方向由 Controller 决定。改动 Native 或 Fact 后重新运行相同的准备命令。省略 `--out` 也可使用编辑包装器。准备不会自动执行 Native 检查。
+- `verify` 自动打包并提交，直接由 Controller 核验。也可显式传 `--kind` 和 `--value`。目标可选 `bound`、`optimal`、`infeasible`、`unbounded`，后两者省略数值。异步返回的 `pending` 表示已入队，`accepted` 表示正式声明被接受。用 `--wait` 同步等待。无需再执行 report。
+- `status` 对 Native 和正式提交都适用。Native 的 `completed` 只确认计算前提。数学推导、其他前提和原问题目标仍须独立核验。Agent 退出命令后任务由宿主持有，整个会话结束时取消未完成任务。
+- 精确最优性证明仍须提供可交付的原变量赋值，通过 `rift report solution` 交给 MIPLIB Checker，或使用已有 incumbent。确认结果时可核对 events.jsonl 中的正式目标、信任等级和收据。
+
+## 编写证明
+
+`Solution.lean` 导入 `Generated` 并证明 `theorem RiftProof.goal : Contract`。查看生成文件中的正式目标，证明各前提如何推出冻结原件上的结论。目标值从十进制文本构造有理数，优化界与 gap 的显示沿用有限浮点表示。
+
+公共环境 [RiftPrelude](RiftPrelude.lean) 包含 Finset 求和、linarith、norm_num、ring、positivity 和 field_simp。可追加任意已安装的 Mathlib 模块，包括 `import Mathlib`。查找当前版本的准确定义可用 `rg 'sum_le_sum' "$RIFT_MATHLIB_SRC/Mathlib"`、`#check`、`#print`、`exact?` 和 `apply?`。
+
+Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。准备后的 `lean myproof/Solution.lean` 自动定位只读目标并尝试交替使用两份增量快照。额外编译参数走原生 Lean。快照不可用时退回普通检查。正式核验不使用 Agent 目录中的快照、收据、编译产物或可执行文件。
 
 ## 三条路径
 
 | 模式上限 | 证据 | 新增信任 |
-| --- | --- | --- |
-| `kernel` | `Solution.lean` 直接证明 `Contract` | 固定的输入与语义、宿主、Lean 比较器、内核和三条标准公理 |
-| `native` | 可选 `Native.lean`，宿主用 `native_decide` 独立计算 `check original = true` | Lean 原生计算和运行时 |
-| `solver`（默认） | 可选 `facts.json`，复用本次求解的事实或独立重算 | Broker、求解器及其数值行为，收据列出版本和模型摘要 |
+|---|---|---|
+| `kernel` | Solution.lean | 固定语义、宿主、比较器、内核和三条标准公理 |
+| `native` | 可选 Native.lean | Lean 原生编译器、运行时及受控计算结果 |
+| `solver`（默认） | 可选 facts.json | 宿主数值求解器与模型转换 |
 
-实际路径由核验器根据用到的文件确定。模式上限设为 `solver` 时，纯 Kernel 提交仍记作 `kernel`。若有多种依赖，收据中的路径采用最高层。命令行离线核验的 `--mode` 可以指定上限。在线求解只采用宿主的 `RIFT_PROOF_MODE`。
+用宿主的 `RIFT_PROOF_MODE` 限制在线能力。最终收据使用提交实际依赖的最高等级。
 
-```sh
-rift proof verify proof/examples/kernel --model examples/first.mps --kind optimal --value 4 --mode kernel
-rift proof verify proof/examples/first --model examples/first.mps --kind optimal --value 4
-```
+`Native.lean` 仅接收普通 `def`，并定义 `check : String → Bool`。只允许受控的 Std 与 RiftMPS 计算，不能导入模块、运行命令、添加属性或引入公理。宿主检查定义后，从同一模块生成数学证明依赖与计算程序，通过 `leanc -O3` 链接预编译解析器，在独立沙箱中检查冻结原件。`Solution.lean` 中直接使用 `native_decide` 不会得到授权。
 
-这两个例子都证明了全部可行解的目标值至少为 4，且存在目标值为 4 的可行解。第一份直接对原始输入做内核归约。第二份让宿主计算稀疏矩阵是否与给定矩阵相等。对于大文件，建议先证明关于任意字符串或模型的定理，最后代入 `original`，避免化简时反复展开原件。[非负目标示例](examples/nonnegative/Solution.lean) 可在 neos-4763324-toguru 的原始 MPS 上用 `--kind bound --value 0` 核验，覆盖解析和全局下界，不含该实例的最优性证书。
+同一会话内，修改 Solution、目标界或 Solver Fact 不会使相同 Native 计算失效。更换 Native 源码或输入后重新执行。只有成功结果可复用。失败或取消后可重试。预算允许时，原生计算和事实核验与数学证明并行，正式数学证明同一时间只有一个。收据中的 `stages`、`native`、`facts` 记录耗时和命中情况。
 
-## 编写与提交
-
-以下例子从仓库根目录运行。在 Adaptive 工作区可以省略 `--model`，默认读取只读的 `RIFT_MPS`。从一个新的草稿目录开始。
+## 离线重放与兼容性
 
 ```sh
-rift proof prepare proof/examples/first --model examples/first.mps --kind optimal --value 4 --out draft
-cat draft/base/Generated.lean
-LEAN_PATH="$PWD/draft/base:$RIFT_MATHLIB" lean proof/examples/first/Solution.lean
 rift proof pack proof/examples/first > proof.json
-rift proof verify proof.json --model examples/first.mps --kind optimal --value 4
+rift proof verify proof.json --offline --model examples/first.mps --kind optimal --value 4
 ```
 
-- `Solution.lean` 导入 `Generated` 并证明 `theorem RiftProof.goal : Contract`。可自行定义变量、约束、映射、归约和证书。证明下界只需证明所需方向的蕴含。
-- 可选的 `Native.lean` 放在同一目录，由宿主在 `Computations` 命名空间读取普通 `def`，需定义 `check : String → Bool`。可把绑定、证书、枚举等独立检查用 `&&` 串起来。可用 Std 和 RiftMPS。这里不接收 import、属性、策略证明、运行命令或自定义公理。解答可使用已安装的 mathlib。把 `native_decide` 直接写进解答会引入未获准的公理。
-- 可选的 `facts.json` 在准备前写好。更新 Native 或辅助模型后重新生成草稿。提交包是 JSON，最多 64 MiB，源代码使用 UTF-8。无须提交编译产物、模型路径或日志。
-- 优化方向默认 `--sense min`，最大化时用 `--sense max`。输入支持 `.mps` 和 `.mps.gz`，解压后上限 512 MiB。数值采用十进制或科学计数法。目标值以原字符串构造有理数，数值界和 gap 沿用主线的有限浮点表示。
+会话外的 verify 默认离线重放。离线时显式提供原件和目标，最大化使用 `--sense max`，可用 `--mode` 指定上限。支持 MPS 和 MPS.GZ，解压后最多 512 MiB。证明包最多 64 MiB。包只包含源码与数据，不接受自报的计算结论。
 
-运行中的 Adaptive 使用以下命令选项。不同声明需要对应的证明。
-
-| 证明目标 | 提交方式 |
-| --- | --- |
-| `--kind bound --value 4` | `rift report bound --value 4 --evidence proof.json` |
-| `--kind optimal --value 4` | `rift report bound --value 4 --prove-optimal --evidence proof.json` |
-| `--kind infeasible` | `rift report infeasible --evidence proof.json` |
-| `--kind unbounded` | `rift report unbounded --evidence proof.json` |
-
-同一会话的 Lean 证明依次核验，候选解有独立的核验队列。Controller 在收到声明时发出 `VerifyProof`，随后等独立进程返回同一目标的收据。失败、超时、撤回、迟到或其他模型的结果无法更新全局界。提交精确最优性定理时仍需通过 `rift report solution` 提供可交付的原变量赋值，或使用已有 incumbent。普通 `optimal` 状态也可能来自容差内的可行解与全局界闭合。核对 `events.jsonl` 中的目标及收据可判断是否证明了精确最优性。Baseline 可以独立结案，保留 `solver_reported`。缺失 Lean 环境时 Adaptive 的全局声明会被拒绝，候选解检查仍可使用。
+旧的 `rift report bound --value 4 --evidence proof.json` 及 `infeasible`、`unbounded` 接口继续有效。对应 `optimal` 时还需 `--prove-optimal`。同一份证明只需选择一个提交入口。
 
 ## Solver Broker
 
@@ -135,7 +137,30 @@ cargo test --locked -p rift --bin rift controller_closes_after_independent_lean_
 cargo test --locked -p rift --bin rift solver_hooks_and_replay -- --ignored --nocapture
 # 设置 RIFT_TEST_SNOWY_MPS 为 neos-4338804-snowy.mps.gz 的绝对路径后运行
 cargo test --locked -p rift --bin rift snowy_broker_reuse -- --ignored --nocapture
+cargo test --locked -p rift --bin rift online_proof_tasks_and_controller -- --ignored --nocapture
 python3 proof/tests/replay.py
+# 提供已安装的 RIFT_LEAN_LIB、RIFT_LEAN_PREFIX、RIFT_MATHLIB 环境，记录首轮和仅改证明后的耗时
+python3 proof/tests/performance.py /path/to/neos-4763324-toguru.mps.gz
 ```
 
-最后一项需要预先构建调试版 `rift` 并设置两种求解器的 Python 环境。它还覆盖改动输入、极小数值差异、伪造公理、错误命题和不可用的辅助事实。
+重放测试需要预先构建调试版 `rift` 并设置两种求解器的 Python 环境。它还覆盖改动输入、极小数值差异、伪造公理、错误命题和不可用的辅助事实。
+
+### 真实算例回归记录
+
+以下为 Lean 4.36.0、Mathlib fc4f59e 的单次观测。每格给出首次核验和只改 `Solution.lean` 后再次核验的数值。首次使用空会话缓存，含目标构建、Native 编译执行和独立内核重放，公共库已安装。机器上还有其他测试运行，文件系统缓存未清空，这些时间用于检查复用效果。
+
+| 环境 | 模型 | 用时（秒） | CPU（秒） | 峰值 RSS（MiB） |
+|---|---|---:|---:|---:|
+| macOS arm64 | milo-v12-6-r2-40-1 | 22.13 → 11.01 | 17.31 → 10.45 | 2068 → 1894 |
+| macOS arm64 | neos-4763324-toguru | 50.14 → 18.52 | 50.42 → 17.50 | 2036 → 2018 |
+| macOS arm64 | rmatr200-p5 | 150.43 → 17.55 | 162.10 → 16.82 | 2033 → 2048 |
+| macOS arm64 | neos-4338804-snowy | 19.93 → 10.20 | 17.79 → 9.99 | 2078 → 2093 |
+| Linux x86_64 (V100) | milo-v12-6-r2-40-1 | 34.21 → 25.06 | 37.06 → 24.64 | 2242 → 2231 |
+| Linux x86_64 (V100) | neos-4763324-toguru | 33.10 → 27.60 | 39.16 → 27.10 | 2264 → 2264 |
+| Linux x86_64 (V100) | rmatr200-p5 | 249.95 → 28.94 | 282.77 → 28.51 | 2247 → 2240 |
+| Linux x86_64 (V100) | neos-4338804-snowy | 32.67 → 24.43 | 35.72 → 23.96 | 2231 → 2227 |
+
+- `performance.py` 模拟宿主的会话缓存，在私有临时目录内直接执行核验器。每次都重新编译数学证明、导出和内核重放。八组测试第二次均命中目标、Challenge 导出和 Native 结果，新增 Native 执行次数为零。面向用户的 `rift proof verify --offline` 始终独立重算。
+- 这些数学证明只验证原模型目标值非负。rmatr200-p5 额外使用本地枚举定义和数据运行 `checkFive`，这份算例专用证明目录需用第二个位置参数传入。仅用默认示例会跳过长枚举。上述计时不代表求出或证明最优值所需的时间。
+- macOS 用 wait4 计量。Linux 每 100 毫秒采样进程树，CPU 为各进程累计时间之和，短进程可能漏计。峰值为单进程最大 RSS，未叠加共享页。
+- 独立的 `snowy_broker_reuse` 在两个平台均取得七个 CP-SAT 不可行事实，证明准备阶段命中 7/7，新增求解调用为零。该测试单独覆盖 Solver 复用，未计入上表。

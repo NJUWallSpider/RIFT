@@ -20,6 +20,9 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
+    Proof {
+        command: ProofCommand,
+    },
     Broker {
         command: BrokerCommand,
     },
@@ -120,4 +123,28 @@ pub enum BrokerPart {
     Model,
     Response,
     Fact,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ProofCommand {
+    Status {
+        id: String,
+    },
+    Native {
+        bytes: u64,
+    },
+    Prepare {
+        bytes: u64,
+        kind: String,
+        value: Option<String>,
+        sense: Option<String>,
+    },
+    Verify {
+        bytes: u64,
+        kind: String,
+        value: Option<String>,
+        sense: Option<String>,
+        wait: bool,
+    },
 }
