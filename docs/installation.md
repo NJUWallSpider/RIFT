@@ -4,8 +4,8 @@ Release archives target Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 
 
 | Platform | Architecture | Release archive |
 | --- | --- | --- |
-| macOS 15+ | `arm64` | `rift-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 | `x86_64` | `rift-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ | `arm64` | `rift-v0.3.0-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 | `x86_64` | `rift-v0.3.0-x86_64-unknown-linux-gnu.tar.gz` |
 
 Get the archive and `SHA256SUMS` from the same [GitHub release](https://github.com/NJUWallSpider/RIFT/releases). To try a development build, download the matching artifact from a successful [Native build and tests run](https://github.com/NJUWallSpider/RIFT/actions/workflows/native.yml), then extract the outer ZIP to get the archive. You can also [build from source](#build-from-source).
 
@@ -17,7 +17,7 @@ In the directory containing the release archive, set `rift_target` to your targe
 
 ```sh
 rift_target=aarch64-apple-darwin
-rift_release="rift-v0.1.0-$rift_target"
+rift_release="rift-v0.3.0-$rift_target"
 if [ -f SHA256SUMS ]; then
   grep -F "  $rift_release.tar.gz" SHA256SUMS | shasum -a 256 -c
 fi
@@ -33,7 +33,7 @@ export PATH="$PWD/bin:$PATH"
 rift --version
 ```
 
-Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, and the sample model. The version command should print `rift 0.1.0` for the archives listed above.
+Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, and the sample model. The version command should print `rift 0.3.0` for the archives listed above.
 
 ## Set up runtime dependencies
 

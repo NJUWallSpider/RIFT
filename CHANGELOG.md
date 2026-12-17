@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.3.0]
+
+- Give the Adaptive agent a complete Mathlib environment and a single proof goal when the gap closes.
+- Submit proofs directly to the Controller and reuse verified Native computations and solver facts within the session.
+- Support helper theorems, mutual recursion, and managed Mathlib imports in audited Native code.
+- Provide Adaptive instructions in Chinese.
+
 ## [0.1.0]
 
 - Run a native optimization solver and a Codex session in parallel for LP and MILP models in MPS format.
