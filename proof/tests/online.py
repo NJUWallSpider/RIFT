@@ -67,6 +67,16 @@ bad = call("verify", folder, "--wait", success=False)
 assert bad["status"] == "rejected"
 assert status()["proof_target"] == target and not status()["effective"]["dual"]
 source = source.split("  · refine ⟨fun j")[0].replace("rfl, ?_, ?_⟩", "rfl, ?_⟩")
+if os.getenv("RIFT_HIGHS_BROKER"):
+    def bound(offset):
+        request = Path("request.json")
+        request.write_text(json.dumps(dict(backend="highs", model=dict(
+            cols=[[False, 0., 1., 1.]], rows=[], offset=offset, maximize=False))))
+        reply = json.loads(subprocess.check_output([exe, "broker", "solve", request]))
+        return reply["result"]["fact_refs"][0]
+
+    first, second = bound(1.), bound(2.)
+    source = source.replace("open Rift", f'rift_fact "{second}"\nopen Rift').replace("intro ok", "intro ok _")
 solution.write_text(source)
 if os.getenv("RIFT_LEAN_LIB"):
     env = dict(os.environ, LEAN_PATH=":".join([str(goal.parent), str(instance.parent),
@@ -81,6 +91,11 @@ example (x : ℝ) : 0 ≤ x^2 := by positivity
 example (x : ℝ) (h : x ≠ 0) : x / x = 1 := by field_simp
 example : (3 : ℝ) < 5 := by norm_num
 """)
+    if os.getenv("RIFT_HIGHS_BROKER"):
+        solution.write_text(f'import Goal\nrift_fact "{first}"\n#check aux0\n')
+        subprocess.run(["python3", "-I", here / "editor.py", solution], env=env, check=True)
+        old = json.loads((folder / ".rift/goal.json").read_text())
+        solution.write_text(source)
     for path in (scratch, solution, solution):
         subprocess.run(["python3", "-I", here / "editor.py", path], env=env, check=True, timeout=140)
         if path == solution:
@@ -94,6 +109,8 @@ example : (3 : ℝ) < 5 := by norm_num
     print("editor cursor", cursor.is_file(), flush=True)
     marker = folder / ".rift/goal.json"
     current = json.loads(marker.read_bytes())
+    if os.getenv("RIFT_HIGHS_BROKER"):
+        assert old["base"] != current["base"] and current["facts"] == [second]
     marker.write_text(json.dumps(dict(current, target=-1)))
     assert subprocess.run([exe, "proof", "verify", folder]).returncode != 0
     marker.write_text(json.dumps(current))
@@ -101,6 +118,9 @@ receipt = wait(call("verify", folder))
 assert receipt["status"] == "accepted", receipt
 detail = receipt["result"]["detail"]
 assert detail["value"] == "4"
+if os.getenv("RIFT_HIGHS_BROKER"):
+    assert detail["path"] == "solver" and detail["facts"][0]["fact_id"] == second
+    assert detail["facts"][0]["cache_hit"] and detail["stages"]["target_hit"]
 assert detail["native"]["cache_hit"] and detail["stages"]["challenge_hit"]
 assert detail["native"]["id"] == wait(early)["result"]["id"]
 with (folder / "Native.lean").open("a") as f:

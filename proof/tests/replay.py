@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         test(label, packed)
     test("kernel", folder / "kernel", "kernel", mode="kernel")
     solver = folder / "solver"
-    solution = (solver / "Solution.lean").read_text()
+    solution = Path(__file__).with_name("LegacyMPS.lean").read_text()
     for backend in ["cp-sat", "highs"]:
         fact = {"backend": backend, "mps": "@original"}
         packed.write_text(json.dumps({"solution": solution, "facts": [fact]}))

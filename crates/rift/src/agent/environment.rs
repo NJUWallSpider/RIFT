@@ -229,9 +229,14 @@ impl Environment {
                 lean_path = format!("{}:{lean_path}", string(&lib)?);
                 path.push_str(&format!(":{}", string(&home.join("native"))?));
             }
-            let wrapper = bin.join("lean");
+            let wrapper = root.join("editor.py");
             fs::write(&wrapper, include_bytes!("../../../../proof/editor.py"))?;
             fs::set_permissions(&wrapper, Permissions::from_mode(0o500))?;
+            fs::write(
+                root.join("facts.py"),
+                include_bytes!("../../../../proof/facts.py"),
+            )?;
+            symlink("../editor.py", bin.join("lean"))?;
             environment.insert("LEAN_PATH".into(), lean_path);
             environment.insert("PATH".into(), path);
         }

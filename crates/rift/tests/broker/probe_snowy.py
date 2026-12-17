@@ -114,8 +114,8 @@ def adaptive():
 adaptive()
 import subprocess
 records = json.loads(Path("snowy.json").read_text())
-Path("facts.json").write_text(json.dumps([{"fact_id": fid} for _, fid, _ in records]))
-Path("Solution.lean").write_text("import Goal\n")
+Path("Solution.lean").write_text("import Goal\n" + "".join(
+    f'rift_fact "{fid}"\n' for _, fid, _ in records))
 import sys
 sys.path.insert(0, os.environ["RIFT_TEST_PROOF_SRC"])
 import verify

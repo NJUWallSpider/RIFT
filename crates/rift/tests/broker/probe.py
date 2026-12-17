@@ -78,17 +78,33 @@ global_model = cp.CpModel()
 global_model.add_all_different([global_model.new_bool_var(str(i)) for i in range(3)])
 global_solver = cp.CpSolver()
 assert global_solver.solve(global_model) == cp.INFEASIBLE
-Path("facts.json").write_text(json.dumps([{"fact_id": solver.rift_fact_ids[0]}
-                                         for solver in (global_solver, t)]))
+
+
+def citations(*ids):
+    return "import Goal\n" + "".join(f'rift_fact "{fid}"\n' for fid in ids)
+
+
+solution = Path("Solution.lean")
+solution.write_text(citations(global_solver.rift_fact_ids[0], t.rift_fact_ids[0]))
 import sys
 sys.path.insert(0, os.environ["RIFT_TEST_PROOF_SRC"])
 import verify
 from types import SimpleNamespace
+ids = [global_solver.rift_fact_ids[0], t.rift_fact_ids[0]]
+comment = f'/- /- nested -/\nrift_fact "{fid}"\n-/\n'
+assert verify.store.fact_ids(comment + citations(*ids) + '-- rift_fact "ignored"') == ids
+assert not verify.store.fact_ids('import Goal\ndef s := "rift_fact"')
+for bad in (["invalid"], [fid, fid], [f"{i:064x}" for i in range(65)]):
+    try:
+        verify.store.fact_ids(citations(*bad))
+    except ValueError:
+        continue
+    raise AssertionError("invalid citation accepted")
 draft = Path("draft")
 draft.mkdir()
 args = SimpleNamespace(kind="bound", value="4", sense="min", mode="solver")
 verify.generate(draft,verify.load_model(Path(os.environ["RIFT_MPS"])),args,
-                {"solution":"", "facts":verify.references(Path("facts.json").read_bytes())})
+                verify.pack(Path("."), draft=True))
 lean = (draft/"Goal.lean").read_text()
 assert ".allDifferent" in lean and "Rift.CP.infeasible aux0" in lean
 assert "def aux1 : Rift.MPS := ⟨true," in lean
@@ -100,8 +116,7 @@ t.setOptionValue("solver", "simplex")
 os.environ.pop("RIFT_HIGHS_BROKER_STRICT")
 t.solve()
 assert t.rift_fallback_reason and not t.rift_fact_ids
-Path("facts.json").write_text(json.dumps([{"fact_id": a.rift_fact_ids[0]}, {"fact_id": fid}]))
-Path("Solution.lean").write_text("""import Goal
+solution.write_text(citations(a.rift_fact_ids[0], fid) + """
 open Rift
 set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000

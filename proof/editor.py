@@ -8,6 +8,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from facts import fact_ids
+
 lean = str(Path(os.environ["RIFT_LEAN_PREFIX"]) / "bin/lean")
 args = sys.argv[1:]
 
@@ -41,15 +44,14 @@ def main():
             sys.exit("No active proof goal. Check rift status --json.")
         target = int(os.readlink(current).removeprefix("issued-"))
         base = current.resolve(strict=True)
-        deps = hashlib.sha256()
-        auxiliary = False
-        for name in ("Native.lean", "facts.json"):
-            source = path.parent / name
-            if source.is_file():
-                auxiliary = True
-                deps.update(name.encode() + hashlib.sha256(source.read_bytes()).digest())
-        goal = dict(model=os.environ["RIFT_MODEL_ID"], target=target, deps=deps.hexdigest())
-        if auxiliary:
+        native = path.parent / "Native.lean"
+        try:
+            ids = fact_ids(path.read_text())
+        except ValueError as error:
+            sys.exit(str(error))
+        goal = dict(model=os.environ["RIFT_MODEL_ID"], target=target, facts=ids,
+                    native=hashlib.sha256(native.read_bytes()).hexdigest() if native.is_file() else None)
+        if ids or goal["native"]:
             previous = json.loads(marker.read_bytes()) if marker.exists() else {}
             if all(previous.get(k) == v for k, v in goal.items()):
                 base = Path(previous["base"])

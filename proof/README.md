@@ -49,7 +49,7 @@ lean myproof/Solution.lean
 rift proof verify myproof
 ```
 
-编辑检查和提交自动读取同目录的 `Native.lean`、`facts.json`。可用 `#print Goal` 查看含前提的完整命题。核验时宿主从冻结的提交和权威目标重新构建命题。直接提交也可以跳过编辑检查。在线无需填写目标数值、方向或模型。
+编辑检查和提交自动解析 `Solution.lean` 中的 `rift_fact` 引用和同目录的 `Native.lean`。可用 `#print Goal` 查看含前提的完整命题。核验时宿主从冻结的提交和权威目标重新构建命题。直接提交也可以跳过编辑检查。在线无需填写目标数值、方向或模型。
 
 默认异步返回任务 ID。`rift proof status <id>` 可查询 Native 或核验收据，`rift proof verify myproof --wait` 可同步等待。失败后允许修改证明并重试。成功后 Controller 直接更新状态。
 
@@ -63,7 +63,7 @@ Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。`l
 |---|---|---|
 | `kernel` | Solution.lean | 固定语义、宿主、比较器、内核和三条标准公理 |
 | `native` | 可选 Native.lean | Lean 原生编译器、运行时及受控计算结果 |
-| `solver`（默认） | 可选 facts.json | 宿主数值求解器与模型转换 |
+| `solver`（默认） | 可选 `rift_fact` 声明 | 宿主数值求解器与模型转换 |
 
 用宿主的 `RIFT_PROOF_MODE` 限制在线能力。最终收据使用提交实际依赖的最高等级。
 
@@ -87,25 +87,17 @@ rift proof verify proof/examples/first --offline --model examples/first.mps --ki
 
 ### 探索与证明
 
-在 Adaptive 的 Python 环境中直接调用求解器。下面用一个简单的整数模型演示如何保存事实。
+正常调用求解器即可。用 `s.rift_fact_ids` 查看本次产生的事实，或用 `rift broker result TASK` 找回 `fact_refs`。在 `Solution.lean` 中写完所有 import 后，按需要的顺序每行引用一个事实。下面的 ID 来自 HiGHS 求解[示例模型](examples/solver/model.mps)的不可行结论。
 
-```python
-import json
-from pathlib import Path
-from ortools.sat.python import cp_model
+```lean
+import Goal
+rift_fact "8c390d6b15706b6cd9a9b9835be6231c37b82db53ab553de3c0cee499b98f969"
 
-m = cp_model.CpModel()
-x = m.new_int_var(0, 2, "x")
-m.add(x >= 3)
-s = cp_model.CpSolver()
-assert s.solve(m) == cp_model.INFEASIBLE
-assert s.rift_fact_ids, s.rift_fallback_reason
-Path("myproof").mkdir(exist_ok=True)
-Path("myproof/facts.json").write_text(json.dumps(
-    [{"fact_id": fid} for fid in s.rift_fact_ids]))
+#print Goal
+#print aux0
 ```
 
-将事实 ID 写入 `facts.json` 后，编辑检查和提交自动解析引用。用 `#print Goal` 和 `#print aux0` 查看前提和模型。Agent 需要证明原始模型的反例会导出辅助模型的可行解。前提顺序与 `facts.json` 一致，最多 64 项。
+每条声明使用当前会话返回的完整事实 ID，最多 64 条，不可重复。模型依次命名为 `aux0`、`aux1` 等，前提顺序与声明一致。如有 Native 检查，它排在所有求解器前提之前。用 `intro` 引入前提，再证明它们如何推出原问题的结论。参见[完整证明](examples/solver/Solution.lean)。
 
 | Python 入口 | 可用的 Lean 前提 |
 | --- | --- |
@@ -118,17 +110,15 @@ CP-SAT 支持整数域、线性和布尔约束、条件约束、可选区间、N
 
 用 `rift broker list` 查找任务（每页 256 条，用 `--offset` 翻页），`rift broker result TASK` 查询状态和 `fact_refs`（加 `--full` 取完整求解响应），`rift broker model TASK` 和 `rift broker fact FACT` 获取模型及事实快照。用 `rift broker submit request.json` 异步提交与 `model TASK` 相同格式的 JSON。CP-SAT 的 `model` 可使用 CpModelProto 文本，HiGHS 的 `model` 使用 `cols`、`rows`、`offset`、`maximize`。每列为 `[整数标志,下界,上界,成本]`，每行为 `[下界,上界,[[列号,系数],...]]`。列号从零开始，缺失边界用 `null`。
 
-旧写法 `[{"backend":"cp-sat","mps":"@original"}]` 仍然可用，也可以指定 `highs` 或辅助 MPS 全文。对应前提为 `Rift.onInput auxN Rift.MPS.infeasible`。CP-SAT 要求有界整数域，按行精确缩放。HiGHS 要求这些 MPS 系数能精确转成双精度。
-
 ### 离线重放
 
-缓存仅在单次求解内有效。在线核验只采信宿主私有记录或重算结果。离线 CLI 根据包内数据重新求解，不接受自报结果。为离线 CLI 配置含以下两个固定版本的可信 Python 环境即可。
+含 `rift_fact` 的源码目录需要当前会话来解析 ID。正式提交时 RIFT 自动冻结模型与结论。会话结束后使用冻结的证明包独立重算，单独的 ID 无法充当证据。旧版已冻结的 MPS 证明包仍可重放。为离线 CLI 配置含以下两个固定版本的可信 Python 环境即可。
 
 ```sh
 uv venv proof/.venv
 uv pip install --python proof/.venv/bin/python highspy==1.16.0 ortools==9.15.6755
 export RIFT_SOLVER_PYTHON="$PWD/proof/.venv/bin/python"
-rift proof verify proof/examples/solver --kind infeasible --model proof/examples/solver/model.mps
+rift proof verify path/to/frozen-proof.json --offline --kind infeasible --model proof/examples/solver/model.mps
 ```
 
 ## 可信边界

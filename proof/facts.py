@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from fractions import Fraction
 from tempfile import NamedTemporaryFile
 
@@ -12,6 +13,42 @@ VERSIONS = {"cp-sat": "ortools==9.15.6755", "highs": "highspy==1.16.0"}
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def fact_ids(source):
+    """Only read the import preamble. Lean parses the original file unchanged."""
+    if "rift_fact" not in source:
+        return []
+    ids = []
+    comment = re.compile(r"/-|--")
+    nested = re.compile(r"/-|-/")
+    depth = 0
+    for number, line in enumerate(source.splitlines(), 1):
+        # Comments may span lines and nest. Stop before any proof terms or strings.
+        parts = []
+        pos = 0
+        while mark := (nested if depth else comment).search(line, pos):
+            if not depth:
+                parts.append(line[pos:mark.start()])
+                if mark[0] == "--":
+                    break
+            depth += 1 if mark[0] == "/-" else -1
+            pos = mark.end()
+        else:
+            if not depth:
+                parts.append(line[pos:])
+        text = " ".join(parts).strip()
+        if not text or re.match(r"(?:public\s+)?(?:meta\s+)?import\s", text):
+            continue
+        if not re.match(r"rift_fact\b", text):
+            break
+        match = re.fullmatch(r'rift_fact\s+"([0-9a-f]{64})"', text)
+        require(match, f'Solution.lean:{number}: expected rift_fact "<64 lowercase hex digits>"')
+        fid = match[1]
+        require(fid not in ids, f"Solution.lean:{number}: duplicate rift_fact {fid}")
+        require(len(ids) < 64, "at most 64 rift_fact declarations")
+        ids.append(fid)
+    return ids
 
 
 def encode(obj):

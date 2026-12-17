@@ -29,15 +29,18 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def reject(change):
         edited = deepcopy(bundle)
-        change(edited["facts"][0])
+        change(edited)
         try:
             verify.generate(job.base, source, args, edited)
         except ValueError:
             return
         raise AssertionError("forged proof input accepted")
 
-    reject(lambda fact: fact.update(fact_id="0" * 64))
-    reject(lambda fact: fact["model"].update(variables=[]))
+    reject(lambda b: b["facts"].reverse())
+    reject(lambda b: b["facts"].pop())
+    reject(lambda b: b["facts"][0].update(fact_id="0" * 64))
+    reject(lambda b: b["facts"][0]["model"].update(variables=[]))
+    reject(lambda b: b.update(solution=b["solution"].replace(facts[0]["fact_id"], "1" * 64)))
     for mode in ("native", "kernel"):
         args.mode = mode
         reject(lambda f: None)

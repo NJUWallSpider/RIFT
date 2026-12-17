@@ -58,34 +58,26 @@ def load_model(path):
     return data
 
 
-def expand(ref):
-    require(isinstance(ref, dict), "invalid broker reference")
-    if "fact_id" not in ref or "model" in ref:
-        return ref
-    require(set(ref) == {"fact_id"}, "expected a single fact ID")
-    fid = ref["fact_id"]
-    require(isinstance(fid, str) and len(fid) == 64 and
-            all(c in "0123456789abcdef" for c in fid), "invalid fact ID")
+def expand(fid):
     client = os.environ.get("RIFT_CP_BROKER") or os.environ.get("RIFT_HIGHS_BROKER")
-    require(client, "resolve fact IDs inside the active broker session")
-    fact = json.loads(subprocess.check_output([client, "broker", "fact", fid]))
+    require(client, "rift_fact needs the active broker session or a frozen proof bundle")
+    try:
+        fact = json.loads(subprocess.check_output([client, "broker", "fact", fid]))
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"rift_fact {fid} is unavailable in this session") from error
     store.validate(fact)
     require(fact["fact_id"] == fid, "wrong broker snapshot")
     return fact
 
 
-def references(data):
-    refs = json.loads(data)
-    require(isinstance(refs, list) and len(refs) <= 64, "invalid facts list")
-    return [expand(r) for r in refs]
-
-
-def pack(folder):
-    bundle = {"solution": read(folder / "Solution.lean").decode()}
+def pack(folder, *, draft=False):
+    source = read(folder / "Solution.lean").decode()
+    bundle = {"solution": "" if draft else source}
     if (folder / "Native.lean").is_file():
         bundle["native"] = read(folder / "Native.lean").decode()
-    if (folder / "facts.json").is_file():
-        bundle["facts"] = references(read(folder / "facts.json"))
+    ids = store.fact_ids(source)
+    if ids:
+        bundle["facts"] = [expand(fid) for fid in ids]
     return bundle
 
 
@@ -120,6 +112,11 @@ def generate(base, source, args, bundle):
     require(isinstance(bundle.get("solution"), str), "missing solution")
     facts = bundle.get("facts", [])
     require(isinstance(facts, list) and len(facts) <= 64, "invalid facts list")
+    ids = store.fact_ids(bundle["solution"])
+    # Older offline packages carried snapshots without inline declarations.
+    if ids or (os.getenv("RIFT_PROOF_CACHE") and bundle["solution"]):
+        require(ids == [f.get("fact_id") if isinstance(f, dict) else None for f in facts],
+                "rift_fact declarations do not match the frozen facts")
     (base / "original.mps").write_bytes(source)
     imports = ["import Instance"]
     defs = []
@@ -149,6 +146,12 @@ def generate(base, source, args, bundle):
         (base / f"fact{i}.mps").write_bytes(text)
         defs.append(f'def aux{i} : String := include_str "fact{i}.mps"')
         premises.append(f"Rift.onInput aux{i} Rift.MPS.infeasible")
+    if facts and all("fact_id" in fact for fact in facts):
+        # The host builds the premises. This command only checks citations in Lean.
+        available = json.dumps([fact["fact_id"] for fact in facts])
+        defs.append(f'''elab "rift_fact " id:str : command => do
+  unless {available}.contains id.getString do
+    throwErrorAt id "Unknown rift_fact. Put each citation directly after the imports."''')
     kind = args.kind
     if kind in ("bound", "optimal"):
         require(args.value and len(args.value) <= 1024 and
@@ -488,21 +491,16 @@ def online(args, client):
         current = Path(os.environ["RIFT_GOAL"]).parent
         require(current.is_symlink(), "no active Controller proof goal")
         target = int(os.readlink(current).removeprefix("issued-"))
+        require(folder.is_dir(), "submit the directory containing Solution.lean")
         if args.draft:
-            bundle = {"solution": ""}
-            if (folder / "Native.lean").is_file():
-                bundle["native"] = read(folder / "Native.lean").decode()
-            if (folder / "facts.json").is_file():
-                bundle["facts"] = references(read(folder / "facts.json"))
-            result = request("draft", bundle, target=target)
+            result = request("draft", pack(folder, draft=True), target=target)
             result["target"] = target
         else:
             if marker.is_file():
                 previous = json.loads(read(marker))
                 require(previous["model"] == os.environ["RIFT_MODEL_ID"] and previous["target"] == target,
                         "goal changed, recheck Solution.lean against the current Goal")
-            bundle = pack(folder) if folder.is_dir() else json.loads(read(folder))
-            result = request("verify", bundle, wait=args.wait, target=target)
+            result = request("verify", pack(folder), wait=args.wait, target=target)
     print(json.dumps(result))
     if result.get("status") in ("failed", "rejected"):
         sys.exit(1)
@@ -537,7 +535,7 @@ def host_job(action, source, args):
 def main():
     p = argparse.ArgumentParser(prog="rift proof")
     p.add_argument("action", choices=["verify", "native", "status"])
-    p.add_argument("proof", type=Path, help="source folder or packed JSON")
+    p.add_argument("proof", type=Path, help="proof directory, task ID for status, or frozen bundle for offline replay")
     p.add_argument("--model", type=Path, default=os.getenv("RIFT_MPS"))
     p.add_argument("--kind", choices=["bound", "optimal", "infeasible", "unbounded"])
     p.add_argument("--value")

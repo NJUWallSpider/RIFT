@@ -259,21 +259,42 @@ async fn online_proof_tasks_and_controller() -> Result<()> {
     let (sink, mut inbox) = EventSink::channel(clock, 8);
     let cancel = CancellationToken::new();
     let artifacts = Arc::new(ArtifactStore::new(temp.path())?);
+    let id = SessionId(uuid::Uuid::new_v4());
+    let resources = crate::runtime::resources::Resources::prepare(id, 2);
+    let mut listener = ReportSocket::bind()?;
+    let mut allowed = Vec::new();
+    if let Some(python) = std::env::var_os("RIFT_SOLVER_PYTHON") {
+        use clap::Parser;
+        let cli =
+            crate::cli::Cli::try_parse_from(["rift", path.to_str().unwrap(), "--threads", "2"])?;
+        let config = crate::config::Settings::default().resolve(cli.solve)?;
+        let paths = crate::session::SessionPaths::create(temp.path(), id, false)?;
+        let tools = paths.root.join("tools");
+        fs::create_dir(&tools)?;
+        std::os::unix::fs::symlink(
+            Path::new(&python).ancestors().nth(2).unwrap(),
+            tools.join(".venv"),
+        )?;
+        allowed = crate::broker::allowed(&config);
+        listener.broker =
+            crate::broker::Broker::new(&paths, &config, resources.clone(), clock, cancel.clone())?;
+    }
     let session = crate::proof::session::Session::new(
         temp.path().join("proof"),
         model.clone(),
         2,
         clock,
         cancel.child_token(),
-        crate::runtime::resources::Resources::prepare(SessionId(uuid::Uuid::new_v4()), 2),
-        vec![],
+        resources,
+        allowed,
     )?;
-    let mut listener = ReportSocket::bind()?;
     let endpoint = listener.path().to_owned();
     session.instance().await?;
     listener.proof = Some(session.clone());
     let mut verifier = Verifier::new(model.clone(), artifacts.clone(), cancel.clone(), 1);
     verifier.proof = Some(session.clone());
+    let broker = listener.broker.clone();
+    verifier.broker = broker.clone();
     let mut run = Running::new(
         controller,
         Journal::start(temp.path().join("events"), Format::Json)?,
@@ -322,6 +343,9 @@ async fn online_proof_tasks_and_controller() -> Result<()> {
             .env("RIFT_REPORT_SOCKET", endpoint)
             .arg("-I")
             .arg(root.join("proof/tests/online.py"));
+        if broker.is_some() {
+            cmd.env("RIFT_HIGHS_BROKER", &exe);
+        }
         if let Some(profile) = crate::proof::profile::load()
             && let Some(lib) = profile.lib
         {
@@ -342,6 +366,9 @@ async fn online_proof_tasks_and_controller() -> Result<()> {
     };
     cancel.cancel();
     session.shutdown().await;
+    if let Some(broker) = &broker {
+        broker.shutdown().await;
+    }
     socket.await?;
     #[cfg(target_os = "linux")]
     relay.await?;
