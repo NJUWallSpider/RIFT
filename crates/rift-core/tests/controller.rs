@@ -23,6 +23,7 @@ fn number(value: f64) -> Finite {
 
 fn solved_bound(value: f64) -> Claim {
     Claim::DualBound {
+        formal: None,
         value: number(value),
         evidence: None,
     }
@@ -34,6 +35,7 @@ fn evidence() -> ArtifactId {
 
 fn agent_bound(value: f64) -> Claim {
     Claim::DualBound {
+        formal: None,
         value: number(value),
         evidence: Some(evidence()),
     }
@@ -78,8 +80,20 @@ impl Run {
     }
 
     fn claim(&mut self, lane: Lane, claim: Claim) -> ClaimId {
-        self.event(Event::ClaimReceived { lane, claim });
-        ClaimId(self.controller.snapshot().last_event.0)
+        let effects = self.event(Event::ClaimReceived { lane, claim });
+        let id = ClaimId(self.controller.snapshot().last_event.0);
+        for effect in effects {
+            if let Effect::VerifyProof { goal } = effect {
+                self.event(Event::ProofVerified {
+                    goal,
+                    result: Ok(rift_core::controller::ProofReceipt {
+                        path: rift_core::controller::ProofPath::Kernel,
+                        detail: "test worker".into(),
+                    }),
+                });
+            }
+        }
+        id
     }
 
     fn pending_primal(&mut self, lane: Lane, value: f64) -> (ClaimId, Event) {
@@ -166,7 +180,7 @@ fn gap_handles_unknown_zero_and_opposite_signs() {
 fn either_lane_can_complete_first_with_correct_provenance() {
     for (lane, trust) in [
         (Lane::Baseline, TrustLevel::SolverReported),
-        (Lane::Adaptive, TrustLevel::AgentReported),
+        (Lane::Adaptive, TrustLevel::Kernel),
     ] {
         let mut run = Run::min();
         let primal = run.primal(lane, 8.0);
@@ -203,7 +217,7 @@ fn combines_claims_in_both_directions() {
     run.finish(TerminationReason::Optimal);
     assert_eq!(
         run.controller.result().unwrap().termination.trust,
-        Some(TrustLevel::AgentReported)
+        Some(TrustLevel::Kernel)
     );
 }
 
@@ -258,7 +272,7 @@ fn an_agent_report_can_support_unbounded_termination() {
     );
     run.finish(TerminationReason::Unbounded);
     let termination = run.controller.result().unwrap().termination;
-    assert_eq!(termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(termination.trust, Some(TrustLevel::Kernel));
     assert_eq!(termination.supporting_claims, [claim]);
 }
 
@@ -563,7 +577,7 @@ proptest! {
             let lane = if baseline { Lane::Baseline } else { Lane::Adaptive };
             match kind {
                 0 => { run.primal(lane, f64::from(value)); }
-                1 | 2 => { run.claim(lane, Claim::DualBound { value: number(f64::from(value)), evidence: (lane == Lane::Adaptive).then(evidence) }); }
+                1 | 2 => { run.claim(lane, Claim::DualBound { formal: None, value: number(f64::from(value)), evidence: (lane == Lane::Adaptive).then(evidence) }); }
                 3 => { run.claim(lane, Claim::Infeasible { evidence: (lane == Lane::Adaptive).then(evidence) }); }
                 4 => {
                     let target = run.controller.claims().filter(|c| c.source == Lane::Adaptive)
@@ -620,4 +634,123 @@ proptest! {
         prop_assert_eq!(replay.result(), run.controller.result());
         prop_assert!(replay.claims().eq(run.controller.claims()));
     }
+}
+
+fn issue(run: &mut Run, claim: Claim) -> rift_core::controller::ProofGoal {
+    let effects = run.event(Event::ClaimReceived {
+        lane: Lane::Adaptive,
+        claim,
+    });
+    effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::VerifyProof { goal } => Some(goal),
+            _ => None,
+        })
+        .expect("controller must request independent verification")
+}
+
+#[test]
+fn proof_goal_locks_model_direction_artifact_and_exact_decimal() {
+    use rift_core::{
+        claim::FormalBound,
+        controller::{ProofKind, ProofPath, ProofReceipt},
+    };
+    let mut run = Run::new(ObjectiveSense::Maximize, 0.0);
+    let formal = FormalBound {
+        decimal: "4.00000000000000000001".into(),
+        optimal: true,
+    };
+    let goal = issue(
+        &mut run,
+        Claim::DualBound {
+            value: number(4.0),
+            formal: Some(formal.clone()),
+            evidence: Some(evidence()),
+        },
+    );
+    assert_eq!(goal.kind, ProofKind::Bound(formal));
+    assert_eq!(goal.sense, ObjectiveSense::Maximize);
+    assert_eq!(run.controller.snapshot().pending_verifications, 1);
+    assert!(run.controller.snapshot().effective.dual.is_none());
+    let verified = |goal| Event::ProofVerified {
+        goal,
+        result: Ok(ProofReceipt {
+            path: ProofPath::Native,
+            detail: "checked".into(),
+        }),
+    };
+    for different in [0, 1, 2, 3].map(|i| {
+        let mut g = goal.clone();
+        match i {
+            0 => g.model = ModelId::of(b"wrong"),
+            1 => g.evidence = ArtifactId::of(b"other"),
+            2 => g.kind = ProofKind::Infeasible,
+            _ => g.sense = ObjectiveSense::Minimize,
+        }
+        g
+    }) {
+        let event = run.controller.envelope(verified(different), run.elapsed);
+        assert!(run.controller.apply(event).is_err());
+    }
+    run.exit(Lane::Adaptive, LaneExitKind::Completed);
+    run.exit(Lane::Baseline, LaneExitKind::Completed);
+    assert!(!run.controller.can_commit());
+    run.event(verified(goal.clone()));
+    assert_eq!(
+        run.controller.claim(goal.claim_id).unwrap().trust,
+        TrustLevel::Native
+    );
+    run.finish(TerminationReason::Exhausted);
+}
+
+#[test]
+fn failed_retracted_and_late_proofs_never_become_bounds() {
+    use rift_core::controller::{ProofPath, ProofReceipt};
+    let mut run = Run::min();
+    let goal = issue(&mut run, agent_bound(1.0));
+    run.event(Event::ProofVerified {
+        goal: goal.clone(),
+        result: Err("wrong theorem".into()),
+    });
+    assert_eq!(
+        run.controller.claim(goal.claim_id).unwrap().disposition,
+        ClaimDisposition::Rejected
+    );
+    let late = |goal| Event::ProofVerified {
+        goal,
+        result: Ok(ProofReceipt {
+            path: ProofPath::Solver,
+            detail: "late".into(),
+        }),
+    };
+    run.event(late(goal));
+    let next = issue(&mut run, agent_bound(2.0));
+    run.claim(
+        Lane::Adaptive,
+        Claim::Retract {
+            claim_id: next.claim_id,
+        },
+    );
+    run.event(late(next));
+    let last = issue(&mut run, agent_bound(3.0));
+    run.elapsed = 1000;
+    run.event(Event::DeadlineReached);
+    run.event(late(last));
+    assert_eq!(run.controller.snapshot().statistics.accepted_dual_bounds, 0);
+    assert!(run.controller.snapshot().effective.dual.is_none());
+    run.finish(TerminationReason::TimeLimit);
+}
+
+#[test]
+fn baseline_does_not_wait_for_an_unrelated_proof() {
+    let mut run = Run::min();
+    let goal = issue(&mut run, agent_bound(1.0));
+    run.claim(Lane::Baseline, Claim::Infeasible { evidence: None });
+    run.finish(TerminationReason::Infeasible);
+    assert_eq!(
+        run.controller.claim(goal.claim_id).unwrap().disposition,
+        ClaimDisposition::Rejected
+    );
+    assert_eq!(run.controller.snapshot().pending_verifications, 0);
 }

@@ -1,4 +1,7 @@
-use super::{Controller, Effect, FeedbackKind, decision::LaneMath};
+use super::{
+    Controller, Effect, FeedbackKind, ProofGoal, ProofKind, ProofPath, ProofReceipt,
+    decision::LaneMath,
+};
 use crate::{
     ClaimId,
     claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
@@ -66,6 +69,44 @@ impl Controller {
             {
                 self.reject(id, "adaptive claims require evidence".into(), None, effects);
             }
+            Claim::DualBound {
+                evidence: Some(evidence),
+                ..
+            }
+            | Claim::Infeasible {
+                evidence: Some(evidence),
+            }
+            | Claim::Unbounded {
+                evidence: Some(evidence),
+            } if lane == Lane::Adaptive => {
+                let kind = match claim {
+                    Claim::DualBound { value, formal, .. } => {
+                        let request = formal.unwrap_or_else(|| crate::claim::FormalBound {
+                            decimal: value.get().to_string(),
+                            optimal: false,
+                        });
+                        if request.decimal.len() > 1024
+                            || request.decimal.parse::<f64>().ok() != Some(value.get())
+                        {
+                            self.reject(id, "decimal bound mismatch".into(), None, effects);
+                            return;
+                        }
+                        ProofKind::Bound(request)
+                    }
+                    Claim::Infeasible { .. } => ProofKind::Infeasible,
+                    Claim::Unbounded { .. } => ProofKind::Unbounded,
+                    _ => unreachable!(),
+                };
+                let goal = ProofGoal {
+                    claim_id: id,
+                    model: self.config.model_id,
+                    sense: self.config.objective_sense,
+                    kind,
+                    evidence,
+                };
+                self.proofs.insert(id, goal.clone());
+                effects.push(Effect::VerifyProof { goal });
+            }
             Claim::Retract { claim_id } if lane == Lane::Adaptive => {
                 self.retract(id, claim_id, effects);
             }
@@ -76,6 +117,42 @@ impl Controller {
                 effects,
             ),
             _ => self.accept(id, effects),
+        }
+    }
+
+    pub(super) fn receive_proof(
+        &mut self,
+        goal: ProofGoal,
+        result: Result<ProofReceipt, String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let id = goal.claim_id;
+        if self.proofs.remove(&id).is_none() {
+            return;
+        }
+        match result {
+            Ok(receipt) => {
+                let record = self.ledger.get_mut(&id).expect("pending proof");
+                record.trust = match receipt.path {
+                    ProofPath::Kernel => TrustLevel::Kernel,
+                    ProofPath::Native => TrustLevel::Native,
+                    ProofPath::Solver => TrustLevel::Solver,
+                };
+                record.detail = Some(receipt.detail);
+                self.accept(id, effects);
+            }
+            Err(message) => self.reject(id, message, None, effects),
+        }
+    }
+
+    pub(super) fn cancel_proofs(&mut self, effects: &mut Vec<Effect>) {
+        for id in std::mem::take(&mut self.proofs).into_keys() {
+            self.reject(
+                id,
+                "solve ended before proof replay finished".into(),
+                None,
+                effects,
+            );
         }
     }
 
@@ -235,6 +312,7 @@ impl Controller {
         record.disposition = ClaimDisposition::Revoked;
         record.detail = Some(detail.into());
         self.pending.remove(&id);
+        self.proofs.remove(&id);
         self.snapshot.statistics.revoked_claims += 1;
         effects.push(change(id, ClaimDisposition::Revoked));
     }
@@ -268,6 +346,7 @@ impl Controller {
         let mut termination = Termination::new(reason, elapsed_ms);
         termination.detail = detail;
         self.stop = Some(termination);
+        self.cancel_proofs(effects);
         for (id, _) in std::mem::take(&mut self.pending) {
             self.reject(
                 id,

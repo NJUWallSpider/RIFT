@@ -20,11 +20,22 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
-    PrimalSolution { solution_bytes: u64 },
-    DualBound { value: Finite, evidence_bytes: u64 },
-    Infeasible { evidence_bytes: u64 },
-    Unbounded { evidence_bytes: u64 },
-    Retract { claim_id: ClaimId },
+    PrimalSolution {
+        solution_bytes: u64,
+    },
+    DualBound {
+        formal: crate::claim::FormalBound,
+        evidence_bytes: u64,
+    },
+    Infeasible {
+        evidence_bytes: u64,
+    },
+    Unbounded {
+        evidence_bytes: u64,
+    },
+    Retract {
+        claim_id: ClaimId,
+    },
     Status,
 }
 

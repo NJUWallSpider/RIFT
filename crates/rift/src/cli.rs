@@ -56,6 +56,12 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Prepare, pack or independently verify a Lean proof. Use "rift proof verify --help".
+    #[command(disable_help_flag = true)]
+    Proof {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Submit a mathematical claim from the adaptive workspace.
     #[command(hide = true)]
     Report {
@@ -153,7 +159,10 @@ pub enum Report {
     Solution { path: PathBuf },
     Bound {
         #[arg(long, allow_hyphen_values = true)]
-        value: f64,
+        value: String,
+        /// Include attainability of this exact value in the requested theorem.
+        #[arg(long)]
+        prove_optimal: bool,
         #[arg(long)]
         evidence: PathBuf,
     },

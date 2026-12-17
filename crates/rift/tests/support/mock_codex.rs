@@ -349,7 +349,7 @@ fn serve(
                             &path,
                             &environment,
                             &["report", "unbounded", "--evidence", "evidence.txt"],
-                            true,
+                            false,
                         )?;
                     } else {
                         wait_for_primal(&path, &environment)?;
@@ -384,6 +384,13 @@ fn serve(
                 }
             }
             "turn/steer" => {
+                if scenario == "unbounded" {
+                    send(
+                        &mut output,
+                        json!({"id":id,"result":{"turnId":params["expectedTurnId"]}}),
+                    )?;
+                    continue;
+                }
                 ensure!(scenario == "steer", "unexpected steering request");
                 if params["expectedTurnId"].as_str() != adaptive_turn {
                     send(
@@ -401,7 +408,7 @@ fn serve(
                     .context("steering prompt")?;
                 let feedback = extract_fenced_json(prompt)?;
                 ensure!(
-                    feedback["kind"] == "bound_conflict"
+                    feedback["kind"] == "rejected_claim"
                         && feedback.get("remaining_ms").is_none()
                         && feedback["snapshot"].get("remaining_ms").is_none()
                         && feedback["snapshot"].get("resources").is_none(),
@@ -411,12 +418,7 @@ fn serve(
                     &mut output,
                     json!({"id":id,"result":{"turnId":params["expectedTurnId"]}}),
                 )?;
-                run_report(
-                    report.as_deref().context("report path")?,
-                    &environment,
-                    &["report", "bound", "--value", "4", "--evidence", "bound.txt"],
-                    true,
-                )?;
+                ensure!(report.is_some(), "missing report path");
             }
             "turn/interrupt" => {
                 if !observer {

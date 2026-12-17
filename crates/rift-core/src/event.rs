@@ -56,6 +56,11 @@ pub enum Event {
         lane: Lane,
         claim: Claim,
     },
+    /// Only emitted by the private replay worker, never a report operation.
+    ProofVerified {
+        goal: crate::controller::ProofGoal,
+        result: Result<crate::controller::ProofReceipt, String>,
+    },
     SolutionVerified {
         claim_id: ClaimId,
         submitted_artifact: ArtifactId,

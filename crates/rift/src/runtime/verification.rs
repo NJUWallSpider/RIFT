@@ -17,6 +17,7 @@ pub(super) struct Verifier {
     artifacts: Arc<ArtifactStore>,
     pub(super) cancel: CancellationToken,
     concurrency: Arc<Semaphore>,
+    proof_worker: Arc<Semaphore>,
     pub(super) tasks: JoinSet<()>,
 }
 
@@ -32,8 +33,30 @@ impl Verifier {
             artifacts,
             cancel,
             concurrency: Arc::new(Semaphore::new(concurrency)),
+            // Large theorem exports can consume substantial memory. Keep primal
+            // checks independent so Baseline can still finish during a replay.
+            proof_worker: Arc::new(Semaphore::new(1)),
             tasks: JoinSet::new(),
         }
+    }
+
+    pub(super) fn start_proof(&mut self, goal: rift_core::controller::ProofGoal, sink: EventSink) {
+        let model = Arc::clone(&self.model);
+        let proof = self.artifacts.path(ArtifactKind::Evidence, goal.evidence);
+        let cancel = self.cancel.clone();
+        let gate = Arc::clone(&self.proof_worker);
+        self.tasks.spawn(async move {
+            let _permit = tokio::select! {
+                permit = gate.acquire_owned() => permit.expect("verification semaphore is open"),
+                _ = cancel.cancelled() => return,
+            };
+            let result = tokio::select! {
+                res = crate::proof::verify(&goal, &model, &proof, sink.clock.remaining()) =>
+                    res.map_err(|e| format!("Lean verification failed: {e:#}")),
+                _ = cancel.cancelled() => return,
+            };
+            let _ = sink.event(Event::ProofVerified { goal, result }).await;
+        });
     }
 
     pub(super) fn start(&mut self, claim_id: ClaimId, artifact: ArtifactId, sink: EventSink) {

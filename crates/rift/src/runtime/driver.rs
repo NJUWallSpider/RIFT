@@ -317,6 +317,7 @@ impl Running {
                 Effect::NotifyAdaptive { feedback } => {
                     self.feedback.send_replace(Some(feedback));
                 }
+                Effect::VerifyProof { goal } => self.verifier.start_proof(goal, self.sink.clone()),
                 Effect::VerifySolution { claim_id, solution } => {
                     self.verifier.start(claim_id, solution, self.sink.clone());
                 }

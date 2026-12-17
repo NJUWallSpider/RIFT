@@ -9,6 +9,9 @@ flowchart TD
   B -->|Bounds and solutions| C["Controller"]
   A -->|Solutions and claims| C
   C <-->|Verify solutions| V["MIPLIB Checker"]
+  C -->|Frozen input and goal| L["Lean verifier"]
+  L -->|Verified or rejected| C
+  L <-->|Auxiliary infeasibility| S["Solver Broker"]
   C -->|Status and feedback| A
   C --> R["Result and event log"]
   R --> O["TUI and Observer"]
@@ -25,6 +28,8 @@ Adaptive is a Codex session with a writable workspace, a read-only model copy, r
 RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
 
 ## Controller and Checker
+
+Global claims from Adaptive remain pending while an independent worker builds a Lean challenge over the frozen model. Its proof goal includes the objective direction and exact decimal, where applicable. The worker validates the submission against this challenge and returns a typed receipt to the Controller. Solver assistance requires explicit host configuration. See [proof setup and examples](../proof/README.md).
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 

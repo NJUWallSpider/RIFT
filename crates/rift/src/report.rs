@@ -20,11 +20,18 @@ pub async fn submit(command: Report) -> Result<bool> {
                 Some((file, solution_bytes)),
             )
         }
-        Report::Bound { value, evidence } => {
+        Report::Bound {
+            value,
+            evidence,
+            prove_optimal,
+        } => {
             let (file, evidence_bytes) = open(&evidence).await?;
             (
                 ReportOperation::DualBound {
-                    value: value.try_into()?,
+                    formal: rift_core::claim::FormalBound {
+                        decimal: value,
+                        optimal: prove_optimal,
+                    },
                     evidence_bytes,
                 },
                 Some((file, evidence_bytes)),

@@ -21,6 +21,9 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    VerifyProof {
+        goal: ProofGoal,
+    },
     VerifySolution {
         claim_id: ClaimId,
         solution: ArtifactId,
@@ -78,6 +81,37 @@ pub enum ControllerError {
     ArtifactMismatch(ClaimId),
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProofGoal {
+    pub claim_id: ClaimId,
+    pub model: crate::ModelId,
+    pub sense: crate::bounds::ObjectiveSense,
+    pub evidence: ArtifactId,
+    pub kind: ProofKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofKind {
+    Bound(crate::claim::FormalBound),
+    Infeasible,
+    Unbounded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofPath {
+    Kernel,
+    Native,
+    Solver,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProofReceipt {
+    pub path: ProofPath,
+    pub detail: String,
+}
+
 /// Owns every authoritative state change. Runtime I/O is represented by effects.
 pub struct Controller {
     config: ControllerConfig,
@@ -86,6 +120,7 @@ pub struct Controller {
     baseline: LaneMath,
     adaptive: LaneMath,
     pending: BTreeMap<ClaimId, ArtifactId>,
+    proofs: BTreeMap<ClaimId, ProofGoal>,
     awaiting_solution: BTreeMap<ClaimId, Vec<ClaimId>>,
     stop: Option<Termination>,
     baseline_conflict: Option<Conflict>,
@@ -123,6 +158,7 @@ impl Controller {
             baseline: LaneMath::default(),
             adaptive: LaneMath::default(),
             pending: BTreeMap::new(),
+            proofs: BTreeMap::new(),
             awaiting_solution: BTreeMap::new(),
             stop: None,
             baseline_conflict: None,
@@ -158,6 +194,17 @@ impl Controller {
         self.snapshot.phase == SessionPhase::Running
             && self.snapshot.provisional.is_some()
             && self.pending.is_empty()
+            && (self.proofs.is_empty()
+                || self.snapshot.provisional.as_ref().is_some_and(|t| {
+                    matches!(
+                        t.reason,
+                        TerminationReason::Optimal
+                            | TerminationReason::GapLimit
+                            | TerminationReason::Infeasible
+                            | TerminationReason::Unbounded
+                            | TerminationReason::Inconsistent
+                    )
+                }))
     }
 
     pub fn apply(&mut self, envelope: EventEnvelope) -> Result<Vec<Effect>, ControllerError> {
@@ -192,6 +239,7 @@ impl Controller {
             Event::ClaimReceived { lane, claim } => {
                 self.receive_claim(ClaimId(envelope.id.0), lane, claim, &mut effects);
             }
+            Event::ProofVerified { goal, result } => self.receive_proof(goal, result, &mut effects),
             Event::SolutionVerified {
                 claim_id,
                 submitted_artifact: _,
@@ -256,6 +304,7 @@ impl Controller {
                         termination.elapsed_ms = elapsed_ms.min(self.config.time_limit_ms);
                     }
                     self.snapshot.phase = SessionPhase::Finalizing;
+                    self.cancel_proofs(&mut effects);
                     self.snapshot.termination = Some(termination.clone());
                     effects.push(Effect::BeginFinalization { termination });
                 }
@@ -265,7 +314,7 @@ impl Controller {
         if self.snapshot.phase == SessionPhase::Running {
             self.reconsider(&mut effects);
         }
-        self.snapshot.pending_verifications = self.pending.len();
+        self.snapshot.pending_verifications = self.pending.len() + self.proofs.len();
         for effect in &mut effects {
             if let Effect::NotifyAdaptive { feedback } = effect {
                 feedback.current_primal = self.snapshot.effective.primal.map(|p| p.bound.value);
@@ -300,6 +349,14 @@ impl Controller {
             }
             Event::DeadlineReached if envelope.elapsed_ms < self.config.time_limit_ms => {
                 return Err(phase_error("deadline has not elapsed"));
+            }
+            Event::ProofVerified { goal, .. }
+                if self
+                    .proofs
+                    .get(&goal.claim_id)
+                    .is_some_and(|expected| expected != goal) =>
+            {
+                return Err(ControllerError::ArtifactMismatch(goal.claim_id));
             }
             Event::SolutionVerified {
                 claim_id,

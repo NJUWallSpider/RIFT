@@ -26,7 +26,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_CONNECTIONS: usize = 8;
-pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 pub(crate) const CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub struct ReportSocket {
@@ -171,10 +171,11 @@ async fn read_claim(
             }
         }
         ReportOperation::DualBound {
-            value,
+            formal,
             evidence_bytes,
         } => Claim::DualBound {
-            value,
+            value: formal.decimal.parse::<f64>()?.try_into()?,
+            formal: Some(formal),
             evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Infeasible { evidence_bytes } => Claim::Infeasible {
@@ -194,6 +195,7 @@ async fn receive_evidence(
     socket: &mut UnixStream,
 ) -> Result<ArtifactId> {
     ensure!(bytes > 0, "evidence file is empty");
+    ensure!(bytes <= 64 * 1024 * 1024, "proof exceeds 64 MiB");
     artifacts
         .receive(ArtifactKind::Evidence, bytes, socket)
         .await

@@ -1,12 +1,22 @@
 use crate::{ArtifactId, ClaimId, bounds::Finite, event::Lane, miplib::VerifiedSolution};
 use serde::{Deserialize, Serialize};
 
+/// Keep the exact decimal through IPC, the journal, and the proof statement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormalBound {
+    pub decimal: String,
+    pub optimal: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustLevel {
     MiplibVerified,
     SolverReported,
     AgentReported,
+    Kernel,
+    Native,
+    Solver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +36,8 @@ pub enum Claim {
     },
     DualBound {
         value: Finite,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formal: Option<FormalBound>,
         evidence: Option<ArtifactId>,
     },
     Infeasible {

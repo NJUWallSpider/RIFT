@@ -187,6 +187,32 @@ impl Environment {
         ] {
             environment.insert(name.into(), config.budget.threads.to_string());
         }
+        environment.insert("RIFT_MPS".into(), string(&paths.model())?);
+        if let (Some(prefix), Some(deps)) = (
+            std::env::var_os("RIFT_LEAN_PREFIX"),
+            std::env::var_os("RIFT_MATHLIB"),
+        ) {
+            let prefix = PathBuf::from(prefix).canonicalize()?;
+            let libs: Vec<_> = std::env::split_paths(&deps)
+                .filter(|p| p.is_dir())
+                .map(|p| p.canonicalize())
+                .collect::<std::io::Result<_>>()?;
+            for p in std::iter::once(&prefix).chain(libs.iter()) {
+                access.insert(string(p)?, "read");
+            }
+            environment.insert("RIFT_LEAN_PREFIX".into(), string(&prefix)?);
+            let libs = std::env::join_paths(&libs)?
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid Lean paths"))?;
+            environment.insert("RIFT_MATHLIB".into(), libs.clone());
+            environment.insert("LEAN_PATH".into(), libs);
+            let path = format!("{}:{}/bin", environment["PATH"], string(&prefix)?);
+            environment.insert("PATH".into(), path);
+        }
+        environment.insert(
+            "RIFT_PROOF_MODE".into(),
+            std::env::var("RIFT_PROOF_MODE").unwrap_or_else(|_| "native".into()),
+        );
         let mut allowed_backends =
             install_solver_tools(config, &bin, &mut access, &mut environment)?;
         let wheelhouse = install_wheelhouse(config, &root, cancel)?;

@@ -376,6 +376,7 @@ async fn read_events(
                 sink.submit(
                     Lane::Baseline,
                     Claim::DualBound {
+                        formal: None,
                         value,
                         evidence: None,
                     },
@@ -395,6 +396,7 @@ async fn read_events(
                     sink.submit(
                         Lane::Baseline,
                         Claim::DualBound {
+                            formal: None,
                             value,
                             evidence: None,
                         },

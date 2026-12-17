@@ -407,8 +407,8 @@ fn agent_report_cli_requires_nonempty_evidence_and_omits_optimal() {
 }
 
 #[test]
-fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
-    use rift_core::{ArtifactId, claim::TrustLevel};
+fn unbounded_text_is_archived_and_cannot_close_the_solve() {
+    use rift_core::ArtifactId;
 
     let fixture = Fixture::new();
     fs::write(
@@ -424,8 +424,8 @@ fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
             .unwrap(),
         0,
     );
-    assert_eq!(result.status, TerminationReason::Unbounded);
-    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(result.status, TerminationReason::TimeLimit);
+    assert_eq!(result.termination.trust, None);
     let evidence = b"x = 4 + t, t >= 0; objective = -4 - t\n";
     let id = ArtifactId::of(evidence).to_string();
     let root = fixture.root();
@@ -443,7 +443,7 @@ fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
 }
 
 #[test]
-fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
+fn invalid_adaptive_proof_is_rejected_and_the_active_turn_is_steered() {
     let fixture = Fixture::new();
     let trace = fixture.temp.path().join("codex.trace");
     let result = checked(
@@ -455,9 +455,9 @@ fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
             .unwrap(),
         0,
     );
-    assert_eq!(result.status, TerminationReason::Optimal);
-    assert_eq!(result.statistics.conflicts, 1);
-    assert_eq!(result.statistics.revoked_claims, 1);
+    assert_eq!(result.status, TerminationReason::TimeLimit);
+    assert_eq!(result.statistics.accepted_dual_bounds, 0);
+    assert_eq!(result.statistics.revoked_claims, 0);
     assert!(fs::read_to_string(trace).unwrap().contains("turn/steer"));
 }
 

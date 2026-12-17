@@ -23,6 +23,10 @@ pub struct SolutionChecker {
 }
 
 impl SolutionChecker {
+    pub fn model_path(&self) -> &Path {
+        &self.model
+    }
+
     pub fn new(model: &Path) -> Result<Self, VerificationError> {
         Ok(Self {
             executable: process::executable()?,

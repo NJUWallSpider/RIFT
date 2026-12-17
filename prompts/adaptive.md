@@ -82,9 +82,9 @@ Unboundedness requires valid evidence for the original problem: a feasible solut
 Submit immediately whenever you obtain the first primal feasible solution, a better primal feasible solution, or a tighter justified global bound.
 
 - `rift report solution <solution.sol>`: submit a solution over all original variables, then read the verification result and the claim ID.
-- `rift report bound --value <value> --evidence <file>`: submit a justified global bound with brief evidence.
-- `rift report infeasible --evidence <file>`: submit a conclusion that the original problem is infeasible, with brief evidence.
-- `rift report unbounded --evidence <file>`: submit a conclusion that the original problem is unbounded, with brief evidence.
+- `rift report bound --value <value> --evidence <file>`: submit a justified global bound with a packed Lean proof.
+- `rift report infeasible --evidence <file>`: submit a conclusion that the original problem is infeasible, with a packed Lean proof.
+- `rift report unbounded --evidence <file>`: submit a conclusion that the original problem is unbounded, with a packed Lean proof.
 - `rift report retract --claim-id <claim-id>`: retract a claim you found to be wrong.
 - `rift status --json`: read the bounds the Controller currently accepts, the route status, and trust levels.
 
@@ -94,9 +94,14 @@ Read the response to every submission. Sent, accepted, and verified are differen
 
 The mathematical state changes only through the formal reporting interface. Terminal text, analysis logs, Monitor notes, and your final reply do not count as submitted results.
 
-## 6. Keep minimal but sufficient evidence
+## 6. Prove your global claims
 
-Before submitting `bound`, `infeasible`, or `unbounded`, save a non-empty evidence file. A few key solver log lines, a command that reproduces the experiment with its key output, or a short derivation is enough. State clearly how the justification applies to the original model. An unboundedness report should explain the basis for feasibility and for the unlimited improvement of the objective. Existing logs or computed results are fine. You do not need to write a full proof or a long report.
+You design the method and its proof. The Controller independently constructs the final theorem from its frozen MPS, objective sense and the exact decimal requested. The solver lane can still close the run independently. Check `RIFT_PROOF_MODE`, `RIFT_MATHLIB` and `RIFT_LEAN_PREFIX`. If Lean is unavailable you can continue to submit feasible solutions.
+
+- Use `rift proof prepare myproof --kind bound --value 4 --sense min --out draft` with your own claim. The model defaults to `RIFT_MPS`. Inspect `draft/base/Generated.lean`, `RiftMPS.lean` and `RiftModel.lean`. Write `myproof/Solution.lean` importing `Generated` and proving `theorem RiftProof.goal : Contract`. Try it with `LEAN_PATH="$PWD/draft/base:$RIFT_MATHLIB" lean myproof/Solution.lean`. Choose any mathematical representation and prove the needed implication from the original model.
+- For native computation, put plain Lean definitions in `myproof/Native.lean` before preparing. Define `def check (s : String) : Bool`. The Controller computes this itself and grants `Computations.check original = true` as a premise. Combine multiple checks with Boolean conjunction. Use ordinary kernel proofs in Solution.lean. Direct native axioms there will fail.
+- In solver mode you can provide `myproof/facts.json`, e.g. `[{"backend":"cp-sat","mps":"@original"}]`. The broker checks infeasibility of the original or the literal auxiliary MPS text you supply. Prove the connection to the goal in Lean. Use `--mode solver` when preparing. The other broker backend is `highs`.
+- Pack with `rift proof pack myproof > proof.json` and use `--evidence proof.json`. For an exact optimality theorem, prepare with `--kind optimal` and report the bound with `--prove-optimal`. Also submit the candidate solution for the Controller. For infeasibility and unboundedness choose the corresponding kind and omit the value.
 
 ## 7. Keep working, and finishing
 

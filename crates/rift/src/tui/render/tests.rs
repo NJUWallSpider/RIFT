@@ -196,6 +196,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
             }
             Step::Dual(value) => {
                 let claim = Claim::DualBound {
+                    formal: None,
                     value: Finite::try_from(value).unwrap(),
                     evidence: None,
                 };

@@ -313,9 +313,11 @@ impl Adaptive {
                 "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "evidence_option": "--evidence",
+                "proof_format": "rift proof pack <folder>",
+                "proof_mode": std::env::var("RIFT_PROOF_MODE").unwrap_or_else(|_| "native".into()),
                 "usage": {
                     "solution": "solution <file>",
-                    "bound": "bound --value <value> --evidence <file>",
+                    "bound": "bound --value <value> [--prove-optimal] --evidence <file>",
                     "infeasible": "infeasible --evidence <file>",
                     "unbounded": "unbounded --evidence <file>",
                     "retract": "retract --claim-id <claim-id>",

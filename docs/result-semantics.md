@@ -8,7 +8,10 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | --- | --- |
 | `miplib_verified` | The MIPLIB Checker accepted the assignments on the input model within its feasibility and integrality tolerances and recomputed the objective. This supports a feasible solution and its objective value. |
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
-| `agent_reported` | Adaptive supplied the bound or mathematical conclusion. The Controller requires evidence and checks for conflicts with known results. Independent verification of a global claim is a separate step for the user or experiment reviewer. |
+| `kernel` | Lean independently replayed the global claim against the frozen model and fixed semantics. |
+| `native` | A host-generated native check discharged an additional Boolean premise. |
+| `solver` | The Solver Broker supplied auxiliary infeasibility facts. The proof can also use a native check. |
+| `agent_reported` | Historical results and unverified submissions. New Adaptive global claims require successful replay. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
@@ -27,7 +30,7 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
-- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. Either can rely on an `agent_reported` dual bound.
+- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. The numerical gap rule uses floating-point projections. The exact optimality theorem additionally proves attainability at the requested decimal.
 - `infeasible` and `unbounded` reflect an accepted solver or Adaptive claim. Inspect `termination.trust` for its origin.
 - `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
 - `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.
@@ -47,7 +50,7 @@ For example, the first example model ends with the following fields.
 }
 ```
 
-If Adaptive supplies the bound that closes the gap, `dual_source` is `"adaptive"` and `dual_trust` and `termination.trust` are `"agent_reported"`. A checked solution in the same result still has `"miplib_verified"` primal trust.
+If Adaptive supplies the bound that closes the gap, `dual_source` is `"adaptive"` and `dual_trust` and `termination.trust` identify the proof path. See the matching `proof_verified` event for the exact statement, result and dependencies. A checked solution in the same result still has `"miplib_verified"` primal trust.
 
 ## Verify a feasible solution
 
