@@ -76,7 +76,7 @@ Python solver interfaces have separate names. Use `scipy-highs` for SciPy's HiGH
 
 `--network on` enables public network access from tools and web search. A session can record its backend policy as `advisory`. This includes restrictions on solver engines embedded in installed Python wheels, which can rely on prompt instructions. On macOS, an executable outside the allowlist may also be reachable by its absolute path. Consult the recorded environment before relying on a backend policy for isolation.
 
-Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive gets a writable copy of HiGHS source. Building a custom variant requires CMake and a C/C++ toolchain. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
+Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. All solver policies allow only black-box use through the listed commands and public APIs. Adaptive can tune parameters, reformulate models and implement its own algorithms. Enabling `highs` provides the HiGHS CLI and `highspy` without a solver source tree. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
 
 ## Linux CPU limits
 

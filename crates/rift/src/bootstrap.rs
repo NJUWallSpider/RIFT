@@ -160,7 +160,6 @@ async fn survey() -> [(Backend, SolverStatus); 4] {
 fn archive_label(name: &str) -> String {
     match name {
         "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
-        "highs-source" => format!("HiGHS {} source", dependencies::version("highs")),
         _ => {
             let label = match name {
                 "gmp" => "GMP",
@@ -197,9 +196,7 @@ pub async fn setup(requested: Vec<Backend>, yes: bool, lean: bool) -> Result<()>
     let mut downloads = Downloads::default();
     let install_lean = lean && !crate::proof::profile::ready()?;
     downloads.lean = install_lean;
-    for name in ["gmp", "highs-source"] {
-        downloads.add(name);
-    }
+    downloads.add("gmp");
     downloads.python(true)?;
     downloads.codex();
 
@@ -265,7 +262,6 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
             continue;
         }
         if *item == Backend::Highs {
-            downloads.add("highs-source");
             if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
                 downloads.add("highs-cli");
             }

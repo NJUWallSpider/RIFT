@@ -24,7 +24,6 @@ use tokio_util::sync::CancellationToken;
 enum SandboxFixture {
     #[cfg(target_os = "linux")]
     LinuxTools(PathBuf),
-    HighsSource,
     Online,
     ResearchPackages,
     OpenPackages,
@@ -47,9 +46,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let (backends, network, backend) = match fixture.as_ref() {
         Some(SandboxFixture::OpenPackages) => ("open", "off", "highs"),
         Some(SandboxFixture::Online) => ("all", "on", "copt"),
-        Some(SandboxFixture::HighsSource | SandboxFixture::ResearchPackages) => {
-            ("baseline-only", "off", "highs")
-        }
+        Some(SandboxFixture::ResearchPackages) => ("baseline-only", "off", "highs"),
         #[cfg(target_os = "linux")]
         Some(SandboxFixture::LinuxTools(_)) => ("baseline-only", "off", "highs"),
         None => ("baseline-only", "off", "copt"),
@@ -228,9 +225,6 @@ lean myproof/Solution.lean
             Some(SandboxFixture::LinuxTools(unapproved)) => {
                 probe_linux_toolchain(&environment, &client, unapproved).await?;
             }
-            Some(SandboxFixture::HighsSource) => {
-                probe_highs_source(&environment, &client, &model_path).await?;
-            }
             Some(SandboxFixture::ResearchPackages) => {
                 probe_research_packages(&environment, &client).await?;
             }
@@ -270,62 +264,6 @@ lean myproof/Solution.lean
     verified
 }
 
-async fn probe_highs_source(
-    environment: &Environment,
-    client: &crate::agent::codex::Client,
-    model_file: &Path,
-) -> Result<()> {
-    let source = environment
-        .highs_source
-        .as_ref()
-        .context("expected the HiGHS source")?;
-    let cmake_file = source.path.join("CMakeLists.txt");
-    environment
-        .probe(
-            client,
-            &[
-                "sandbox-probe",
-                "write",
-                cmake_file.to_str().context("source path is not UTF-8")?,
-            ],
-            true,
-        )
-        .await?;
-    environment
-        .probe_command_until(
-            client,
-            Path::new("/bin/sh"),
-            &[
-                "-ec",
-                r#"
-printf '\n# sandbox writable\n' >> "$1/CMakeLists.txt"
-cmake -S "$1" -B build \
-    -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHIPO=OFF -DFAST_BUILD=ON \
-    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF > configure.log 2>&1 || {
-    tail -20 configure.log >&2
-    exit 1
-}
-cmake --build build --target highs-bin --parallel 2 > build.log 2>&1 || {
-    tail -20 build.log >&2
-    exit 1
-}
-./build/bin/highs --version
-./build/bin/highs "$2" > solve.log 2>&1 || {
-    tail -12 solve.log >&2
-    exit 1
-}
-grep -Ei 'model status[[:space:]]*:[[:space:]]*optimal' solve.log
-"#,
-                "build-highs",
-                source.path.to_str().context("source path is not UTF-8")?,
-                model_file.to_str().context("model path is not UTF-8")?,
-            ],
-            true,
-            600_000,
-        )
-        .await
-}
-
 async fn probe_research_packages(
     environment: &Environment,
     client: &crate::agent::codex::Client,
@@ -358,7 +296,21 @@ async fn probe_open_packages(
                 "-ec",
                 r#"
 python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
+test ! -e highs-source
 highs --version | grep -F '1.16.0'
+python - "$(command -v highs)" <<'PYTHON'
+import errno, highspy, os, sys
+for path in (sys.argv[1], highspy.__file__):
+    # Probe write access without changing the file even if the sandbox fails.
+    try:
+        fd = os.open(path, os.O_WRONLY)
+    except OSError as exc:
+        if exc.errno in (errno.EPERM, errno.EACCES, errno.EROFS):
+            continue
+        raise
+    os.close(fd)
+    raise AssertionError(f"Writable solver interface: {path}")
+PYTHON
 uv pip list | grep -F highspy
 python -c "$1"
 "#,
@@ -478,12 +430,5 @@ async fn real_codex_installs_only_approved_offline_wheels() -> Result<()> {
 #[ignore = "requires the pinned Codex binary and platform sandbox"]
 async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
     probe_sandbox_inner(Some(SandboxFixture::Online)).await?;
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires the pinned Codex binary, C/C++ toolchain, CMake and the locked HiGHS source"]
-async fn real_codex_builds_a_writable_copy_of_the_frozen_highs_source() -> Result<()> {
-    probe_sandbox_inner(Some(SandboxFixture::HighsSource)).await?;
     Ok(())
 }

@@ -21,8 +21,7 @@ Within the tools this environment permits, you may use any method that is valid 
 - Recognize combinatorial structure and derive results, valid inequalities, bounds, or infeasibility proofs.
 - Convert the MIP into an equivalent model that is easier to solve, or build relaxations, decompositions, and subproblems that are valid for the original problem.
 - Design dynamic programming, graph algorithms, matching, network flow, enumeration, branching search, local search, or other specialized algorithms.
-- Use approved LP, MIP, CP, SAT, SMT, or other backends and combine their strengths. Tune parameters, supply starting solutions, change the formulation, and use public callback or extension interfaces.
-- Use approved modifiable source code to rewrite solver algorithms and data structures directly. You do not need to preserve generality, the existing architecture, or interface compatibility.
+- Treat approved solvers as black boxes. Use their listed command-line tools and public APIs to tune parameters, supply starting solutions, use documented callbacks and combine results.
 - Write, compile, and run algorithms in Python, C, C++, Rust, or any other approved language, and use existing math and algorithm libraries directly.
 
 These are candidate methods, not mandatory stages. There is no need to write new programs just to show algorithmic novelty. If an off-the-shelf method is fastest, use it. If a mathematical proof settles the problem right away, submit the well-justified conclusion directly.
@@ -67,7 +66,7 @@ Check the following cases carefully:
 - For decomposition or enumeration, handle correctly every branch that may still contain an optimal solution. Do not use the optimal value of one subproblem in place of a bound for the original model.
 - Adding an objective cutoff and proving that no better solution exists can support an optimality proof when a known feasible solution exists and the strict-improvement condition is correct. It does not let you report the infeasibility of the restricted model as infeasibility of the original model. When you use objective lattices, integer rounding, or other rounding, prove that the conditions for it hold.
 - Model scaling, objective transformations, variable elimination, and integralization must all map the objective and bounds back correctly. Discretizing continuous variables usually does not preserve equivalence with the original problem.
-- Loosening the MIP gap, using approximation algorithms, relying on floating-point tolerances, or modifying a solver cannot by themselves produce a stronger global bound.
+- Loosening the MIP gap, using approximation algorithms, or relying on floating-point tolerances cannot by themselves produce a stronger global bound.
 
 ### 4.3 Optimality, infeasibility, and unboundedness
 

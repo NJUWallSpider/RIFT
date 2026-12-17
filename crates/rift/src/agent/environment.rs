@@ -24,7 +24,6 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod linux;
 
 pub const PROFILE: &str = "rift-session";
-pub(super) const HIGHS_SOURCE_INTERFACE: &str = "c_cpp_source:workspace/highs-source";
 #[cfg(test)]
 const PROBE_TIMEOUT_MS: u32 = if cfg!(target_os = "linux") {
     8_000
@@ -46,7 +45,6 @@ pub struct Environment {
     pub report: PathBuf,
     pub tools_root: PathBuf,
     pub allowed_backends: Vec<AllowedBackend>,
-    pub highs_source: Option<HighsSource>,
     pub wheelhouse: Option<Wheelhouse>,
     uv: PathBuf,
     python: PathBuf,
@@ -64,12 +62,6 @@ pub struct Environment {
 pub struct AllowedBackend {
     pub name: String,
     pub interfaces: Vec<String>,
-}
-
-pub struct HighsSource {
-    pub path: PathBuf,
-    pub hash: String,
-    pub version: Option<String>,
 }
 
 pub struct Wheelhouse {
@@ -257,17 +249,7 @@ impl Environment {
         let mut allowed_backends =
             install_solver_tools(config, &bin, &mut access, &mut environment)?;
         let wheelhouse = install_wheelhouse(config, &root, cancel)?;
-        let highs_source = prepare_source(paths, config, cancel)?;
-        extend_backend_interfaces(
-            &mut allowed_backends,
-            config,
-            wheelhouse.as_ref(),
-            highs_source.is_some(),
-        );
-        if highs_source.is_some() {
-            #[cfg(target_os = "macos")]
-            install_mac_build_tools(&bin, &mut access)?;
-        }
+        extend_backend_interfaces(&mut allowed_backends, config, wheelhouse.as_ref());
         #[cfg(target_os = "linux")]
         {
             linux::set_solver_library_path(&access, &mut environment)?;
@@ -281,7 +263,6 @@ impl Environment {
             report,
             tools_root: root,
             allowed_backends,
-            highs_source,
             wheelhouse,
             uv,
             python,
@@ -619,39 +600,6 @@ fn stage_python(
     Ok((uv, python))
 }
 
-#[cfg(target_os = "macos")]
-fn install_mac_build_tools(bin: &Path, access: &mut BTreeMap<String, &'static str>) -> Result<()> {
-    for name in ["cmake", "ninja"] {
-        let installed = executable_candidates(
-            name,
-            ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from),
-        );
-        let Some((found, executable)) = installed.first() else {
-            continue;
-        };
-        symlink(executable, bin.join(name))?;
-        access.insert(string(found)?, "read");
-        access.insert(string(executable)?, "read");
-        if name == "cmake"
-            && let Some(prefix) = executable.parent().and_then(Path::parent)
-        {
-            let share = prefix.join("share");
-            if share.is_dir() {
-                for entry in fs::read_dir(share)? {
-                    let entry = entry?;
-                    let name = entry.file_name();
-                    if (name == "cmake" || name.to_string_lossy().starts_with("cmake-"))
-                        && entry.path().is_dir()
-                    {
-                        access.insert(string(&entry.path().canonicalize()?)?, "read");
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 pub(super) fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
     access
@@ -812,7 +760,6 @@ fn extend_backend_interfaces(
     allowed: &mut Vec<AllowedBackend>,
     config: &SolveConfig,
     wheelhouse: Option<&Wheelhouse>,
-    has_highs_source: bool,
 ) {
     let mut add_interface = |backend: &str, interface: String| {
         if let Some(entry) = allowed.iter_mut().find(|entry| entry.name == backend) {
@@ -846,15 +793,6 @@ fn extend_backend_interfaces(
                 }
             }
         }
-    }
-    if has_highs_source
-        && config
-            .settings
-            .adaptive
-            .backends
-            .allows("highs", config.settings.solver.backend)
-    {
-        add_interface("highs", HIGHS_SOURCE_INTERFACE.into());
     }
 }
 
@@ -909,126 +847,6 @@ fn install_wheelhouse(
     }))
 }
 
-fn prepare_source(
-    paths: &SessionPaths,
-    config: &SolveConfig,
-    cancel: &CancellationToken,
-) -> Result<Option<HighsSource>> {
-    let source = if crate::bootstrap::using_fixtures() {
-        std::env::var_os("RIFT_TEST_HIGHS_SOURCE").map(PathBuf::from)
-    } else {
-        dependencies::installed("highs-source")
-    };
-    prepare_source_from(paths, config, source.as_deref(), cancel)
-}
-
-fn prepare_source_from(
-    paths: &SessionPaths,
-    config: &SolveConfig,
-    source: Option<&Path>,
-    cancel: &CancellationToken,
-) -> Result<Option<HighsSource>> {
-    if !config
-        .settings
-        .adaptive
-        .backends
-        .allows("highs", config.settings.solver.backend)
-    {
-        return Ok(None);
-    }
-    let source = source
-        .filter(|path| path.is_dir())
-        .context("HiGHS source is unavailable. Run rift setup")?;
-    let source = source.canonicalize()?;
-    let target = paths.workspace.join("highs-source");
-    anyhow::ensure!(
-        !target.starts_with(&source),
-        "HiGHS source contains its session destination"
-    );
-    fs::create_dir_all(&target)?;
-    let mut hash = blake3::Hasher::new();
-    copy_source(&source, &source, &target, &mut hash, cancel)?;
-    Ok(Some(HighsSource {
-        version: highs_version(&target),
-        path: target,
-        hash: hash.finalize().to_hex().to_string(),
-    }))
-}
-
-fn highs_version(source: &Path) -> Option<String> {
-    let text = fs::read_to_string(source.join("Version.txt")).ok()?;
-    let mut parts = Vec::with_capacity(3);
-    for prefix in ["HIGHS_MAJOR=", "HIGHS_MINOR=", "HIGHS_PATCH="] {
-        let part = text
-            .lines()
-            .find_map(|line| line.trim().strip_prefix(prefix))?;
-        let number: u32 = part.parse().ok()?;
-        parts.push(number.to_string());
-    }
-    Some(parts.join("."))
-}
-
-fn copy_source(
-    root: &Path,
-    source: &Path,
-    target: &Path,
-    hash: &mut blake3::Hasher,
-    cancel: &CancellationToken,
-) -> Result<()> {
-    use std::io::{Read, Write};
-    let mut files = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
-    files.sort_by_key(std::fs::DirEntry::file_name);
-    for file in files {
-        anyhow::ensure!(
-            !cancel.is_cancelled(),
-            "HiGHS source preparation interrupted"
-        );
-        let meta = file.file_type()?;
-        let path = file.path();
-        let name = file.file_name();
-        if [".git", "build", "_build", ".DS_Store"]
-            .iter()
-            .any(|skip| name == *skip)
-        {
-            continue;
-        }
-        let destination = target.join(path.strip_prefix(root)?);
-        if meta.is_dir() {
-            fs::create_dir(&destination)?;
-            copy_source(root, &path, target, hash, cancel)?;
-        } else if meta.is_file() {
-            let mut input = fs::File::open(&path)?;
-            let metadata = input.metadata()?;
-            let mut output = fs::File::create(&destination)?;
-            let key = string(path.strip_prefix(root)?)?;
-            hash.update(&(key.len() as u64).to_le_bytes());
-            hash.update(key.as_bytes());
-            hash.update(&metadata.len().to_le_bytes());
-            let mut buffer = [0u8; 64 * 1024];
-            let mut remaining = metadata.len();
-            while remaining != 0 {
-                anyhow::ensure!(
-                    !cancel.is_cancelled(),
-                    "HiGHS source preparation interrupted"
-                );
-                let length = remaining.min(buffer.len() as u64) as usize;
-                input.read_exact(&mut buffer[..length])?;
-                hash.update(&buffer[..length]);
-                output.write_all(&buffer[..length])?;
-                remaining -= length as u64;
-            }
-            anyhow::ensure!(
-                input.read(&mut buffer[..1])? == 0,
-                "HiGHS source changed during preparation"
-            );
-            output.set_permissions(Permissions::from_mode(
-                0o600 | metadata.permissions().mode() & 0o100,
-            ))?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn string(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
@@ -1047,84 +865,4 @@ pub(super) fn inline<T: AsRef<str>>(values: &BTreeMap<String, T>) -> Result<Stri
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(format!("{{{}}}", entries.join(",")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::Parser;
-    use rift_core::SessionId;
-
-    fn solve_config(args: &[&str]) -> Result<SolveConfig> {
-        let cli = crate::cli::Cli::try_parse_from(args)?;
-        crate::config::Settings::default().resolve(cli.solve)
-    }
-
-    #[test]
-    fn highs_source_follows_allowed_backends_and_is_writable_in_workspace() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let source = temp.path().join("src-highs");
-        fs::create_dir(&source)?;
-        fs::write(
-            source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
-        )?;
-        fs::write(source.join("CMakeLists.txt"), "project(HiGHS)\n")?;
-        let mps = temp.path().join("m.mps");
-        fs::write(&mps, "NAME M\nENDATA\n")?;
-        let cancel = CancellationToken::new();
-
-        // --backend gurobi --agent-backends open allows highs -> source copied into workspace & writable
-        let paths_open = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
-        let open_cfg = solve_config(&[
-            "rift",
-            mps.to_str().unwrap(),
-            "--backend",
-            "gurobi",
-            "--agent-backends",
-            "open",
-        ])?;
-        let prepared = prepare_source_from(&paths_open, &open_cfg, Some(&source), &cancel)?
-            .context("expected highs source for the open backend policy")?;
-        assert_eq!(prepared.path, paths_open.workspace.join("highs-source"));
-        assert_eq!(
-            prepared.version.as_deref(),
-            Some(dependencies::version("highs"))
-        );
-        assert_ne!(
-            fs::metadata(prepared.path.join("CMakeLists.txt"))?
-                .permissions()
-                .mode()
-                & 0o200,
-            0
-        );
-
-        // --backend scip --agent-backends baseline-only disallows highs -> None even if source missing
-        let paths_research =
-            SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
-        let research_cfg = solve_config(&[
-            "rift",
-            mps.to_str().unwrap(),
-            "--backend",
-            "scip",
-            "--agent-backends",
-            "baseline-only",
-        ])?;
-        let missing = temp.path().join("does-not-exist");
-        assert!(
-            prepare_source_from(&paths_research, &research_cfg, Some(&missing), &cancel)?.is_none()
-        );
-
-        // --backend highs --agent-backends baseline-only requires source -> errors if missing
-        let highs_cfg = solve_config(&[
-            "rift",
-            mps.to_str().unwrap(),
-            "--backend",
-            "highs",
-            "--agent-backends",
-            "baseline-only",
-        ])?;
-        assert!(prepare_source_from(&paths_research, &highs_cfg, Some(&missing), &cancel).is_err());
-        Ok(())
-    }
 }

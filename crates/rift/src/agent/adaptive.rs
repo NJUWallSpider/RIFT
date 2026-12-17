@@ -1,7 +1,7 @@
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
-    environment::{Environment, HIGHS_SOURCE_INTERFACE, PROFILE},
+    environment::{Environment, PROFILE},
 };
 use crate::{
     config::SolveConfig,
@@ -31,7 +31,6 @@ use tokio_util::sync::CancellationToken;
 const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
 const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
-const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
@@ -115,8 +114,6 @@ impl Adaptive {
                     "wheelhouse": self.environment.wheelhouse.is_some(),
                     "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
                     "python_environment": self.environment.python_context(Path::to_path_buf),
-                    "highs_source_hash": self.environment.highs_source.as_ref().map(|source| &source.hash),
-                    "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
             let context_path = self.write_context_files()?;
@@ -284,7 +281,6 @@ impl Adaptive {
                 let interfaces: Vec<_> = backend
                     .interfaces
                     .iter()
-                    .filter(|interface| interface.as_str() != HIGHS_SOURCE_INTERFACE)
                     .map(|interface| path(Path::new(interface)))
                     .collect();
                 json!({"name": backend.name, "interfaces": interfaces})
@@ -334,10 +330,7 @@ impl Adaptive {
             "python_environment": self.environment.python_context(path),
             "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
-            "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
-                "path": path(&source.path),
-                "version": source.version,
-            })),
+            "solver_access": "black_box",
             "relative_gap": self.config.gap_limit,
         });
         let context_path = self.paths.input.join("context.md");
@@ -350,10 +343,6 @@ impl Adaptive {
         let mut prompt = ADAPTIVE.replace("{{context_path}}", &context_path.display().to_string());
         prompt.push_str("\n\n");
         prompt.push_str(ENVIRONMENT);
-        if self.environment.highs_source.is_some() {
-            prompt.push_str("\n\n");
-            prompt.push_str(HIGHS_SOURCE);
-        }
         prompt
     }
 }
@@ -364,7 +353,6 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
         ("adaptive.md", ADAPTIVE),
         ("adaptive-goal.md", GOAL),
         ("environment.md", ENVIRONMENT),
-        ("highs-source.md", HIGHS_SOURCE),
         ("context.md", CONTEXT),
         ("feedback.md", FEEDBACK),
     ] {

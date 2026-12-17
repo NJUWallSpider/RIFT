@@ -23,18 +23,6 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let model = temp.path().join("input model.mps");
         fs::write(&model, MPS).unwrap();
-        let highs_source = temp.path().join("highs-source");
-        fs::create_dir(&highs_source).unwrap();
-        fs::write(
-            highs_source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
-        )
-        .unwrap();
-        fs::write(
-            highs_source.join("CMakeLists.txt"),
-            "cmake_minimum_required(VERSION 3.15)\n",
-        )
-        .unwrap();
         symlink(
             env!("CARGO_BIN_EXE_rift-test-worker"),
             temp.path().join("rift-worker-highs"),
@@ -49,10 +37,6 @@ impl Fixture {
             .env("RIFT_WORKER_DIR", self.temp.path())
             .env("RIFT_CODEX_PATH", env!("CARGO_BIN_EXE_rift-test-codex"))
             .env("RIFT_TEST_FIXTURES", "1")
-            .env(
-                "RIFT_TEST_HIGHS_SOURCE",
-                self.temp.path().join("highs-source"),
-            )
             .env("RIFT_DATA_DIR", self.temp.path())
             .env("RIFT_CONFIG_FILE", self.temp.path().join("config.toml"));
         command
@@ -629,69 +613,36 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
 }
 
 #[test]
-fn highs_source_is_writable_in_workspace_when_allowed_and_omitted_when_disallowed() {
-    let fixture = Fixture::new();
-    let result = checked(
-        fixture
-            .solve("bound_hold", 8.0, true, "json")
-            .env("RIFT_TEST_CODEX_SCENARIO", "cooperate")
-            .output()
-            .unwrap(),
-        0,
-    );
-    assert_eq!(result.status, TerminationReason::Optimal);
-    let root = fixture.root();
-    let copied_cmake = root.join("adaptive/workspace/highs-source/CMakeLists.txt");
-    assert!(copied_cmake.is_file());
-    assert_ne!(
-        fs::metadata(&copied_cmake).unwrap().permissions().mode() & 0o200,
-        0,
-        "workspace highs-source must be writable"
-    );
-    let status_json: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("input/status.json")).unwrap()).unwrap();
-    assert!(status_json.get("remaining_seconds").is_none());
-    assert!(status_json["snapshot"].get("remaining_ms").is_none());
-    assert!(status_json["snapshot"].get("resources").is_none());
+fn adaptive_only_exposes_black_box_solver_interfaces() {
+    for target in rift_core::dependencies::LOCK.targets.values() {
+        assert!(target.archives.contains_key("highs-cli"));
+        assert!(!target.archives.contains_key("highs-source"));
+    }
 
-    // The SCIP-only session does not use or require the HiGHS source.
-    let research = Fixture::new();
-    let scip_result = checked(
-        research
-            .solve("bound_hold", 5.0, true, "json")
-            .args(["--agent-backends", "scip"])
-            .env("RIFT_TEST_CODEX_SCENARIO", "cooperate")
-            .env_remove("RIFT_TEST_HIGHS_SOURCE")
-            .output()
-            .unwrap(),
-        0,
-    );
-    assert_eq!(scip_result.status, TerminationReason::Optimal);
-    assert!(
-        !research
-            .root()
-            .join("adaptive/workspace/highs-source")
-            .exists()
-    );
-
-    // When highs is allowed and source is missing, adaptive environment fails directly.
-    let missing = Fixture::new();
-    let missing_result = checked(
-        missing
-            .solve("incumbent_hold", 3.0, true, "json")
-            .env_remove("RIFT_TEST_HIGHS_SOURCE")
-            .output()
-            .unwrap(),
-        0,
-    );
-    let adaptive_exit = missing_result.adaptive.native_exit.unwrap();
-    assert_eq!(adaptive_exit.kind, rift_core::event::LaneExitKind::Failed);
-    assert!(
-        adaptive_exit
-            .detail
-            .unwrap()
-            .contains("HiGHS source is unavailable")
-    );
+    for policy in ["highs", "scip"] {
+        let fixture = Fixture::new();
+        let result = checked(
+            fixture
+                .solve("bound_hold", 8.0, true, "json")
+                .args(["--agent-backends", policy])
+                .env("RIFT_TEST_CODEX_SCENARIO", "cooperate")
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(result.status, TerminationReason::Optimal);
+        let root = fixture.root();
+        assert!(!root.join("adaptive/workspace/highs-source").exists());
+        assert!(!root.join("adaptive/highs-source.md").exists());
+        let environment = fs::read_to_string(root.join("adaptive/environment.json")).unwrap();
+        assert!(!environment.contains("highs_source"));
+        assert!(!environment.contains("c_cpp_source:"));
+        let status_json: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("input/status.json")).unwrap()).unwrap();
+        assert!(status_json.get("remaining_seconds").is_none());
+        assert!(status_json["snapshot"].get("remaining_ms").is_none());
+        assert!(status_json["snapshot"].get("resources").is_none());
+    }
 }
 
 #[test]

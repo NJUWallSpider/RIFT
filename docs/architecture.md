@@ -24,7 +24,7 @@ Baseline is a separate process for a pinned native solver. HiGHS is the default.
 
 ## Adaptive
 
-Adaptive is a Codex session with a writable workspace, a read-only model copy, read access to the Baseline log, and the solver interfaces permitted for the run. It can inspect coefficients, derive a reformulation, write or compile programs, and use their results in a claim. When HiGHS is enabled for Adaptive, it can work on its own copy of the HiGHS source.
+Adaptive is a Codex session with a writable workspace, a read-only model copy, read access to the Baseline log, and the solver interfaces permitted for the run. It can inspect coefficients, derive a reformulation, write or compile programs, and use their results in a claim. Adaptive uses approved solvers as black boxes through their command-line tools and public APIs.
 
 RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or global claims without evidence files. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
 

@@ -25,9 +25,9 @@ General numerical computing, sparse matrices, symbolic computation, graph algori
 
 The restrictions apply to **the solving engine actually used**, not to a Python package or API name. For example, SciPy, OR-Tools, and Pyomo can wrap different backends. Before calling their optimization interfaces, confirm that the engine actually used is approved. Do not call a forbidden backend indirectly through another package, a command-line program, or a service. Any other off-the-shelf general-purpose optimization package must also comply with this run's tool list.
 
-You may implement any mathematical algorithm yourself, including LP, MIP, CP, SAT, and DP methods. Restrictions on off-the-shelf backends do not restrict your own algorithmic work. Implementing something yourself does not include obtaining and calling the source code or binaries of an existing solver from an unauthorized source.
+Use every supplied solver as a black box through its listed command-line tools or public APIs. Do not obtain, inspect, modify or rebuild solver source code, patch or replace solver binaries or bindings, or call private interfaces. This rule also applies when network access is on.
 
-HiGHS source access is tied to the `highs` backend. Whenever `allowed_backends` includes `highs`, the environment automatically provides modifiable HiGHS source code in the workspace. When `allowed_backends` does not include `highs`, no source is provided, and you may not look for, download, or read unauthorized HiGHS or other solver source code to get around the backend restrictions.
+You may design and compile your own algorithms, including LP, MIP, CP, SAT and DP methods. You may reformulate models, tune solver parameters and use documented callbacks.
 
 ## 3. Network and software packages
 
@@ -38,4 +38,4 @@ Follow `network_policy`:
 
 Use the read-only Python environment in `python_environment`. Invoke `python` or `RIFT_PYTHON`, or use `uv run --no-sync`. Do not install or update packages, create a replacement environment, resolve dependencies, or download additional packages during the solve. SciPy and OR-Tools can include engines distinct from the standalone solvers. Use an optimization engine only when its interface appears in `allowed_backends`.
 
-Network, installation, backend, and source permissions must all be satisfied at once. A prohibition in one cannot be bypassed through a permission in another. Do not send the full original MPS, variable data, costs, model structure fingerprints, or other potentially sensitive information to unauthorized external services.
+Network, installation and backend permissions must all be satisfied at once. A prohibition in one cannot be bypassed through a permission in another. Do not send the full original MPS, variable data, costs, model structure fingerprints, or other potentially sensitive information to unauthorized external services.

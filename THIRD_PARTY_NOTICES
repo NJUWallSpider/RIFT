@@ -37,12 +37,10 @@ components retain their upstream licenses, copyrights, and notices.
   [GMP_jll release](https://github.com/JuliaBinaryWrappers/GMP_jll.jl/releases/tag/GMP-v6.3.0%2B5) ·
   [GMP terms](https://gmplib.org/manual/Copying) ·
   [zlib terms](https://zlib.net/zlib_license.html)
-- **HiGHS.** RIFT uses the pinned HiGHS release
-  and keeps its `LICENSE.txt`, `THIRD_PARTY_NOTICES.md` and the notices in
-  `extern/` in the source tree that Adaptive copies into a session.
-  Retain those notices and the applicable license texts when redistributing
-  that source or binaries built from it, including modified versions.
-  [HiGHS source and licenses](https://github.com/ERGO-Code/HiGHS/tree/v1.16.0)
+- **HiGHS.** RIFT uses the pinned HiGHS library, command-line binary
+  and Python bindings. Retain the applicable license texts and third-party
+  notices when redistributing these components.
+  [HiGHS upstream and licenses](https://github.com/ERGO-Code/HiGHS/tree/v1.16.0)
 - **SCIP and PCRE2.** Setup obtains the pinned SCIP Optimization Suite
   with its archive notices. On Linux the cache also preserves the two
   upstream license files from the pinned PCRE2 companion archive.
