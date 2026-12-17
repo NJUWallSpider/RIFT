@@ -15,6 +15,8 @@ Linux 正式核验需要可创建用户命名空间的 Bubblewrap、libseccomp �
 
 可以继续使用宿主指定的 `RIFT_LEAN_PREFIX` 和 `RIFT_MATHLIB`（用冒号分隔的可信 Lean 库目录）。若安装时指定外部 Mathlib，应当提供完整、锁定版本的 Lake 包目录。仅有部分库的旧环境仍可使用原有基础语义及宿主的 `native_decide` 路径。删除这两个环境变量即可使用 RIFT 管理的版本。
 
+升级 NativeGate 或 RiftMPS 后，用新版 `rift setup` 重建公共模块。显式指定 `RIFT_LEAN_LIB` 时请指向对应版本的产物，核验器会拒绝与当前源码不一致的旧环境。
+
 ## 声明和证明
 
 Adaptive 启动时可直接写 `import Instance`。只读的 `$RIFT_INSTANCE` 提供冻结原件 `original`、标准解析器和 MILP 数学语义。探索、编写引理和启动耗时计算都不需要目标。
@@ -49,7 +51,7 @@ lean myproof/Solution.lean
 rift proof verify myproof
 ```
 
-编辑检查和提交自动解析 `Solution.lean` 中的 `rift_fact` 引用和同目录的 `Native.lean`。可用 `#print Goal` 查看含前提的完整命题。核验时宿主从冻结的提交和权威目标重新构建命题。直接提交也可以跳过编辑检查。在线无需填写目标数值、方向或模型。
+编辑检查和提交自动解析 `Solution.lean` 中的 `rift_fact` 引用和同目录的 `Native.lean`。用 `#print Goal` 查看命题。使用 Native 时，再用 `#print RiftClaim` 查看 Solver 前提和原问题结论。核验时宿主从冻结的提交和权威目标重新构建命题。直接提交也可以跳过编辑检查。在线无需填写目标数值、方向或模型。
 
 默认异步返回任务 ID。`rift proof status <id>` 可查询 Native 或核验收据，`rift proof verify myproof --wait` 可同步等待。失败后允许修改证明并重试。成功后 Controller 直接更新状态。
 
@@ -67,9 +69,33 @@ Adaptive 的 `lean Test.lean` 对无导入的临时文件使用公共环境。`l
 
 用宿主的 `RIFT_PROOF_MODE` 限制在线能力。最终收据使用提交实际依赖的最高等级。
 
-`Native.lean` 仅接收普通 `def`，并定义 `check : String → Bool`。只允许受控的 Std 与 RiftMPS 计算，不能导入模块、运行命令、添加属性或引入公理。宿主检查定义后，从同一模块生成数学证明依赖与计算程序，通过 `leanc -O3` 链接预编译解析器，在独立沙箱中检查冻结原件。`Solution.lean` 中直接使用 `native_decide` 不会得到授权。
+### Native 计算
 
-同一会话内，修改 Solution、目标界或 Solver Fact 不会使相同 Native 计算失效。更换 Native 源码或输入后重新执行。只有成功结果可复用。失败或取消后可重试。预算允许时，原生计算和事实核验与数学证明并行，正式数学证明同一时间只有一个。收据中的 `stages`、`native`、`facts` 记录耗时和命中情况。
+在 `Native.lean` 中定义可执行的 `check : String → Bool`。宿主提供 `Computations` 命名空间。算法可以附带辅助引理，例如证明数组下标合法。
+
+```lean
+import Mathlib.Tactic.Linarith
+
+lemma firstIndex (n : Nat) (h : 1 ≤ n) : 0 < n := by linarith
+
+def first (a : Array Nat) (h : 1 ≤ a.size) : Nat :=
+  a[0]'(firstIndex _ h)
+
+def check (text : String) : Bool :=
+  let a := #[text.length]
+  decide (0 < first a (by simp [a]))
+```
+
+- 已加载 Init、Std 和 RiftMPS，辅助定理可用 `unfold` 展开解析器。可以按需导入宿主管理的 Mathlib 模块或整个 `Mathlib`。宿主将它们作为 `public meta import` 加载，供定理、证明策略及证明用 `noncomputable def` 使用。Lean 编译器检查可执行依赖，计算代码请使用自身定义、Init、Std 和 RiftMPS。
+- 支持 `def`、`abbrev`、`structure`、`inductive`、`class`、`instance`、`theorem`、`lemma` 和可终止的 `mutual` 互递归。可用 `namespace`、`section`、`variable`、`open`、`where`、`termination_by`、`decreasing_by`。普通实例与 `@[simp]` 自动限制在对应命名空间内，解答可用 `open Computations` 或打开相应子命名空间来启用。还支持 `@[inline]`、`@[noinline]` 和派生 `DecidableEq`、`Repr`、`BEq`、`Hashable`、`Inhabited`、`Ord`。
+- 策略不按名称逐项放行。可使用 `rw`、`cases`、`induction`、`omega`、`linarith`、`ring`、`aesop` 等。支持 `decide +kernel` 等布尔开关，限制可执行任意表达式的策略配置。`set_option` 只接受正整数的 `maxHeartbeats`、`maxRecDepth`、`synthInstance.maxHeartbeats` 和 `synthInstance.maxSize`。
+- 可写 `#check`、`#print`。提前运行后可用 `rift proof status ID` 查看最近的诊断输出。调试执行放在单独的 `Test.lean` 中，使用 `lean Test.lean` 运行 `#eval`，其结果没有证明效力。
+
+禁止自定义公理、`sorry`、`admit`、`unsafe`、`partial`、自定义语法和元程序、外部文件及实现替换。禁止自行使用 `native_decide`、`decide +native` 或 `bv_decide` 等引入额外计算信任的机制。`partial_fixpoint` 有数学语义，但允许不终止，暂不用于受控计算。
+
+NativeGate 对新增声明做传递公理审计，并用内核重放数学定义和定理。Lean 为递归和归纳类型生成的运行时辅助实现仍属于编译器信任范围。宿主将原问题、方向、目标值与 Solver 前提单独编译为 `RiftClaim`，再构造 `Goal := Computations.check original = true → RiftClaim`。只有宿主从同一次编译取得的定义和原生程序才能配对使用。编译、运行和解答核验使用独立工作目录。内核重放检查推理，原生计算返回 `true` 仍依赖受信任的编译器与运行时。
+
+同一会话内，修改 Solution、目标界或 Solver Fact 不会使相同 Native 计算失效。更换 Native 源码或输入后重新执行。只有成功结果可复用。失败或取消后可重试。预算允许时，原生计算和事实核验与数学证明并行，正式数学证明同一时间只有一个。收据中的 `stages`、`native`、`facts` 记录耗时和命中情况。`native` 还记录引擎、环境、输入、源码和编译产物的摘要。宿主只查询会话私有缓存，提交者提供的收据无效。
 
 ## 离线重放与兼容性
 
@@ -138,6 +164,7 @@ cargo test --locked -p rift --bin rift solver_hooks_and_replay -- --ignored --no
 # 设置 RIFT_TEST_SNOWY_MPS 为 neos-4338804-snowy.mps.gz 的绝对路径后运行
 cargo test --locked -p rift --bin rift snowy_broker_reuse -- --ignored --nocapture
 cargo test --locked -p rift --bin rift online_proof_tasks_and_controller -- --ignored --nocapture
+python3 proof/tests/native.py
 python3 proof/tests/replay.py
 # 提供已安装的 RIFT_LEAN_LIB、RIFT_LEAN_PREFIX、RIFT_MATHLIB 环境，记录首轮和仅改证明后的耗时
 python3 proof/tests/performance.py /path/to/neos-4763324-toguru.mps.gz

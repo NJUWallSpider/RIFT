@@ -60,12 +60,14 @@ env["LEAN_PATH"] = os.pathsep.join(map(str, [lib, *deps]))
 run("lean", "--stdin", input=b"import Mathlib\n#check Finset.sum_comm\n")
 for mod in ("RiftMPS", "NativeGate", "RiftModel", "RiftCP", "RiftPrelude", "Export", "InspectMPS"):
     shutil.copyfile(HERE / (mod + ".lean"), lib / (mod + ".lean"))
-    c = ["-c", mod + ".c"] if mod in ("RiftMPS", "NativeGate", "Export", "InspectMPS") else []
+    c = ["-c", mod + ".c"] if mod in ("RiftMPS", "Export", "InspectMPS") else []
     run("lean", "-j2", "-o", mod + ".olean", *c, mod + ".lean", cwd=lib)
-    if mod in ("RiftMPS", "NativeGate"):
+    if mod == "RiftMPS":
         run("leanc", "-O3", "-c", mod + ".c", "-o", mod + ".o", cwd=lib)
 archive = native / "libRift.a"
-run("llvm-ar", "rcs", archive, "RiftMPS.o", "NativeGate.o", cwd=lib)
+# The gate and proof libraries are compile-time dependencies only.
+archive.unlink(missing_ok=True)
+run("llvm-ar", "rcs", archive, "RiftMPS.o", cwd=lib)
 for mod in ("Export", "InspectMPS"):
     run("leanc", "-O3", mod + ".c", archive, "-o", native / mod, cwd=lib)
 

@@ -1,4 +1,6 @@
-import Std
+module
+public import Std
+public section
 
 /-! Linear MPS, whitespace-delimited, one data set per section. Row and column
     indices follow first occurrence. All finite input quantities are rationals. -/

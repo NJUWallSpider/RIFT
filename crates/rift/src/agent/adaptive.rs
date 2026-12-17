@@ -32,6 +32,7 @@ const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
 const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
+const PROOF_GUIDE: &str = include_str!("../../../../prompts/proof.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
 pub struct Adaptive {
@@ -286,6 +287,8 @@ impl Adaptive {
                 json!({"name": backend.name, "interfaces": interfaces})
             })
             .collect();
+        let guide = self.paths.input.join("proof.md");
+        write_readonly(&guide, PROOF_GUIDE)?;
         let context_json = json!({
             "session_id": snapshot.session_id,
             "model": {
@@ -309,12 +312,12 @@ impl Adaptive {
                 "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
                 "instance": "import Instance",
-                "proof_goal": "收到 proof_goal_issued 后，读取 $RIFT_GOAL 并证明 theorem solution : Goal。",
+                "proof_goal": "目标就绪后读取 $RIFT_GOAL。",
                 "proof_target": "rift status --json",
                 "proof_submit": "rift proof verify <folder> [--wait]",
                 "proof_status": "rift proof status <id>",
                 "native_start": "rift proof native <folder>",
-                "proof_mode": crate::broker::mode(),
+                "guide": path(&guide),
                 "broker_backends": crate::broker::allowed(&self.config),
                 "usage": {
                     "solution": "solution <file>",
@@ -354,6 +357,7 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
         ("adaptive-goal.md", GOAL),
         ("environment.md", ENVIRONMENT),
         ("context.md", CONTEXT),
+        ("proof.md", PROOF_GUIDE),
         ("feedback.md", FEEDBACK),
     ] {
         hash.update(file.as_bytes());

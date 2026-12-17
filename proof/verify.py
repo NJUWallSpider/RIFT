@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,7 @@ Nat.land Nat.lor Nat.xor Nat.shiftLeft Nat.shiftRight String.ofList Char.ofNat
 List eagerReduce Nat String String.mk Char optParam autoParam semiOutParam outParam
 Quot Quot.mk Quot.lift Quot.ind""".split()
 MAX = 64 << 20
+MODULE_PARTS = (".olean", ".olean.server", ".olean.private", ".ir", ".ir.sig")
 
 
 def require(condition, detail):
@@ -123,11 +125,8 @@ def generate(base, source, args, bundle):
     premises = []
     if "native" in bundle:
         require(args.mode in ("native", "solver"), "native path disabled")
+        require(isinstance(bundle["native"], str), "expected Native.lean source")
         (base / "Native.lean").write_text(bundle["native"])
-        (base / "Computations.lean").write_text(
-            "import NativeGate\nnamespace Computations\nrift_native_definitions\nend Computations\n")
-        imports.append("import Computations")
-        premises.append("Computations.check original = true")
     for i, fact in enumerate(facts):
         allowed = os.getenv("RIFT_BROKER_ALLOWED", "cp-sat,highs").split(",")
         require(args.mode == "solver" and isinstance(fact, dict)
@@ -168,6 +167,12 @@ def generate(base, source, args, bundle):
         goal = f"m.{kind}"
     sense = "true" if args.sense == "max" else "false"
     premises.append(f"Rift.onInput original (fun m => m.maximize = {sense} ∧ {goal})")
+    if "native" in bundle:
+        # Elaborate the frozen claim and solver facts without any agent declarations.
+        claim = "abbrev RiftClaim : Prop :=\n  " + " →\n  ".join(premises)
+        (base / "RiftClaim.lean").write_text("\n".join(imports + defs + [claim]) + "\n")
+        imports, defs = ["import RiftClaim", "import Computations"], []
+        premises = ["Computations.check original = true", "RiftClaim"]
     module, prop, theorem = names(bundle)
     contract = f"def {prop} : Prop :=\n  " + " →\n  ".join(premises)
     (base / f"{module}.lean").write_text("\n".join(imports + defs + [contract]) + "\n")
@@ -203,6 +208,7 @@ class Replay:
         deps = [Path(p).resolve() for p in os.environ["RIFT_MATHLIB"].split(":")
                 if p and Path(p).is_dir()]
         require(deps, "RIFT_MATHLIB contains no Lean libraries")
+        self.mathlib = next((p for p in deps if (p / "Mathlib").is_dir()), None)
         version = subprocess.check_output([self.prefix / "bin/lean", "--version"], text=True)
         require(version.startswith("Lean (version 4.36.0,"), "expected Lean 4.36.0")
         self.lib = Path(os.environ["RIFT_LEAN_LIB"]).resolve() if os.getenv("RIFT_LEAN_LIB") else None
@@ -213,6 +219,7 @@ class Replay:
         self.cache = Path(os.environ.get("RIFT_PROOF_CACHE", self.root / "cache"))
         self.jobs = max(1, min(2, int(os.getenv("RIFT_PROOF_THREADS", "2"))))
         self.stats = {}
+        self.native_binding = None
         binaries = [self.prefix / "bin/lean"]
         if self.native_bin:
             binaries.extend([self.prefix / "bin/leanc", self.native_bin / "libRift.a"])
@@ -260,9 +267,11 @@ class Replay:
                 raise ValueError("no independent proof sandbox for this platform")
             status = subprocess.run([*outer, *cmd], env=env, cwd=cwd, stdin=filt,
                                     stdout=output or log, stderr=log, timeout=600)
+            log.seek(max(0, log.tell() - 3000))
+            messages = log.read().decode(errors="replace")
             if status.returncode != expected:
-                log.seek(max(0, log.tell() - 3000))
-                raise ValueError(f"{cmd[0]} failed ({status.returncode}): " + log.read().decode(errors="replace"))
+                raise ValueError(f"{cmd[0]} failed ({status.returncode}): " + messages)
+            return messages
 
     @contextmanager
     def stage(self, key):
@@ -285,11 +294,9 @@ class Replay:
                 source = self.base / (name + ".lean")
                 if not source.exists():
                     shutil.copyfile(HERE / source.name, source)
-                outputs = [name + ".olean"]
+                parts = MODULE_PARTS if name in ("RiftMPS", "NativeGate") else (".olean",)
+                outputs = [name + part for part in parts]
                 cmd = ["lean", "-j" + str(self.jobs), "-o", outputs[0]]
-                if name == "Computations" and self.native_bin:
-                    outputs.append(name + ".c")
-                    cmd.extend(["-c", outputs[1]])
                 if not hit:
                     cmd.append(source)
                     self.run(cmd, self.base, write=True)
@@ -314,29 +321,98 @@ class Replay:
             for name in common:
                 shutil.copyfile(HERE / (name + ".lean"), self.base / (name + ".lean"))
         else:
-            self.modules("common", common)
+            self.modules("common/" + self.environment, common)
         pre = "RiftPrelude" if prelude() else "RiftModel"
         (self.base / "Instance.lean").write_text(
             f'import {pre}\ndef original : String := include_str "original.mps"\n')
-        self.stats["input_hit"] = self.modules("input/" + self.model, ["Instance"])
+        self.stats["input_hit"] = self.modules("input/" + store.digest([self.model, self.environment]), ["Instance"])
 
     def publish(self, folder):
         for f in self.base.iterdir():
-            if f.suffix in (".lean", ".olean", ".mps") and f.name != "Challenge.lean":
+            if f.name.endswith((".lean", ".mps", *MODULE_PARTS)) and f.name != "Challenge.lean":
                 shutil.copyfile(f, folder / f.name)
+
+    def computation_source(self, source):
+        # Read the actual Lean header, never splice user text into the trusted module.
+        # Keep the parser transparent to local proofs without re-exporting its private helpers.
+        imports = ["module", "public import RiftMPS", "import all RiftMPS", "meta import NativeGate"]
+        if "lemma" in source and self.mathlib and (self.mathlib / "Mathlib/Tactic/Lemma.olean").is_file():
+            imports.append("public meta import Mathlib.Tactic.Lemma")
+        if "Mathlib" in source:
+            with tempfile.TemporaryFile() as out:
+                self.run(["lean", "--deps-json", "Native.lean"], self.base, output=out)
+                out.seek(0)
+                header = json.load(out)["imports"][0]
+            require(not header["errors"], "invalid Native.lean header")
+            for entry in header["result"]["imports"]:
+                name = entry["module"]
+                if name.split(".")[0] != "Mathlib":
+                    continue  # NativeGate checks every other import against preloaded modules.
+                require(self.mathlib and re.fullmatch(r"Mathlib(?:\.[\w']+)*", name)
+                        and (self.mathlib / (name.replace(".", "/") + ".olean")).is_file(),
+                        f"unavailable native proof import: {name}")
+                imports.append("public meta import " + name)
+        return "\n".join(dict.fromkeys(imports)) + (
+            "\npublic section\nnamespace Computations\nrift_native_definitions\nend Computations\n")
+
+    def computations(self, source):
+        if self.lib:
+            for name in ("NativeGate", "RiftMPS"):
+                path = self.lib / (name + ".lean")
+                require(path.is_file() and path.read_bytes() == (HERE / path.name).read_bytes(),
+                        f"stale {name} in RIFT_LEAN_LIB; rebuild the Lean profile with rift setup")
+        wrapper = self.computation_source(source)
+        (self.base / "Computations.lean").write_text(wrapper)
+        binding = dict(model_sha256=self.model, source_sha256=hashlib.sha256(source.encode()).hexdigest(),
+                       environment=self.environment, engine="leanc-O3" if self.native_bin else "native_decide")
+        key = store.digest([binding, wrapper])
+        files = ["Computations" + part for part in MODULE_PARTS]
+        cmd = ["lean", "-j" + str(self.jobs), "-o", files[0]]
+        if self.native_bin:
+            files.append("Computations.c")
+            cmd.extend(["-c", files[-1]])
+        with self.stage("native/" + key + "/modules") as (folder, hit):
+            if not hit:
+                # No writes to the host inputs, challenge, or downstream proof environment.
+                with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                    build = Path(tmp)
+                    (build / "Native.lean").write_text(source)
+                    (build / "Computations.lean").write_text(wrapper)
+                    messages = self.run([*cmd, "Computations.lean"], build, [self.base], write=True)
+                    (folder / "diagnostics").write_text(messages)
+                    for name in files:
+                        require((build / name).is_file() and not (build / name).is_symlink(), "invalid native output")
+                        shutil.copyfile(build / name, folder / name)
+            for name in files:
+                shutil.copyfile(folder / name, self.base / name)
+            digest = store.digest({n: hashlib.sha256((self.base / n).read_bytes()).hexdigest() for n in files})
+            manifest = folder / "sha256"
+            if not hit:
+                manifest.write_text(digest)
+            require(digest == manifest.read_text(), "cached native artifacts changed")
+            self.native_diagnostics = (folder / "diagnostics").read_text()
+        binding["artifacts_sha256"] = digest
+        self.native_binding = dict(binding, id=store.digest(binding))
+        self.stats["definitions_hit"] = hit
 
     def build(self, bundle, native_only=False):
         start = time.monotonic()
-        self.input()
+        if native_only and self.native_bin:
+            # The compiled entry point reads the frozen bytes directly, without Instance.
+            self.model = hashlib.sha256((self.base / "original.mps").read_bytes()).hexdigest()
+        else:
+            self.input()
+        claim = None
         if "native" in bundle:
-            self.native_id = store.digest([self.model, bundle["native"], self.environment,
-                                           "leanc-O3" if self.native_bin else "native_decide"])
-            self.stats["definitions_hit"] = self.modules(
-                "native/" + self.native_id + "/modules", ["Computations"])
+            self.computations(bundle["native"])
+            if not native_only:
+                claim = store.digest([self.model, self.environment, bundle.get("facts", []),
+                                      (self.base / "RiftClaim.lean").read_text()])
+                self.stats["claim_hit"] = self.modules("claims/" + claim, ["RiftClaim"])
         if native_only:
             return
         module, _, self.theorem = names(bundle)
-        self.target = store.digest([self.model, self.environment, bundle.get("native"),
+        self.target = store.digest([self.model, self.environment, claim, self.native_binding,
                                     bundle.get("facts", []), (self.base / f"{module}.lean").read_text()])
         with self.stage("targets/" + self.target) as (folder, hit):
             if hit:
@@ -358,7 +434,8 @@ class Replay:
 
     def native(self):
         start = time.monotonic()
-        with self.stage("native/" + self.native_id + "/result") as (folder, hit):
+        binding = self.native_binding
+        with self.stage("native/" + binding["id"] + "/result") as (folder, hit):
             receipt = folder / "receipt.json"
             if not hit:
                 # No Solution module or agent-built artifact is visible in this tree.
@@ -366,15 +443,18 @@ class Replay:
                 work.mkdir()
                 if self.native_bin:
                     (work / "Decision.lean").write_text(
-                        'import Computations\n'
-                        'def main : IO UInt32 := do\n'
+                        'module\nimport Computations\n'
+                        'public def main : IO UInt32 := do\n'
                         '  let text ← IO.FS.readFile "original.mps"\n'
                         '  return if Computations.check text then 42 else 43\n')
-                    shutil.copyfile(self.base / "original.mps", work / "original.mps")
                     self.run(["lean", "-j1", "-c", "Decision.c", "Decision.lean"], work, [self.base], True)
-                    self.run(["leanc", "-O3", "-o", "decision", "Decision.c", self.base / "Computations.c",
+                    # Drop the unused meta initializer, never link proof libraries into the checker.
+                    strip = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
+                    self.run(["leanc", "-O3", "-ffunction-sections", "-fdata-sections", strip,
+                              "-o", "decision", "Decision.c", self.base / "Computations.c",
                               self.native_bin / "libRift.a"], work, [self.base, self.native_bin], True)
                     compiled = ms(start)
+                    shutil.copyfile(self.base / "original.mps", work / "original.mps")
                     self.run([work / "decision"], work, expected=42)
                 else:
                     (work / "Decision.lean").write_text(
@@ -382,10 +462,11 @@ class Replay:
                         "example : Computations.check original = true := by native_decide\n")
                     compiled = 0
                     self.run(["lean", "-j1", "Decision.lean"], work, [self.base])
-                result = dict(id=self.native_id, engine="leanc-O3" if self.native_bin else "native_decide",
-                              compile_ms=compiled, execute_ms=ms(start)-compiled)
+                result = dict(binding, verified=True, compile_ms=compiled, execute_ms=ms(start)-compiled)
                 receipt.write_bytes(store.encode(result))
             result = json.loads(receipt.read_bytes())
+            require(result.get("verified") is True and all(result.get(k) == v for k, v in binding.items()),
+                    "native receipt does not match the compiled check")
         if hit:
             result.update(compile_ms=0, execute_ms=0)
         return dict(**result, cache_hit=hit, elapsed_ms=ms(start))
@@ -526,7 +607,10 @@ def host_job(action, source, args):
         generate(job.base, source, args, bundle)
         job.build(bundle, native_only=native)
         if native:
-            return job.native()
+            result = job.native()
+            if job.native_diagnostics:
+                result["diagnostics"] = job.native_diagnostics
+            return result
         if action == "warm":
             job.challenge()
         return dict(job.stats, base=str(job.cache / "targets" / job.target), sense=args.sense)

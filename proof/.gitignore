@@ -2,5 +2,6 @@
 *.olean*
 *.ilean
 *.ir
+*.ir.sig
 __pycache__/
 .venv/

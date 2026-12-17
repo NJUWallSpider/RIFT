@@ -94,8 +94,18 @@ fn header_available(profile: &Profile) -> bool {
 fn compiled(profile: &Profile) -> bool {
     profile.lib.as_ref().is_some_and(|lib| {
         [
+            "RiftMPS.lean",
             "RiftMPS.olean",
+            "RiftMPS.olean.private",
+            "RiftMPS.olean.server",
+            "RiftMPS.ir",
+            "RiftMPS.ir.sig",
+            "NativeGate.lean",
             "NativeGate.olean",
+            "NativeGate.olean.private",
+            "NativeGate.olean.server",
+            "NativeGate.ir",
+            "NativeGate.ir.sig",
             "RiftCP.olean",
             "RiftPrelude.olean",
             "RiftModel.olean",
