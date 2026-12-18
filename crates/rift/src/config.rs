@@ -59,7 +59,7 @@ impl BackendPolicy {
 }
 
 // Keep bundled engines separate from the pinned native solver interfaces.
-pub const PYTHON_BACKENDS: [(&str, &str, &str); 4] = [
+pub const PYTHON_BACKENDS: [(&str, &str, &str); 5] = [
     ("scipy-highs", "scipy", "scipy.optimize.linprog/milp"),
     ("cp-sat", "ortools", "ortools.sat.python.cp_model"),
     (
@@ -67,6 +67,7 @@ pub const PYTHON_BACKENDS: [(&str, &str, &str); 4] = [
         "ortools",
         "ortools.linear_solver.pywraplp (SCIP)",
     ),
+    ("pysat", "python-sat", "pysat.solvers.Solver"),
     ("z3", "z3-solver", "z3"),
 ];
 
@@ -363,6 +364,16 @@ mod tests {
     use super::*;
     use crate::cli::Cli;
     use clap::Parser;
+
+    #[test]
+    fn pysat_is_allowed_by_default_and_independent_of_cp_sat() {
+        let baseline = Backend::Highs;
+        assert!(BackendPolicy::default().allows("pysat", baseline));
+        assert!(!BackendPolicy::BaselineOnly.allows("pysat", baseline));
+        let policy: BackendPolicy = "pysat".parse().unwrap();
+        assert!(policy.allows("pysat", baseline));
+        assert!(!policy.allows("cp-sat", baseline));
+    }
 
     #[test]
     fn agent_defaults_and_explicit_overrides() -> Result<()> {

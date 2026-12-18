@@ -56,7 +56,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
 | `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. A relative gap at or below this value gives a provisional `optimal` conclusion. |
 | `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
-| `--agent-backends highs,cp-sat,z3` | Selects the solver interfaces available to Adaptive. |
+| `--agent-backends highs,cp-sat,pysat,z3` | Selects the solver interfaces available to Adaptive. |
 | `--model` and `--effort` | Select the model and reasoning effort shared by Adaptive and Verifier. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
 | `--format text\|json\|jsonl` | Selects text output, a final JSON object, or streamed JSON Lines. |
@@ -77,9 +77,17 @@ Use `rift solve --no-inject-solutions model.mps.gz` to keep the searches separat
 | `baseline-only` | The selected Baseline backend, plus general-purpose tools for writing and running code. |
 | `open` | Available open-source native tools and permitted Python solver interfaces. This is the default. |
 | `all` | All available solver interfaces, subject to the installed backends and their licenses. |
-| Comma-separated list | Only the listed solver interfaces. For example, `highs,cp-sat,z3`. |
+| Comma-separated list | Only the listed solver interfaces. For example, `highs,cp-sat,pysat,z3`. |
 
-Python solver interfaces have separate names. Use `scipy-highs` for SciPy's HiGHS interface, `cp-sat` for OR-Tools CP-SAT, `ortools-scip` for the SCIP interface bundled with OR-Tools, and `z3` for Z3. The policy `baseline-only` controls Adaptive's solver access. Adaptive still runs.
+The policy `baseline-only` controls Adaptive's solver access. Adaptive still runs. Python solver interfaces have separate names.
+
+| Backend | Python interface |
+| --- | --- |
+| `pysat` | Boolean SAT solving with `python-sat` via `from pysat.solvers import Solver` |
+| `cp-sat` | OR-Tools CP-SAT |
+| `ortools-scip` | SCIP bundled with OR-Tools |
+| `scipy-highs` | SciPy's HiGHS interface |
+| `z3` | Z3 |
 
 > [!IMPORTANT]
 > `--network off` restricts public network access from Agent tools and disables web search. Codex still uses a remote model service. Model contents, logs, and tool output may enter model context. Use inputs your data-handling policy permits the service to process.

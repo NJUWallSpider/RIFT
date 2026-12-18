@@ -17,6 +17,9 @@ required-markers = [
 [options]
 prerelease-mode = "disallow"
 
+[options.prerelease-package]
+python-sat = "allow"
+
 [[package]]
 name = "absl-py"
 version = "2.5.1"
@@ -183,6 +186,21 @@ wheels = [
 ]
 
 [[package]]
+name = "python-sat"
+version = "1.9.dev27"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b0/98/50a8b4afaa614292ea3fa6c9e330b3d0408662f307b6fef52443049833a7/python_sat-1.9.dev27.tar.gz", hash = "sha256:d621026f9fed08ff1c1758172d3c4c01bfbd47db5b9b9f1f72739765a9e2fe4a", size = 6149758, upload-time = "2026-12-10T03:08:00.399Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/b0/fa33cb9d65186babe3ba791fd55957d6febc02155df68cbd98716bb0834e/python_sat-1.9.dev27-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f5fd4a898f352ed12adb7fb82edcd7d27f2b8feeaf84655cf80eaa3440ec7934", size = 2446268, upload-time = "2026-12-10T03:07:04.155Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/62/ec1b557837feb302280ddb36a9cbbc4b559e4ba8597cfcb4840ec9ba6f1e/python_sat-1.9.dev27-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:512328075a11bbc2d4d4b6240f6e0137e254d76545e53197835f1833b1903824", size = 4241054, upload-time = "2026-12-10T03:07:07.314Z" },
+    { url = "https://files.pythonhosted.org/packages/96/09/a1d687c9904457c77d02bfa88605bad2b0f6ca6ee11081d4a3f4b19831a2/python_sat-1.9.dev27-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:2fc5179de71490dc0fd1cb20e8c4b4ee52829a5ab877a27f5db00a9b3ea54692", size = 5234490, upload-time = "2026-12-10T03:07:10.193Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/4e/2afc0fed5719fdaffee3ebffe4d7d2104671a37efb1f8367fde97f2993a0/python_sat-1.9.dev27-cp313-cp313-pyemscripten_2025_0_wasm32.whl", hash = "sha256:93112bd1017c80e1b91cc6b4a52b7196ad25a83749d56bf0f047c51caccea73c", size = 1199970, upload-time = "2026-12-10T03:07:11.293Z" },
+]
+
+[[package]]
 name = "pytz"
 version = "2026.6"
 source = { registry = "https://pypi.org/simple" }
@@ -209,6 +227,7 @@ dependencies = [
     { name = "pandas" },
     { name = "protobuf" },
     { name = "python-dateutil" },
+    { name = "python-sat" },
     { name = "pytz" },
     { name = "scipy" },
     { name = "six" },
@@ -239,6 +258,7 @@ requires-dist = [
     { name = "pandas", specifier = "==3.1.1" },
     { name = "protobuf", specifier = "==6.33.6" },
     { name = "python-dateutil", specifier = "==2.9.0.post0" },
+    { name = "python-sat", specifier = "==1.9.dev27" },
     { name = "pytz", specifier = "==2026.6" },
     { name = "scipy", specifier = "==1.18.1" },
     { name = "six", specifier = "==1.17.0" },

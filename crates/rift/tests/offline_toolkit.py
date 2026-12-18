@@ -28,13 +28,14 @@ from highspy import Highs, HighsModelStatus
 from ortools.graph.python import max_flow
 from ortools.linear_solver import pywraplp
 from ortools.sat.python import cp_model
+from pysat.solvers import Solver
 from scipy import optimize, sparse
 
 
 assert sys.version_info[:3] == (3, 13, 18)
 assert not sysconfig.get_config_var("Py_GIL_DISABLED")
 assert importlib.util.find_spec("pip") is None
-assert len(list(importlib.metadata.distributions())) == 21
+assert len(list(importlib.metadata.distributions())) == 22
 
 threads = min(int(os.environ.get("NUMBA_NUM_THREADS", 2)), numba.config.NUMBA_NUM_THREADS)
 numba.set_num_threads(threads)
@@ -109,6 +110,11 @@ flow = max_flow.SimpleMaxFlow()
 flow.add_arc_with_capacity(0, 1, 3)
 flow.add_arc_with_capacity(1, 2, 2)
 assert flow.solve(0, 2) == flow.OPTIMAL and flow.optimal_flow() == 2
+
+with Solver(bootstrap_with=[[1, 2], [-1]]) as sat:
+    assert sat.solve() and 2 in sat.get_model()
+    sat.add_clause([-2])
+    assert not sat.solve()
 
 z3_x = z3.Int("x")
 solver = z3.Solver()

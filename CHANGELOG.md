@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Report `optimal` when the relative gap meets the configured tolerance and preserve the measured gap.
+- Add `python-sat` to Adaptive's offline Python environment. Use the `pysat` backend for Boolean SAT solving.
 
 ## [0.4.0]
 

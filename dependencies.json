@@ -98,6 +98,10 @@
           "url": "https://files.pythonhosted.org/packages/5c/01/a3c3ed5cd186f39e7880f8303cc51385a198a81469d53d0fdecf1f64d929/protobuf-6.33.6-cp39-abi3-macosx_10_9_universal2.whl",
           "sha256": "9720e6961b251bde64edfdab7d500725a2af5280f3f4c87e57c0208376aa8c3a"
         },
+        "python-sat": {
+          "url": "https://files.pythonhosted.org/packages/b2/b0/fa33cb9d65186babe3ba791fd55957d6febc02155df68cbd98716bb0834e/python_sat-1.9.dev27-cp313-cp313-macosx_11_0_arm64.whl",
+          "sha256": "f5fd4a898f352ed12adb7fb82edcd7d27f2b8feeaf84655cf80eaa3440ec7934"
+        },
         "scipy": {
           "url": "https://files.pythonhosted.org/packages/9a/d7/21d890274f75ea37a8209d5519e72da3da90302e3b9fb8397a0918386a62/scipy-1.18.1-cp313-cp313-macosx_14_0_arm64.whl",
           "sha256": "ea324d9dd34c38bfb9bec8ca4d1b407db97dbb74029f566b8e322b1b6fe56fe6"
@@ -206,6 +210,10 @@
         "protobuf": {
           "url": "https://files.pythonhosted.org/packages/16/92/d1e32e3e0d894fe00b15ce28ad4944ab692713f2e7f0a99787405e43533a/protobuf-6.33.6-cp39-abi3-manylinux2014_x86_64.whl",
           "sha256": "e9db7e292e0ab79dd108d7f1a94fe31601ce1ee3f7b79e0692043423020b0593"
+        },
+        "python-sat": {
+          "url": "https://files.pythonhosted.org/packages/7e/62/ec1b557837feb302280ddb36a9cbbc4b559e4ba8597cfcb4840ec9ba6f1e/python_sat-1.9.dev27-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+          "sha256": "512328075a11bbc2d4d4b6240f6e0137e254d76545e53197835f1833b1903824"
         },
         "scipy": {
           "url": "https://files.pythonhosted.org/packages/41/48/6450ed9243315322bbc19ac57b9b70d66a20bf1d38d124c96bc4bf6af9ea/scipy-1.18.1-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
