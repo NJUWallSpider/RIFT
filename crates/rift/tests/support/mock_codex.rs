@@ -266,6 +266,22 @@ fn serve(
                     prompt.contains("peer/PROGRESS.md") == proof,
                     "wrong agent role"
                 );
+                let (template, context) = if proof {
+                    ("proof.md", "proof-context.md")
+                } else {
+                    ("adaptive.md", "context.md")
+                };
+                let context_path = cwd.join("../../input").join(context).canonicalize()?;
+                let template = std::fs::read_to_string(cwd.join("..").join(template))?;
+                ensure!(
+                    template.contains("{{context_path}}")
+                        && prompt
+                            == template
+                                .replace("{{context_path}}", &context_path.to_string_lossy())
+                        && !prompt.contains("Autonomous Solving")
+                        && !prompt.contains("rift report method"),
+                    "expected only the current agent instructions and its context path"
+                );
                 if scenario == "disconnect" {
                     return Ok(());
                 }
@@ -334,16 +350,14 @@ fn serve(
                     }
                     run_report(cli, &environment, &[finish, "finish"], true)?;
                 } else if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
-                    let prompt = adaptive_instructions.as_deref().context("initial prompt")?;
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
                         goal_turn(&mut output, "turn-2", "inProgress")?;
                         adaptive_turn = Some("turn-2");
                     }
                     let turn = adaptive_turn.unwrap();
-                    let context_path = extract_context_path(prompt)?;
                     let context_md = std::fs::read_to_string(&context_path)
-                        .with_context(|| format!("read {context_path}"))?;
+                        .with_context(|| format!("read {}", context_path.display()))?;
                     let context = extract_fenced_json(&context_md)?;
                     for forbidden in [
                         "schema_version",
@@ -362,9 +376,7 @@ fn serve(
                         .and_then(Path::to_str)
                         .context("session directory")?;
                     ensure!(
-                        cwd.join("../../input/context.md").canonicalize()?
-                            == Path::new(&context_path)
-                            && context["workspace"] == "."
+                        context["workspace"] == "."
                             && context["model"]["path"] == "../../input/model.mps"
                             && context["baseline"]["log_path"] == "../../input/baseline.log"
                             && context["status"]["snapshot_path"] == "../../input/status.json"
@@ -526,19 +538,6 @@ fn goal_turn(output: &mut impl Write, turn: &str, status: &str) -> Result<()> {
             "threadId":"test-thread","turn":{"id":turn,"status":status}
         }}),
     )
-}
-
-fn extract_context_path(prompt: &str) -> Result<String> {
-    let marker = "run context RIFT provides: `";
-    let rest = prompt
-        .split_once(marker)
-        .context("initial prompt missing context_path")?
-        .1;
-    let path = rest
-        .split_once('`')
-        .context("initial prompt context_path missing closing backtick")?
-        .0;
-    Ok(path.to_owned())
 }
 
 fn extract_fenced_json(markdown: &str) -> Result<Value> {

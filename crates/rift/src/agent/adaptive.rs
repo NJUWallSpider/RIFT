@@ -33,8 +33,6 @@ const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
 const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const PROOF: &str = include_str!("../../../../prompts/proof.md");
 const PROOF_GOAL: &str = include_str!("../../../../prompts/proof-goal.md");
-const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
-const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
@@ -466,14 +464,7 @@ impl Adaptive {
             FinishAgent::Solve => ADAPTIVE,
             FinishAgent::Proof => PROOF,
         };
-        let mut prompt = template.replace("{{context_path}}", &context_path.display().to_string());
-        prompt.push_str("\n\n");
-        prompt.push_str(ENVIRONMENT);
-        if self.environment.highs_source.is_some() {
-            prompt.push_str("\n\n");
-            prompt.push_str(HIGHS_SOURCE);
-        }
-        prompt
+        template.replace("{{context_path}}", &context_path.display().to_string())
     }
 }
 
@@ -482,12 +473,11 @@ pub fn freeze_prompts(root: &Path, agent: FinishAgent) -> Result<String> {
         FinishAgent::Solve => vec![
             ("adaptive.md", ADAPTIVE),
             ("adaptive-goal.md", GOAL),
-            ("highs-source.md", HIGHS_SOURCE),
             ("feedback.md", FEEDBACK),
         ],
         FinishAgent::Proof => vec![("proof.md", PROOF), ("proof-goal.md", PROOF_GOAL)],
     };
-    files.extend([("environment.md", ENVIRONMENT), ("context.md", CONTEXT)]);
+    files.push(("context.md", CONTEXT));
     let mut hash = blake3::Hasher::new();
     for (file, prompt) in files {
         hash.update(file.as_bytes());
