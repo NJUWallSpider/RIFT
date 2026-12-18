@@ -104,6 +104,42 @@ void metadata(const Model& model)
     std::cout << "]}\n";
 }
 
+// Exact projection for comparison with Agent 2's Lean expand(S). Keep the
+// native solver export separate: its binary64 conversions lose decimal data.
+void sparse(const Model& model)
+{
+    std::cout << "O\t" << (model.objSense == Model::MINIMIZE ? "true" : "false")
+              << '\t' << model.objOffset.toString() << '\n';
+    for (const Var* v : model.orderedVars)
+        std::cout << "C\t" << model.originalName(v->name)
+                  << '\t' << (v->type == Var::CONTINUOUS ? "false" : "true")
+                  << '\t' << (v->hasLower ? v->lb.toString() : "inf")
+                  << '\t' << (v->hasUpper ? v->ub.toString() : "inf")
+                  << '\t' << v->objCoef.toString() << '\n';
+    for (const Constraint* constraint : model.orderedConss)
+    {
+        const auto& row = static_cast<const LinearConstraint&>(*constraint);
+        auto emit = [&](const char* suffix, char op, const Rational& rhs) {
+            std::cout << "R\t" << model.originalName(row.name) << suffix
+                      << '\t' << op << '\t' << rhs.toString();
+            for (size_t i = 0; i < row.coefs.size(); ++i)
+                if (!row.coefs[i].isZero())
+                    std::cout << '\t' << model.originalName(row.vars[i]->name)
+                              << '\t' << row.coefs[i].toString();
+            std::cout << '\n';
+        };
+        if (row.hasLower() && row.hasUpper() && row.lhs == row.rhs)
+            emit("", 'E', row.lhs);
+        else
+        {
+            if (row.hasLower())
+                emit(row.hasUpper() ? ":lower" : "", 'G', row.lhs);
+            if (row.hasUpper())
+                emit(row.hasLower() ? ":upper" : "", 'L', row.rhs);
+        }
+    }
+}
+
 void solverModel(const Model& model)
 {
     std::cout << "{\"sense\":\"" << sense(model) << "\",\"objective_offset\":";
@@ -199,6 +235,7 @@ int main(int argc, char** argv)
     }
 
     const bool inspect = argc == 3 && !std::strcmp(argv[1], "--metadata");
+    const bool exact = argc == 3 && !std::strcmp(argv[1], "--sparse");
     const bool exportModel = argc == 3 && !std::strcmp(argv[1], "--model");
     if (!(argc == 3 || argc == 5))
     {
@@ -210,10 +247,12 @@ int main(int argc, char** argv)
     {
         Model model;
         MpsInput parser;
-        if (!parser.readMps(argv[inspect || exportModel ? 2 : 1], &model))
+        if (!parser.readMps(argv[inspect || exportModel || exact ? 2 : 1], &model))
             return 3;
         if (inspect)
             metadata(model);
+        else if (exact)
+            sparse(model);
         else if (exportModel)
             solverModel(model);
         else

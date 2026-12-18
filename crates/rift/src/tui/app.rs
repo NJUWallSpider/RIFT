@@ -124,9 +124,10 @@ pub struct Info {
 pub struct Feeds {
     pub timeline: Timeline,
     pub transcript: Transcript,
+    pub proof: Transcript,
     pub reports: Reports,
     pub baseline: RawLog,
-    tails: [Tail; 4],
+    tails: [Tail; 5],
 }
 
 impl Feeds {
@@ -134,11 +135,13 @@ impl Feeds {
         Self {
             timeline: Timeline::new(lang == Lang::Zh),
             transcript: Transcript::default(),
+            proof: Transcript::default(),
             reports: Reports::default(),
             baseline: RawLog::default(),
             tails: [
                 Tail::new(paths.root.join("events.jsonl")),
                 Tail::new(paths.adaptive.join("transcript.jsonl")),
+                Tail::new(paths.proof.join("transcript.jsonl")),
                 Tail::new(paths.observer.join("reports.jsonl")),
                 Tail::new(paths.input.join("baseline.log")),
             ],
@@ -150,9 +153,10 @@ impl Feeds {
     }
 
     pub fn poll(&mut self) -> Result<bool> {
-        let [events, transcript, reports, baseline] = &mut self.tails;
+        let [events, transcript, proof, reports, baseline] = &mut self.tails;
         let mut changed = events.poll(|line| self.timeline.push_line(line))?;
         changed |= transcript.poll(|line| self.transcript.push_line(line))?;
+        changed |= proof.poll(|line| self.proof.push_line(line))?;
         changed |= reports.poll(|line| self.reports.push_line(line))?;
         changed |= baseline.poll(|line| self.baseline.push_line(line))?;
         Ok(changed)

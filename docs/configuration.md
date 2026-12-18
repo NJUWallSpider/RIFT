@@ -53,7 +53,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--relative-gap 0.001` | Stops when the active gap reaches 0.1% or another termination condition applies. |
 | `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
 | `--agent-backends highs,cp-sat,z3` | Selects the solver interfaces available to Adaptive. |
-| `--model` and `--effort` | Select the Adaptive model and reasoning effort. Observer has `--observer-model` and `--observer-effort`. |
+| `--model` and `--effort` | Select the model and reasoning effort shared by both Adaptive agents. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
 | `--format text\|json\|jsonl` | Selects text output, a final JSON object, or streamed JSON Lines. |
 | `--output result.json` | Writes an additional copy of the final JSON result. |

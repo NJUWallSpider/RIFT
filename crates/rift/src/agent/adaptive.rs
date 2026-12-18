@@ -2,6 +2,7 @@ use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
     environment::{Environment, HIGHS_SOURCE_INTERFACE, PROFILE},
+    peer,
 };
 use crate::{
     config::SolveConfig,
@@ -14,7 +15,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     controller::AdaptiveFeedback,
-    event::{AgentKind, Event, Lane, LaneExit, LaneExitKind, TokenUsage},
+    event::{AgentKind, Event, FinishAgent, Lane, LaneExit, LaneExitKind, TokenUsage},
     state::SolveSnapshot,
 };
 use serde_json::{Value, json};
@@ -30,12 +31,16 @@ use tokio_util::sync::CancellationToken;
 
 const ADAPTIVE: &str = include_str!("../../../../prompts/adaptive.md");
 const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
+const PROOF: &str = include_str!("../../../../prompts/proof.md");
+const PROOF_GOAL: &str = include_str!("../../../../prompts/proof-goal.md");
 const ENVIRONMENT: &str = include_str!("../../../../prompts/environment.md");
 const HIGHS_SOURCE: &str = include_str!("../../../../prompts/highs-source.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
+#[derive(Clone)]
 pub struct Adaptive {
+    pub agent: FinishAgent,
     pub install: Installation,
     pub environment: Environment,
     pub paths: SessionPaths,
@@ -54,7 +59,7 @@ impl Adaptive {
         if self.sink.event(Event::LaneStarted { lane }).await.is_err() {
             return;
         }
-        let result = self.run_session().await;
+        let result = self.run_pair().await;
         let exit = match result {
             Ok(kind) => LaneExit {
                 kind,
@@ -74,6 +79,61 @@ impl Adaptive {
         let _ = self.sink.event(Event::LaneExited { lane, exit }).await;
     }
 
+    fn dir(&self) -> &Path {
+        match self.agent {
+            FinishAgent::Solve => &self.paths.adaptive,
+            FinishAgent::Proof => &self.paths.proof,
+        }
+    }
+
+    async fn run_pair(&mut self) -> Result<LaneExitKind> {
+        self.environment
+            .prepare_lean(&self.paths, self.config.budget.threads)?;
+        peer::prepare(&self.paths)?;
+        tokio::select! {
+            _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
+            result = self.environment.prepare_python() => result?,
+        }
+        let mut proof = self.clone();
+        proof.agent = FinishAgent::Proof;
+        proof.environment = self.environment.for_proof(&self.paths)?;
+        let mirror = peer::follow(
+            self.paths.clone(),
+            self.snapshots.clone(),
+            self.stop.clone(),
+        );
+        let stop = self.stop.clone();
+        let (solve, proof, sync) = tokio::join!(self.run_member(), proof.run_member(), async {
+            let result = mirror.await;
+            stop.cancel();
+            result
+        });
+        sync?;
+        solve?;
+        proof?;
+        Ok(if self.snapshots.borrow().finishes.complete() {
+            LaneExitKind::Completed
+        } else {
+            LaneExitKind::Cancelled
+        })
+    }
+
+    async fn run_member(&mut self) -> Result<LaneExitKind> {
+        let result = self.run_session().await;
+        // A session may disconnect after its own command. Keep its peer
+        // running and the published workspace available until both finish.
+        let finishes = self.snapshots.borrow().finishes;
+        let reported = match self.agent {
+            FinishAgent::Solve => finishes.solve_ms,
+            FinishAgent::Proof => finishes.proof_ms,
+        };
+        if reported.is_some() {
+            return Ok(LaneExitKind::Completed);
+        }
+        self.stop.cancel();
+        result.with_context(|| format!("{:?} agent", self.agent))
+    }
+
     async fn run_session(&mut self) -> Result<LaneExitKind> {
         if self.stop.is_cancelled() {
             return Ok(LaneExitKind::Cancelled);
@@ -81,8 +141,8 @@ impl Adaptive {
         let command = self.environment.command(&self.install)?;
         let mut client = Client::start(
             command,
-            &self.paths.adaptive.join("transcript.jsonl"),
-            &self.paths.adaptive.join("stderr.log"),
+            &self.dir().join("transcript.jsonl"),
+            &self.dir().join("stderr.log"),
             &self.resources,
             Role::Adaptive,
         )
@@ -100,12 +160,11 @@ impl Adaptive {
     }
 
     async fn solve(&mut self, client: &mut Client) -> Result<LaneExitKind> {
-        let cwd = &self.paths.workspace;
+        let cwd = &self.environment.cwd;
         let prepared = async {
             client.initialize().await?;
-            self.environment.prepare_python().await?;
             crate::session::write_json(
-                &self.paths.adaptive.join("environment.json"),
+                &self.dir().join("environment.json"),
                 &json!({
                     "filesystem": "restricted",
                     "network": self.config.settings.adaptive.network,
@@ -141,21 +200,34 @@ impl Adaptive {
             .get("model")
             .and_then(Value::as_str)
             .context("Codex omitted the selected model")?;
-        self.sink
-            .event(Event::AdaptiveModelSelected {
-                model: model.into(),
-            })
-            .await?;
+        let (selected, objective) = match self.agent {
+            FinishAgent::Solve => (
+                Event::AdaptiveModelSelected {
+                    model: model.into(),
+                },
+                GOAL,
+            ),
+            FinishAgent::Proof => (
+                Event::ProofModelSelected {
+                    model: model.into(),
+                },
+                PROOF_GOAL,
+            ),
+        };
+        self.sink.event(selected).await?;
         let mut active_turn = None::<String>;
         let result = async {
             let goal = tokio::select! {
                 biased;
                 _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
                 response = client.request("thread/goal/set", json!({
-                    "threadId": thread_id, "objective": GOAL.trim(), "status": "active", "origin": "user",
+                    "threadId": thread_id, "objective": objective.trim(), "status": "active", "origin": "user",
                 })) => response?,
             };
             ensure!(goal["goal"]["status"] == "active", "Codex did not activate the Adaptive goal");
+            let checks = self.check_expansions(client);
+            tokio::pin!(checks);
+            let mut feedback_view = self.feedback.clone();
             let mut pending_feedback = None;
             loop {
                 if let (Some(turn), Some(feedback)) = (active_turn.as_deref(), pending_feedback.as_ref()) {
@@ -175,9 +247,10 @@ impl Adaptive {
                 tokio::select! {
                     biased;
                     _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
-                    changed = self.feedback.changed() => {
+                    result = &mut checks, if self.agent == FinishAgent::Proof => return result,
+                    changed = feedback_view.changed(), if self.agent == FinishAgent::Solve => {
                         changed?;
-                        let feedback = self.feedback.borrow_and_update().clone();
+                        let feedback = feedback_view.borrow_and_update().clone();
                         if let Some(feedback) = feedback {
                             let snapshot = self.snapshots.borrow().adaptive_status();
                             let prompt = render_json(
@@ -224,6 +297,48 @@ impl Adaptive {
         result
     }
 
+    // Advisory feedback to Agent 2, never a gate on the finish commands.
+    async fn check_expansions(&self, client: &Client) -> Result<LaneExitKind> {
+        let work = &self.environment.cwd;
+        let mut last = 0u64;
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let Ok(ready) = tokio::fs::read_to_string(work.join("expand.ready")).await else {
+                continue;
+            };
+            let Ok(n) = ready.trim().parse::<u64>() else {
+                continue;
+            };
+            if n <= last {
+                continue;
+            }
+            last = n;
+            let res = async {
+                let reference = self.environment.tools_root.join("original.tsv");
+                if !reference.exists() {
+                    let source = self.paths.model();
+                    let stop = self.stop.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let mut exact = rift_core::miplib::SolutionChecker::new(&source)?
+                            .sparse(|| stop.is_cancelled())?;
+                        crate::session::atomic_write(&reference, |file| {
+                            std::io::copy(&mut exact, file).map(|_| ())
+                        })
+                    })
+                    .await??;
+                }
+                self.environment.check_expand(client, n).await
+            }
+            .await;
+            let reply =
+                res.unwrap_or_else(|e| format!("FAIL. {e:#}\n请修正后更新 expand.ready 再送检。"));
+            crate::session::atomic_write(&work.join(format!("expand-check-{n}.txt")), |file| {
+                use std::io::Write;
+                writeln!(file, "{reply}")
+            })?;
+        }
+    }
+
     async fn handle_notification(
         &self,
         thread: &str,
@@ -240,7 +355,10 @@ impl Adaptive {
                 let usage = token_usage(&params)?;
                 self.sink
                     .event(Event::TokenUsageUpdated {
-                        agent: AgentKind::Adaptive,
+                        agent: match self.agent {
+                            FinishAgent::Solve => AgentKind::Adaptive,
+                            FinishAgent::Proof => AgentKind::Proof,
+                        },
                         usage,
                     })
                     .await?;
@@ -261,7 +379,7 @@ impl Adaptive {
     fn write_context_files(&self) -> Result<PathBuf> {
         let snapshot = self.snapshots.borrow();
         let root = self.paths.root.as_path();
-        let workspace = self.paths.workspace.as_path();
+        let workspace = self.environment.cwd.as_path();
         let root_from_workspace: PathBuf = workspace
             .strip_prefix(root)?
             .components()
@@ -292,6 +410,7 @@ impl Adaptive {
             .collect();
         let context_json = json!({
             "session_id": snapshot.session_id,
+            "agent": self.agent,
             "model": {
                 "id": snapshot.model_id,
                 "path": path(&self.paths.model()),
@@ -333,14 +452,21 @@ impl Adaptive {
             })),
             "relative_gap": self.config.gap_limit,
         });
-        let context_path = self.paths.input.join("context.md");
+        let context_path = self.paths.input.join(match self.agent {
+            FinishAgent::Solve => "context.md",
+            FinishAgent::Proof => "proof-context.md",
+        });
         let rendered = render_json(CONTEXT, "{{context_json}}", &context_json);
         write_readonly(&context_path, &rendered)?;
         Ok(context_path)
     }
 
     fn initial_prompt(&self, context_path: &Path) -> String {
-        let mut prompt = ADAPTIVE.replace("{{context_path}}", &context_path.display().to_string());
+        let template = match self.agent {
+            FinishAgent::Solve => ADAPTIVE,
+            FinishAgent::Proof => PROOF,
+        };
+        let mut prompt = template.replace("{{context_path}}", &context_path.display().to_string());
         prompt.push_str("\n\n");
         prompt.push_str(ENVIRONMENT);
         if self.environment.highs_source.is_some() {
@@ -351,16 +477,19 @@ impl Adaptive {
     }
 }
 
-pub fn freeze_prompts(root: &Path) -> Result<String> {
+pub fn freeze_prompts(root: &Path, agent: FinishAgent) -> Result<String> {
+    let mut files = match agent {
+        FinishAgent::Solve => vec![
+            ("adaptive.md", ADAPTIVE),
+            ("adaptive-goal.md", GOAL),
+            ("highs-source.md", HIGHS_SOURCE),
+            ("feedback.md", FEEDBACK),
+        ],
+        FinishAgent::Proof => vec![("proof.md", PROOF), ("proof-goal.md", PROOF_GOAL)],
+    };
+    files.extend([("environment.md", ENVIRONMENT), ("context.md", CONTEXT)]);
     let mut hash = blake3::Hasher::new();
-    for (file, prompt) in [
-        ("adaptive.md", ADAPTIVE),
-        ("adaptive-goal.md", GOAL),
-        ("environment.md", ENVIRONMENT),
-        ("highs-source.md", HIGHS_SOURCE),
-        ("context.md", CONTEXT),
-        ("feedback.md", FEEDBACK),
-    ] {
+    for (file, prompt) in files {
         hash.update(file.as_bytes());
         hash.update(prompt.as_bytes());
         fs::write(root.join(file), prompt)?;

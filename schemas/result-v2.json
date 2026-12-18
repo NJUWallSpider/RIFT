@@ -49,6 +49,14 @@
     "solution_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
     "baseline": { "$ref": "#/$defs/lane" },
     "adaptive": { "$ref": "#/$defs/lane" },
+    "finishes": {
+      "type": "object",
+      "required": ["solve_ms", "proof_ms"],
+      "properties": {
+        "solve_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
+        "proof_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] }
+      }
+    },
     "statistics": {
       "type": "object",
       "required": ["accepted_solutions", "accepted_dual_bounds", "revoked_claims", "conflicts", "adaptive_tokens", "observer_tokens"],

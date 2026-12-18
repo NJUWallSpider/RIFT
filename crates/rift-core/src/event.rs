@@ -28,6 +28,7 @@ pub struct LaneExit {
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     Adaptive,
+    Proof,
     Observer,
 }
 
@@ -49,6 +50,12 @@ impl TokenUsage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
+    AgentFinished {
+        agent: FinishAgent,
+    },
+    ProofModelSelected {
+        model: String,
+    },
     LaneStarted {
         lane: Lane,
     },
@@ -100,4 +107,12 @@ pub struct EventEnvelope {
     pub elapsed_ms: u64,
     #[serde(flatten)]
     pub event: Event,
+}
+
+/// Distinct completion messages sent by the two members of Adaptive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishAgent {
+    Solve,
+    Proof,
 }

@@ -227,6 +227,18 @@ impl Timeline {
                 self.t("Lane started", "路线启动").into(),
                 None,
             )),
+            "agent_finished" => out.push(entry(
+                Who::Adaptive,
+                Mark::Status,
+                Severity::Good,
+                if event["agent"] == "solve" {
+                    self.t("Agent 1 sent solve finish", "Agent 1 已发出求解完成信号")
+                } else {
+                    self.t("Agent 2 sent proof finish", "Agent 2 已发出证明完成信号")
+                }
+                .into(),
+                None,
+            )),
             "claim_received" => {
                 let claim = &event["claim"];
                 let (kind, text) = match claim["type"].as_str().unwrap_or_default() {

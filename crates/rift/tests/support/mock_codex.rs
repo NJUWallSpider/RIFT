@@ -55,6 +55,8 @@ fn serve(
     let observer = !environment.contains_key("RIFT_REPORT_SOCKET")
         && !environment.contains_key("RIFT_REPORT_MAILBOX");
     let mut report: Option<PathBuf> = None;
+    let proof = cwd.ends_with("proof/workspace");
+    let finish = if proof { "proof" } else { "solve" };
     let mut adaptive_instructions = None;
     let mut adaptive_turn = None;
     for line in io::stdin().lock().lines() {
@@ -63,7 +65,8 @@ fn serve(
             continue;
         };
         if let Some(trace) = &mut trace {
-            writeln!(trace, "{method}")?;
+            let agent = if proof { "proof " } else { "" };
+            trace.write_all(format!("{agent}{method}\n").as_bytes())?;
         }
         let id = request["id"].clone();
         let params = &request["params"];
@@ -249,16 +252,65 @@ fn serve(
                         && params["origin"] == "user"
                         && params["objective"]
                             .as_str()
-                            .is_some_and(|goal| goal.contains("Controller"))
+                            .is_some_and(|goal| goal.contains(&format!("rift {finish} finish")))
                         && params.get("tokenBudget").is_none(),
                     "unexpected goal request: {params}"
+                );
+                let prompt = adaptive_instructions.as_deref().context("agent prompt")?;
+                ensure!(
+                    prompt.contains(&format!("rift {finish} finish"))
+                        && !prompt.contains("rift finish"),
+                    "wrong completion command"
+                );
+                ensure!(
+                    prompt.contains("peer/PROGRESS.md") == proof,
+                    "wrong agent role"
                 );
                 if scenario == "disconnect" {
                     return Ok(());
                 }
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
-                if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
+                let cli = Path::new("rift");
+                if matches!(
+                    scenario.as_str(),
+                    "solve_first" | "proof_first" | "solve_only" | "proof_only"
+                ) {
+                    let first = scenario.starts_with(finish);
+                    if first {
+                        run_report(cli, &environment, &[finish, "finish"], true)?;
+                        if scenario.ends_with("first") {
+                            // This app-server exits normally before the other agent reports.
+                            return Ok(());
+                        }
+                        if scenario.ends_with("only") {
+                            run_report(cli, &environment, &[finish, "finish"], true)?;
+                            let wrong = if proof { "solve" } else { "proof" };
+                            let other = command(cli, &environment)
+                                .args([wrong, "finish"])
+                                .output()?;
+                            ensure!(
+                                !other.status.success(),
+                                "other role finished from this workspace"
+                            );
+                            std::fs::write(cwd.join("wrong-role.txt"), other.stderr)?;
+                        }
+                    } else if scenario.ends_with("first") {
+                        wait_for_status(&environment, |status| {
+                            status["finishes"][if proof { "solve_ms" } else { "proof_ms" }]
+                                .is_number()
+                        })?;
+                        std::thread::sleep(Duration::from_millis(300));
+                        run_report(cli, &environment, &[finish, "finish"], true)?;
+                    }
+                } else if scenario == "joint"
+                    || (proof && matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded"))
+                {
+                    if !proof {
+                        wait_for_status(&environment, |status| !status["provisional"].is_null())?;
+                    }
+                    run_report(cli, &environment, &[finish, "finish"], true)?;
+                } else if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
                     let prompt = adaptive_instructions.as_deref().context("initial prompt")?;
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
@@ -368,7 +420,9 @@ fn serve(
                             false,
                         )?;
                     }
-                    if scenario == "steer" {
+                    if scenario != "steer" {
+                        run_report(cli, &environment, &["solve", "finish"], true)?;
+                    } else {
                         goal_turn(&mut output, "turn-1", "completed")?;
                         goal_turn(&mut output, "turn-2", "inProgress")?;
                         adaptive_turn = Some("turn-2");
@@ -417,6 +471,7 @@ fn serve(
                     &["report", "bound", "--value", "4", "--evidence", "bound.txt"],
                     true,
                 )?;
+                run_report(Path::new("rift"), &environment, &["solve", "finish"], true)?;
             }
             "turn/interrupt" => {
                 if !observer {
@@ -512,4 +567,18 @@ fn wait_for_primal(report: &Path, env: &toml::Table) -> Result<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
     bail!("baseline primal was not verified")
+}
+
+fn wait_for_status(env: &toml::Table, test: impl Fn(&Value) -> bool) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        let output = command(Path::new("rift"), env)
+            .args(["status", "--json"])
+            .output()?;
+        if output.status.success() && test(&serde_json::from_slice(&output.stdout)?) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    bail!("missing controller status")
 }

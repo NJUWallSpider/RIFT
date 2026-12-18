@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.0]
+
+- Replace the single Adaptive session with parallel solve and proof agents sharing one frozen model and a one-way workspace mirror.
+- Provide Lean 4 and Mathlib and return exact MPS expansion feedback to Agent 2.
+- Finalize on receipt of both `rift solve finish` and `rift proof finish`. Record both timestamps in the result.
+
 ## [0.1.0]
 
 - Run a native optimization solver and a Codex session in parallel for LP and MILP models in MPS format.

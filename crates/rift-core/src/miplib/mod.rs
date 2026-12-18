@@ -30,6 +30,16 @@ impl SolutionChecker {
         })
     }
 
+    /// Exact TSV for the Lean expansion check, using the same reader as SOL verification.
+    pub fn sparse(&self, interrupted: impl FnMut() -> bool) -> Result<File, VerificationError> {
+        process::invoke(
+            Command::new(&self.executable)
+                .arg("--sparse")
+                .arg(&self.model),
+            interrupted,
+        )
+    }
+
     pub fn inspect(
         &self,
         interrupted: impl FnMut() -> bool,

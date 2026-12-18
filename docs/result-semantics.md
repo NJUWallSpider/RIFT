@@ -8,15 +8,20 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | --- | --- |
 | `miplib_verified` | The MIPLIB Checker accepted the assignments on the input model within its feasibility and integrality tolerances and recomputed the objective. This supports a feasible solution and its objective value. |
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
-| `agent_reported` | Adaptive supplied the bound or mathematical conclusion. The Controller requires evidence and checks for conflicts with known results. Independent verification of a global claim is a separate step for the user or experiment reviewer. |
+| `agent_reported` | An agent supplied a claim or completion signal. Ordinary global claims carry evidence. Finish commands carry no evidence. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
+
+## Completion in 0.4.0
+
+The two commands `rift solve finish` and `rift proof finish` are self-reports. The second distinct signal stops both sessions and the native solver immediately. The Controller does not check a Lean proof or require a passing expansion check at that point. It preserves the available provisional mathematical conclusion. If none is available, it records `optimal` with `agent_reported` trust and leaves absent numeric bounds unset. For an independent review, inspect `adaptive/workspace/` and `proof/workspace/` in the run directory.
 
 ## Read a result
 
 | Field | Meaning |
 | --- | --- |
+| `finishes.solve_ms`, `finishes.proof_ms` | First arrival time for each signal relative to solve start, or `null` if missing. |
 | `status` and `termination.reason` | The Controller's final reason for stopping. |
 | `primal_bound`, `primal_source`, `primal_trust` | The best checked objective, the track that supplied the candidate, and its trust. |
 | `dual_bound`, `dual_source`, `dual_trust` | The active global bound, its source track, and its trust. |
@@ -27,7 +32,7 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
-- `optimal` means the active bounds meet the Controller's optimality rule. `gap_limit` means the active gap reached the configured target. Either can rely on an `agent_reported` dual bound.
+- `optimal` can reflect matching bounds or the two agents’ completion reports. `gap_limit` means the active gap reached the configured target. Inspect the actual bounds and trust fields.
 - `infeasible` and `unbounded` reflect an accepted solver or Adaptive claim. Inspect `termination.trust` for its origin.
 - `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
 - `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.

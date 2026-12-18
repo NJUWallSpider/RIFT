@@ -21,6 +21,7 @@ use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
 use rift_core::{
     ModelId, dependencies,
+    event::FinishAgent,
     miplib::{self, SolutionChecker},
     state::TerminationReason,
 };
@@ -46,7 +47,17 @@ async fn main() -> ExitCode {
 async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
-        Some(Command::Solve(args)) => solve(*args).await,
+        Some(Command::Solve {
+            command: None,
+            args,
+        }) => solve(*args).await,
+        Some(Command::Solve {
+            command: Some(cli::FinishCommand::Finish),
+            ..
+        }) => report::finish(FinishAgent::Solve).await,
+        Some(Command::Proof {
+            command: cli::FinishCommand::Finish,
+        }) => report::finish(FinishAgent::Proof).await,
         Some(Command::Setup { optional, yes }) => {
             bootstrap::setup(optional, yes).await?;
             Ok(0)

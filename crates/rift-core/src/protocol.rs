@@ -20,6 +20,7 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
+    Finish { agent: crate::event::FinishAgent },
     PrimalSolution { solution_bytes: u64 },
     DualBound { value: Finite, evidence_bytes: u64 },
     Infeasible { evidence_bytes: u64 },

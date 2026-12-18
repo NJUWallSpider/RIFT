@@ -11,7 +11,7 @@
 
 ## What is RIFT?
 
-RIFT solves linear and mixed-integer programs in MPS format by running a native solver alongside a Codex agent that writes and executes instance-specific solution methods during the solve.
+RIFT runs a native LP/MILP solver and two Codex agents on one MPS model. Agent 1 solves the model and writes a Lean proof. Agent 2 independently reconstructs the original rows and columns from Agent 1’s data, proves equivalence, and transfers the bound.
 
 > [!IMPORTANT]
 > **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. The `baseline-only` backend policy limits which solver Adaptive can use. Adaptive still runs. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
@@ -20,7 +20,7 @@ RIFT solves linear and mixed-integer programs in MPS format by running a native 
 
 [![Actual RIFT terminal after solving first.mps. The primal and dual bounds are both 4, the gap is zero, and the terminal marks the solution MIPLIB verified.](docs/assets/first-tui.png)](docs/assets/first-tui.png)
 
-On the small example, HiGHS supplies the incumbent and the Controller verifies it before stopping at objective **4**. On a larger instance, Adaptive generated a C++ enumerator during the solve, screened more than 2.5 billion subsets, and supplied the bound that closed the gap. [See the terminal run and the method](docs/reproducibility.md#algorithm-design-on-rmatr200-p5)
+The screenshot and benchmark describe the original RIFT release. The small example has objective **4**. On a larger instance, Adaptive generated a C++ enumerator during the solve, screened more than 2.5 billion subsets, and supplied the bound that closed the gap. [See the terminal run and the method](docs/reproducibility.md#algorithm-design-on-rmatr200-p5)
 
 ## Benchmark Results
 
@@ -43,29 +43,33 @@ RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With
 
 ## Quick Start
 
-With `rift` on `PATH`, open an extracted release or a source checkout and run these commands.
+With `rift` and `elan` on `PATH`, open an extracted release or a source checkout and run these commands.
 
 ```sh
 rift setup
+./lean/setup.sh
 rift login
 rift solve examples/first.mps
 ```
 
-Look for `OPTIMAL`, objective **4**, and a 0% gap. Press `q` to close the finished view. RIFT prints the path to `result.json`. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
+The example has objective **4**. The terminal closes automatically when both agents signal completion. RIFT prints the path to `result.json`. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
 
 ## How It Works
 
 ```mermaid
 flowchart TD
   M["MPS model"] --> B["Baseline solver"]
-  M --> A["Adaptive · Codex"]
+  M --> A["Adaptive · Agent 1"]
+  M --> P["Adaptive · Agent 2"]
+  A -->|Data, proof and progress| P
   B --> C["Controller"]
-  A --> C
+  A -->|rift solve finish| C
+  P -->|rift proof finish| C
   C <-->|Check solutions| V["MIPLIB Checker"]
   C --> R["Result, journal, and TUI"]
 ```
 
-Baseline runs conventional search. Adaptive can inspect the model and Baseline progress, develop a specialized method, and submit solutions or global claims. The Controller checks candidate solutions, aggregates active bounds, and applies the termination rules. Observer explains progress for the user. [Architecture](docs/architecture.md)
+Both agents start in parallel. The Controller tracks solutions and bounds from Baseline and Agent 1. It begins normal shutdown as soon as both finish commands arrive, without a separate proof review. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 

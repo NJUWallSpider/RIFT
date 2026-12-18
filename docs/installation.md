@@ -4,8 +4,8 @@ Release archives target Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 
 
 | Platform | Architecture | Release archive |
 | --- | --- | --- |
-| macOS 15+ | `arm64` | `rift-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 | `x86_64` | `rift-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ | `arm64` | `rift-v0.4.0-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 | `x86_64` | `rift-v0.4.0-x86_64-unknown-linux-gnu.tar.gz` |
 
 Get the archive and `SHA256SUMS` from the same [GitHub release](https://github.com/NJUWallSpider/RIFT/releases). To try a development build, download the matching artifact from a successful [Native build and tests run](https://github.com/NJUWallSpider/RIFT/actions/workflows/native.yml), then extract the outer ZIP to get the archive. You can also [build from source](#build-from-source).
 
@@ -15,7 +15,7 @@ In the directory containing the release archive, set `rift_target` to your targe
 
 ```sh
 rift_target=aarch64-apple-darwin
-rift_release="rift-v0.1.0-$rift_target"
+rift_release="rift-v0.4.0-$rift_target"
 if [ -f SHA256SUMS ]; then
   grep -F "  $rift_release.tar.gz" SHA256SUMS | shasum -a 256 -c
 fi
@@ -40,6 +40,12 @@ Install [uv 0.13.12](https://github.com/astral-sh/uv/releases/tag/0.13.12) and p
 For unattended setup, `rift setup --yes` approves the required downloads, and `rift setup --with scip --yes` includes SCIP. A solve checks the dependencies it needs. `rift verify` checks the Checker dependency, and `rift login` checks the Codex CLI. Both accept `--yes` for download approval. Dependency URLs and digests are pinned, and downloads honor standard proxy environment variables such as `HTTPS_PROXY`. [Dependency manifest](../dependencies.json)
 
 The cache lives under `dependencies/` in the RIFT data directory. Cache paths include the host target and a digest of the dependency manifest. See `rift doctor` for the active path.
+
+## Prepare Lean
+
+With Git and elan on `PATH`, run `./lean/setup.sh` once from the extracted directory or source checkout. This prepares Lean 4.36.0 and a pinned Mathlib with its cached compiled modules. Allow several GB of disk space. Both agents reuse the same installation. The project lives in `lean/4.36.0` under the RIFT data directory.
+
+To reuse a matching installation, set `RIFT_LEAN_PREFIX` to the toolchain directory containing `bin/lean` and `RIFT_MATHLIB_PACKAGES` to the Lake project's `.lake/packages` directory.
 
 ## Sign in
 

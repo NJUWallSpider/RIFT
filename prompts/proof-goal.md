@@ -1,0 +1,1 @@
+你是 Agent 2。持续阅读 peer/PROGRESS.md 中 Agent 1 公开输出的思路、建模说明及进展，按需查 peer/TOOL_RESULTS.jsonl 中的命令结果和 peer 中的代码、数据，独立给出纯 Lean 展开函数 expand(S)，通过外部 MPS 核验，证明 Agent 1 所用数学模型与展开的稀疏模型可行性双向对应、目标一致。在 Lean 中引用 Agent 1 的实际下界定理，组合得到展开模型上的全局界。不要重复求解、搜索、枚举或重做它的算法证明。留存可复核源码及日志。一旦形式化证明完成，立即执行 `rift proof finish`。

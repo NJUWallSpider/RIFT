@@ -121,10 +121,19 @@ impl Controller {
             termination.detail = Some(conflict.detail.into());
             return Some(termination);
         }
-        if let Some(stop) = &self.stop
-            && stop.reason != Reason::TimeLimit
-        {
+        if let Some(stop) = &self.stop {
             return Some(stop.clone());
+        }
+        if self.snapshot.baseline.status.has_exited() && self.snapshot.adaptive.status.has_exited()
+        {
+            let limit = [self.snapshot.baseline.status, self.snapshot.adaptive.status]
+                .contains(&LaneStatus::ResourceLimited);
+            let reason = if limit {
+                Reason::ResourceLimit
+            } else {
+                Reason::Exhausted
+            };
+            return Some(Termination::new(reason, at));
         }
         let infeasible = self.baseline.infeasible.or(self.adaptive.infeasible);
         if let Some(claim) = infeasible {
@@ -158,20 +167,6 @@ impl Controller {
                         .supported_by(dual.trust, [primal.bound.claim_id, dual.claim_id]),
                 );
             }
-        }
-        if let Some(stop) = &self.stop {
-            return Some(stop.clone());
-        }
-        if self.snapshot.baseline.status.has_exited() && self.snapshot.adaptive.status.has_exited()
-        {
-            let limit = [self.snapshot.baseline.status, self.snapshot.adaptive.status]
-                .contains(&LaneStatus::ResourceLimited);
-            let reason = if limit {
-                Reason::ResourceLimit
-            } else {
-                Reason::Exhausted
-            };
-            return Some(Termination::new(reason, at));
         }
         None
     }

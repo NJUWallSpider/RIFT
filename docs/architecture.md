@@ -5,9 +5,12 @@ RIFT solves one MPS or MPS.GZ model with two concurrent tracks. A Controller com
 ```mermaid
 flowchart TD
   M["MPS model"] --> B["Baseline"]
-  M --> A["Adaptive"]
+  M --> A["Adaptive · Solve"]
+  M --> P["Adaptive · Proof"]
+  A -->|Source, data and public progress| P
+  P -->|rift proof finish| C
   B -->|Bounds and solutions| C["Controller"]
-  A -->|Solutions and claims| C
+  A -->|Reports and rift solve finish| C
   C <-->|Verify solutions| V["MIPLIB Checker"]
   C -->|Status and feedback| A
   C --> R["Result and event log"]
@@ -20,7 +23,12 @@ Baseline is a separate process for a pinned native solver. HiGHS is the default.
 
 ## Adaptive
 
-Adaptive is a Codex session with a writable workspace, a read-only model copy, read access to the Baseline log, and the solver interfaces permitted for the run. It can inspect coefficients, derive a reformulation, write or compile programs, and use their results in a claim. When HiGHS is enabled for Adaptive, it can work on its own copy of the HiGHS source.
+Adaptive runs two independent Codex sessions under the same model and effort settings. Each has its own workspace. Both share the frozen MPS, a read-only Python environment, Lean 4 and Mathlib.
+
+1. Agent 1 works in `adaptive/workspace/`. It binds the original MPS to executable Lean data, searches for a solution, submits reports and proves a bound. It sends `rift solve finish` as soon as it obtains the global conclusion and can continue writing its Lean proof.
+2. Agent 2 works in `proof/workspace/`. A one-way mirror under `peer/` provides code, data, compiled modules, public messages in `PROGRESS.md` and command results in `TOOL_RESULTS.jsonl`. Agent 2 implements `expand(S)`, proves both directions of feasibility and objective preservation, and imports Agent 1's actual theorem. It sends `rift proof finish` when done.
+
+Agent 2 lists sources in `expand.files` and increments the integer in `expand.ready`. RIFT recompiles these inputs in a fresh directory inside its sandbox. It compares the expanded rows and columns with the exact rational output of the MIPLIB reader and writes `expand-check-N.txt`. A ranged row with distinct endpoints becomes two rows with suffixes `:lower` and `:upper`. The feedback is advisory.
 
 RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
 
@@ -28,7 +36,7 @@ RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect th
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 
-The Controller keeps the best active primal and dual information, checks for conflicts, records the source and trust of accepted claims, and applies the gap and termination rules. It coordinates shutdown on time limits, cancellation, or a mathematical conclusion. The result and journal preserve the inputs to that decision. [Result semantics](result-semantics.md)
+The Controller tracks provisional mathematical conclusions while both agents continue to work. It accepts the two finish commands in either order and records the first timestamp for each. The second distinct command immediately starts finalization, even with pending verifications. Time limits, cancellations and failures can still stop the session. [Result semantics](result-semantics.md)
 
 ## Observer and terminal UI
 

@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     ArtifactId, ModelId,
     claim::{Claim, ClaimDisposition},
-    event::Lane,
+    event::{Event, Lane},
     protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
     state::SolveSnapshot,
 };
@@ -127,12 +127,6 @@ async fn handle(
         let status = snapshots.borrow().adaptive_status();
         return Ok(framing::write(&mut socket, &status).await?);
     }
-    let processed = async {
-        let claim = read_claim(request.operation, &artifacts, &mut socket).await?;
-        let receipt = sink.claim(Lane::Adaptive, claim).await?.await?;
-        Ok::<_, anyhow::Error>(receipt)
-    }
-    .await;
     let mut response = ReportResponse {
         request_id: request.request_id,
         claim_id: None,
@@ -142,6 +136,18 @@ async fn handle(
         detail: None,
         verification_error: None,
     };
+    if let ReportOperation::Finish { agent } = request.operation {
+        sink.event(Event::AgentFinished { agent }).await?;
+        response.accepted = true;
+        return Ok(framing::write(&mut socket, &response).await?);
+    }
+    let processed = async {
+        let claim = read_claim(request.operation, &artifacts, &mut socket).await?;
+        let receipt = sink.claim(Lane::Adaptive, claim).await?.await?;
+        Ok::<_, anyhow::Error>(receipt)
+    }
+    .await;
+    response.effective_dual_bound = snapshots.borrow().effective.dual.map(|bound| bound.value);
     match processed {
         Ok(receipt) => {
             response.claim_id = Some(receipt.id);
@@ -184,7 +190,7 @@ async fn read_claim(
             evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
-        ReportOperation::Status => unreachable!(),
+        ReportOperation::Status | ReportOperation::Finish { .. } => unreachable!(),
     })
 }
 

@@ -56,6 +56,26 @@ pub async fn submit(command: Report) -> Result<bool> {
     Ok(response.accepted)
 }
 
+pub async fn finish(agent: rift_core::event::FinishAgent) -> Result<u8> {
+    let role = match agent {
+        rift_core::event::FinishAgent::Solve => "solve",
+        rift_core::event::FinishAgent::Proof => "proof",
+    };
+    let current = std::env::var("RIFT_AGENT").context("no active RIFT agent")?;
+    ensure!(
+        current == role,
+        "rift {role} finish belongs to the other agent. This is the {current} workspace."
+    );
+    let request = request(ReportOperation::Finish { agent })?;
+    let response: ReportResponse = exchange(&request, None).await?;
+    ensure!(
+        response.request_id == request.request_id,
+        "finish response ID does not match"
+    );
+    println!("{}", serde_json::to_string(&response)?);
+    Ok(if response.accepted { 0 } else { 1 })
+}
+
 pub async fn status(json: bool) -> Result<()> {
     let status: AdaptiveStatus = exchange(&request(ReportOperation::Status)?, None).await?;
     if json {

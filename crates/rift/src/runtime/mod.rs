@@ -29,7 +29,7 @@ use rift_core::{
     bounds::{Finite, ObjectiveSense},
     claim::TrustLevel,
     controller::Controller,
-    event::{Event, Lane, LaneExit, LaneExitKind},
+    event::{Event, FinishAgent, Lane, LaneExit, LaneExitKind},
     result::SolveResult,
     state::{AdaptiveStatus, LaneState, LaneStatus, SolveSnapshot},
 };
@@ -75,15 +75,23 @@ pub async fn solve(
     };
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
     let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
-    manifest.adaptive = Some(session::AdaptiveManifest {
+    let agent_manifest = |prompt_hash| session::AdaptiveManifest {
         codex_version: codex.version.clone(),
         model: None,
         effort: config.settings.adaptive.effort.clone(),
         backend_policy: config.settings.adaptive.backends.clone(),
         network_policy: config.settings.adaptive.network.name().into(),
-        prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
+        prompt_hash,
         environment: None,
-    });
+    };
+    manifest.adaptive = Some(agent_manifest(adaptive::freeze_prompts(
+        &paths.adaptive,
+        FinishAgent::Solve,
+    )?));
+    manifest.proof = Some(agent_manifest(adaptive::freeze_prompts(
+        &paths.proof,
+        FinishAgent::Proof,
+    )?));
     if config.settings.observer.enabled {
         manifest.observer = Some(session::ObserverManifest {
             model: None,
@@ -211,6 +219,7 @@ pub async fn solve(
             match prepared {
                 Ok(Ok(environment)) => {
                     Adaptive {
+                        agent: FinishAgent::Solve,
                         install: codex,
                         environment,
                         paths,
@@ -249,6 +258,9 @@ pub async fn solve(
     }
 
     run.drive(&mut inbox, requested_cancel).await?;
+    if run.controller.snapshot().finishes.complete() {
+        close_display.cancel();
+    }
     sink.close_claims();
     cancel.cancel();
     run.drain(&mut inbox, &mut tasks).await?;
@@ -267,6 +279,12 @@ pub async fn solve(
     if let Some(adaptive) = &mut manifest.adaptive {
         adaptive.model = run.controller.snapshot().adaptive_model.clone();
         adaptive.environment = std::fs::File::open(paths.adaptive.join("environment.json"))
+            .ok()
+            .and_then(|file| serde_json::from_reader(file).ok());
+    }
+    if let Some(proof) = &mut manifest.proof {
+        proof.model = run.controller.snapshot().proof_model.clone();
+        proof.environment = std::fs::File::open(paths.proof.join("environment.json"))
             .ok()
             .and_then(|file| serde_json::from_reader(file).ok());
     }

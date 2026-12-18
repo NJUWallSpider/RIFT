@@ -89,7 +89,12 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         Lane::Adaptive => (
             p.rift,
             cx.t("Adaptive", "自适应"),
-            cx.t("invented strategy", "自创策略"),
+            match (cx.state.finishes.solve_ms, cx.state.finishes.proof_ms) {
+                (None, None) => cx.t("Solve + Proof", "求解 + 证明"),
+                (Some(_), None) => cx.t("Solve ✓ · Proof …", "求解 ✓ · 证明中"),
+                (None, Some(_)) => cx.t("Solve … · Proof ✓", "求解中 · 证明 ✓"),
+                (Some(_), Some(_)) => cx.t("Solve ✓ · Proof ✓", "求解 ✓ · 证明 ✓"),
+            },
             cx.state
                 .adaptive_model
                 .clone()
@@ -216,8 +221,13 @@ fn baseline_lines(cx: &Ctx<'_>, state: &LaneState, lines: &mut Vec<Line<'static>
 
 fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
     let p = cx.p;
-    let transcript = &cx.app.feeds.transcript;
-    let mut now_line = vec![Span::styled(cx.t("says  ", "表述  "), cx.faint())];
+    let (label, transcript) =
+        if cx.state.finishes.solve_ms.is_some() && cx.state.finishes.proof_ms.is_none() {
+            (cx.t("Proof  ", "证明  "), &cx.app.feeds.proof)
+        } else {
+            (cx.t("Solve  ", "求解  "), &cx.app.feeds.transcript)
+        };
+    let mut now_line = vec![Span::styled(label, cx.faint())];
     if transcript.message.trim().is_empty() {
         now_line.push(Span::styled(
             if transcript.thinking {
@@ -243,7 +253,11 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
             .filter(|e| e.who == Who::Adaptive && e.mark == mark)
             .count()
     };
-    let tokens = cx.state.statistics.adaptive_tokens;
+    let tokens = cx
+        .state
+        .statistics
+        .adaptive_tokens
+        .saturating_add(cx.state.statistics.proof_tokens);
     lines.push(Line::from(vec![
         Span::styled(cx.t("claims  ", "声明  "), cx.faint()),
         Span::styled(format!("{}", count(Mark::Claim)), cx.fg()),

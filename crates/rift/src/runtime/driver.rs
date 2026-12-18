@@ -228,7 +228,10 @@ impl Running {
         let mut cancel_seen = false;
         let mut review = None::<usize>;
         loop {
-            if self.controller.snapshot().provisional.is_some() {
+            if self.controller.snapshot().phase == SessionPhase::Finalizing {
+                return Ok(());
+            }
+            if self.controller.can_review() {
                 let remaining = review.get_or_insert_with(|| {
                     self.sink.admission.send_replace(Admission::Reviewing);
                     inbox.len()

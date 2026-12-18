@@ -28,7 +28,7 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 pub struct Client {
     process: ManagedProcess,
     io: Arc<Router>,
-    notifications: mpsc::Receiver<Notification>,
+    notifications: AsyncMutex<mpsc::Receiver<Notification>>,
     read: JoinHandle<Result<()>>,
     stderr: JoinHandle<std::io::Result<u64>>,
 }
@@ -100,7 +100,7 @@ impl Client {
         Ok(Self {
             process,
             io,
-            notifications: receive,
+            notifications: AsyncMutex::new(receive),
             read,
             stderr,
         })
@@ -153,15 +153,17 @@ impl Client {
         .with_context(|| format!("Codex {method} timed out"))?
     }
 
-    pub async fn next(&mut self) -> Result<Notification> {
+    pub async fn next(&self) -> Result<Notification> {
         self.notifications
+            .lock()
+            .await
             .recv()
             .await
             .context("Codex App Server closed its notifications")
     }
 
     pub fn try_next(&mut self) -> Option<Notification> {
-        self.notifications.try_recv().ok()
+        self.notifications.get_mut().try_recv().ok()
     }
 
     pub async fn interrupt(&self, thread: &str, turn: &str) -> Result<()> {
@@ -175,7 +177,7 @@ impl Client {
 
     pub async fn stop(mut self) -> Result<()> {
         // Drain the notification sender while terminating so the reader can flush its log.
-        self.notifications.close();
+        self.notifications.get_mut().close();
         let status = self.process.terminate().await;
         let read = self.read.await?;
         if let Err(error) = read {

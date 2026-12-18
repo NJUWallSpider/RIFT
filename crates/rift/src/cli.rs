@@ -21,7 +21,18 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Solve an LP or MILP model.
-    Solve(Box<SolveArgs>),
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Solve {
+        #[command(subcommand)]
+        command: Option<FinishCommand>,
+        #[command(flatten)]
+        args: Box<SolveArgs>,
+    },
+    #[command(hide = true)]
+    Proof {
+        #[command(subcommand)]
+        command: FinishCommand,
+    },
     /// Download and verify RIFT's pinned runtime dependencies.
     Setup {
         /// Install optional SCIP or check a locally installed Gurobi or COPT.
@@ -82,6 +93,12 @@ pub enum Command {
         #[command(subcommand)]
         probe: SandboxProbe,
     },
+}
+
+#[derive(Subcommand)]
+pub enum FinishCommand {
+    #[command(hide = true)]
+    Finish,
 }
 
 #[derive(Subcommand)]

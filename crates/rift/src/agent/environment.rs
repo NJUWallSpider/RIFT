@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 #[cfg(target_os = "linux")]
 pub(super) mod linux;
 
+mod lean;
+
 pub const PROFILE: &str = "rift-session";
 pub(super) const HIGHS_SOURCE_INTERFACE: &str = "c_cpp_source:workspace/highs-source";
 #[cfg(test)]
@@ -40,8 +42,9 @@ const SOLVERS: [(&str, &str, &str, &str); 6] = [
     ("glpk", "glpsol", "GLPK", "libglpk"),
 ];
 
+#[derive(Clone)]
 pub struct Environment {
-    cwd: PathBuf,
+    pub(super) cwd: PathBuf,
     #[cfg(test)]
     pub report: PathBuf,
     pub tools_root: PathBuf,
@@ -66,12 +69,14 @@ pub struct AllowedBackend {
     pub interfaces: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct HighsSource {
     pub path: PathBuf,
     pub hash: String,
     pub version: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Wheelhouse {
     path: PathBuf,
     pub hash: String,
@@ -159,6 +164,8 @@ impl Environment {
                 format!("{}:{}/bin:/usr/bin:/bin", string(&bin)?, string(&venv)?),
             ),
             ("TMPDIR".into(), string(&scratch)?),
+            ("TMPPREFIX".into(), string(&scratch.join("zsh"))?),
+            ("RIFT_AGENT".into(), "solve".into()),
             report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
             ("RIFT_PYTHON".into(), string(&python)?),

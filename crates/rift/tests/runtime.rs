@@ -63,6 +63,9 @@ impl Fixture {
         if explicit {
             command.arg("solve");
         }
+        if matches!(scenario, "" | "infeasible") {
+            command.env("RIFT_TEST_CODEX_SCENARIO", "joint");
+        }
         command
             .arg(&self.model)
             .args([
@@ -315,11 +318,9 @@ fn cancellation_reaps_the_worker_and_its_descendant() {
         solved.adaptive.native_exit.unwrap().kind,
         rift_core::event::LaneExitKind::Cancelled
     );
-    assert!(
-        fs::read_to_string(trace)
-            .unwrap()
-            .contains("thread/goal/set\nthread/goal/set\nturn/interrupt")
-    );
+    let trace = fs::read_to_string(trace).unwrap();
+    assert_eq!(trace.lines().filter(|l| *l == "thread/goal/set").count(), 2);
+    assert!(trace.lines().any(|l| l == "turn/interrupt"));
     assert!(
         wait_for_exit(descendant),
         "descendant {descendant} survived cancellation"
@@ -360,7 +361,9 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
     assert_eq!(result.dual_source, Some(Lane::Baseline));
     assert_eq!(result.statistics.adaptive_tokens, 34);
     let calls = fs::read_to_string(trace).unwrap();
-    assert!(calls.contains("thread/goal/set\nthread/goal/set\nturn/interrupt"));
+    assert_eq!(calls.matches("thread/goal/set").count(), 4);
+    assert!(calls.contains("turn/interrupt"));
+    assert!(result.finishes.complete());
     assert!(!calls.contains("turn/start"));
     let transcript = fs::read_to_string(fixture.root().join("adaptive/transcript.jsonl")).unwrap();
     let starts: Vec<_> = transcript
@@ -497,9 +500,9 @@ fn controller_stops_adaptive_at_deadline_even_if_a_goal_turn_has_already_ended()
             assert_eq!(
                 trace
                     .lines()
-                    .filter(|line| *line == "thread/goal/set")
+                    .filter(|line| line.ends_with("thread/goal/set"))
                     .count(),
-                2
+                4
             );
             assert!(!trace.contains("turn/interrupt"));
         }
@@ -743,4 +746,76 @@ fn observer_skips_silent_turns_without_falling_back_to_controller_summary() {
             .iter()
             .any(|event| event["type"] == "observer_report")
     );
+}
+
+#[test]
+fn both_finish_commands_close_a_live_worker_without_math_in_either_order() {
+    for scenario in ["solve_first", "proof_first"] {
+        let f = Fixture::new();
+        let result = checked(
+            f.solve("limit", 12., true, "json")
+                .env("RIFT_TEST_CODEX_SCENARIO", scenario)
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(result.status, TerminationReason::Optimal);
+        assert!(result.finishes.complete());
+        assert!(result.primal_bound.is_none() && result.dual_bound.is_none());
+        assert!(result.elapsed_seconds < 8.);
+        let events = fs::read_to_string(f.root().join("events.jsonl")).unwrap();
+        let signals: Vec<_> = events
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|e| e["type"] == "agent_finished")
+            .collect();
+        assert_eq!(signals.len(), 2, "{scenario}");
+        let (a, b) = if scenario == "solve_first" {
+            ("solve", "proof")
+        } else {
+            ("proof", "solve")
+        };
+        assert_eq!(signals[0]["agent"], a);
+        assert_eq!(signals[1]["agent"], b);
+        assert_eq!(signals[1]["elapsed_ms"], result.termination.elapsed_ms);
+        let root = f.root();
+        for file in [
+            "adaptive/adaptive.md",
+            "proof/proof.md",
+            "proof/transcript.jsonl",
+            "proof/workspace/peer/PROGRESS.md",
+            "proof/workspace/peer/TOOL_RESULTS.jsonl",
+        ] {
+            assert!(root.join(file).is_file(), "{file}");
+        }
+    }
+}
+
+#[test]
+fn repeating_one_signal_never_finishes_even_after_the_baseline_solves() {
+    for scenario in ["solve_only", "proof_only"] {
+        let f = Fixture::new();
+        let result = checked(
+            f.solve("", 8.0, true, "json")
+                .env("RIFT_TEST_CODEX_SCENARIO", scenario)
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(result.status, TerminationReason::TimeLimit);
+        assert_eq!(result.primal_bound.unwrap().get(), 4.);
+        assert_eq!(result.dual_bound.unwrap().get(), 4.);
+        assert_eq!(result.finishes.solve_ms.is_some(), scenario == "solve_only");
+        assert_eq!(result.finishes.proof_ms.is_some(), scenario == "proof_only");
+        let agent = if scenario == "solve_only" {
+            "adaptive"
+        } else {
+            "proof"
+        };
+        let error =
+            fs::read_to_string(f.root().join(agent).join("workspace/wrong-role.txt")).unwrap();
+        assert!(error.contains("belongs to the other agent"));
+        let events = fs::read_to_string(f.root().join("events.jsonl")).unwrap();
+        assert_eq!(events.matches("\"type\":\"agent_finished\"").count(), 2);
+    }
 }

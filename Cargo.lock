@@ -1088,7 +1088,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rift"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "rift-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
  "cc",
@@ -1129,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "rift-workers"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",

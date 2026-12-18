@@ -5,8 +5,8 @@ use self::decision::{Conflict, LaneMath};
 use crate::{
     ArtifactId, ClaimId, EventId, SessionId,
     bounds::Finite,
-    claim::{ClaimDisposition, ClaimRecord},
-    event::{AgentKind, Event, EventEnvelope, Lane},
+    claim::{ClaimDisposition, ClaimRecord, TrustLevel},
+    event::{AgentKind, Event, EventEnvelope, FinishAgent, Lane},
     miplib::VerificationError,
     result::SolveResult,
     state::{
@@ -104,6 +104,9 @@ impl Controller {
             baseline: LaneState::default(),
             adaptive: LaneState::default(),
             effective: EffectiveBounds::default(),
+            finishes: Default::default(),
+            proof_token_usage: Default::default(),
+            proof_model: None,
             adaptive_token_usage: Default::default(),
             observer_token_usage: Default::default(),
             adaptive_model: None,
@@ -154,10 +157,55 @@ impl Controller {
         }
     }
 
-    pub fn can_commit(&self) -> bool {
+    /// Reported bounds stay visible while the two agents are working. A
+    /// provisional optimum must not close admission for the next report.
+    pub fn can_review(&self) -> bool {
         self.snapshot.phase == SessionPhase::Running
-            && self.snapshot.provisional.is_some()
-            && self.pending.is_empty()
+            && self.snapshot.provisional.as_ref().is_some_and(|decision| {
+                self.stop.is_some()
+                    || matches!(
+                        decision.reason,
+                        TerminationReason::Inconsistent
+                            | TerminationReason::Exhausted
+                            | TerminationReason::ResourceLimit
+                    )
+            })
+    }
+
+    pub fn can_commit(&self) -> bool {
+        self.can_review() && self.pending.is_empty()
+    }
+
+    fn finish_agent(&mut self, agent: FinishAgent, ms: u64, effects: &mut Vec<Effect>) {
+        if self.snapshot.phase != SessionPhase::Running || self.stop.is_some() {
+            return;
+        }
+        let signals = &mut self.snapshot.finishes;
+        match agent {
+            FinishAgent::Solve => signals.solve_ms.get_or_insert(ms),
+            FinishAgent::Proof => signals.proof_ms.get_or_insert(ms),
+        };
+        if !signals.complete() {
+            return;
+        }
+
+        // No claim, solver exit, Lean replay or pending verification is a
+        // prerequisite for this handshake. Keep the actual bounds unchanged.
+        let mut termination = self.snapshot.provisional.take().unwrap_or_else(|| {
+            Termination::new(TerminationReason::Optimal, ms)
+                .supported_by(TrustLevel::AgentReported, [])
+        });
+        termination.elapsed_ms = ms;
+        termination.detail = Some("rift solve finish + rift proof finish".into());
+        self.stop(termination.reason, ms, None, effects);
+        self.snapshot.adaptive.status = LaneStatus::Completed;
+        self.begin_finalization(termination, effects);
+    }
+
+    fn begin_finalization(&mut self, termination: Termination, effects: &mut Vec<Effect>) {
+        self.snapshot.phase = SessionPhase::Finalizing;
+        self.snapshot.termination = Some(termination.clone());
+        effects.push(Effect::BeginFinalization { termination });
     }
 
     pub fn apply(&mut self, envelope: EventEnvelope) -> Result<Vec<Effect>, ControllerError> {
@@ -181,6 +229,8 @@ impl Controller {
 
         match envelope.event {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
+            Event::AgentFinished { agent } => self.finish_agent(agent, elapsed_ms, &mut effects),
+            Event::ProofModelSelected { model } => self.snapshot.proof_model = Some(model),
             Event::LaneStarted { lane } => {
                 if self.snapshot.phase == SessionPhase::Running && self.stop.is_none() {
                     let state = self.lane_state_mut(lane);
@@ -199,7 +249,7 @@ impl Controller {
             } => self.receive_verification(claim_id, result, &mut effects),
             Event::LaneExited { lane, exit } => {
                 let state = self.lane_state_mut(lane);
-                if !state.status.has_exited() {
+                if state.exit.is_none() {
                     state.status = exit.kind.into();
                     state.exit = Some(exit);
                 }
@@ -212,6 +262,10 @@ impl Controller {
                     AgentKind::Adaptive => (
                         &mut self.snapshot.adaptive_token_usage,
                         &mut self.snapshot.statistics.adaptive_tokens,
+                    ),
+                    AgentKind::Proof => (
+                        &mut self.snapshot.proof_token_usage,
+                        &mut self.snapshot.statistics.proof_tokens,
                     ),
                     AgentKind::Observer => (
                         &mut self.snapshot.observer_token_usage,
@@ -255,9 +309,7 @@ impl Controller {
                     ) {
                         termination.elapsed_ms = elapsed_ms.min(self.config.time_limit_ms);
                     }
-                    self.snapshot.phase = SessionPhase::Finalizing;
-                    self.snapshot.termination = Some(termination.clone());
-                    effects.push(Effect::BeginFinalization { termination });
+                    self.begin_finalization(termination, &mut effects);
                 }
             }
             Event::FinalizationCompleted => self.snapshot.phase = SessionPhase::Finished,
