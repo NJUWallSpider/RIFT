@@ -251,7 +251,7 @@ fn dump_frames() {
     let paths = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false).unwrap();
     std::fs::write(
         paths.input.join("baseline.log"),
-        "Running HiGHS 1.16.0\nPresolving model\n  B&B tree  nodes 3812  gap 0.31%\n",
+        "Running HiGHS 1.16.1\nPresolving model\n  B&B tree  nodes 3812  gap 0.31%\n",
     )
     .unwrap();
     std::fs::write(

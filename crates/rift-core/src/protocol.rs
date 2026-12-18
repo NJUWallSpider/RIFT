@@ -41,8 +41,8 @@ pub struct ReportResponse {
     pub verification_error: Option<VerificationError>,
 }
 
-/// The baseline receives no requests after startup. Its private event stream
-/// uses these headers, with a raw solution byte stream after an incumbent header.
+/// Worker stdout carries these headers and SOL bytes after incumbent headers.
+/// With --solution-dir, HiGHS stdin receives one checked ArtifactId per line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkerMessage {

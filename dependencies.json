@@ -1,7 +1,7 @@
 {
   "versions": {
     "gmp": "6.3.0",
-    "highs": "1.16.0",
+    "highs": "1.16.1",
     "scip": "10.1.0",
     "gurobi": "14.0.0",
     "copt": "8.0.7",
@@ -24,20 +24,20 @@
           ]
         },
         "highs": {
-          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:c758868c9632031d093d776611d21f22c455ea0b7619b3a27702e16134d6fcd8",
-          "sha256": "c758868c9632031d093d776611d21f22c455ea0b7619b3a27702e16134d6fcd8",
+          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:a0f51b9bfa2c5a40efe14955b4e4f70a3f37f88dba3a7c3190274c8e134e19ea",
+          "sha256": "a0f51b9bfa2c5a40efe14955b4e4f70a3f37f88dba3a7c3190274c8e134e19ea",
           "strip": 2,
           "library": "lib/libhighs.dylib"
         },
         "highs-cli": {
-          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.0/highs-1.16.0-arm-apple-static-mit.tar.gz",
-          "sha256": "a3a1504a173aa1a6dffefd3243bcc4bb2d095e04683095fa43cf311edb36321c",
+          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.1/highs-1.16.1-arm-apple-static-mit.tar.gz",
+          "sha256": "697fb7cdfc653bba38a2a3b1311dc799a8d3fc8cdac5d1c963b987175215e250",
           "strip": 0,
           "executable": "bin/highs"
         },
         "highs-source": {
-          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.0",
-          "sha256": "0fa9da512955fb08c6cca7bfb274ca12e8a0e8a12e44189bd6e0c355ce7701bc",
+          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.1",
+          "sha256": "91c2c1ff3e062590f37fbc3e8f37d4107bae6e663fab63e1093bb3d209266a3b",
           "strip": 1,
           "files": [
             "CMakeLists.txt",
@@ -82,8 +82,8 @@
           "sha256": "8d1f8114110bf5395f83911963ca1feaef654af5e2ec2b9e9cfe97bdceda0022"
         },
         "highspy": {
-          "url": "https://files.pythonhosted.org/packages/fa/f6/18a40f41b92c2b6f0a5dc54f891194f9ce72e2e5780266c04c0063ddb5e4/highspy-1.16.0-cp313-cp313-macosx_11_0_arm64.whl",
-          "sha256": "587333dde083c04454f9bb4fba0e8ae68f39846c89db57f612c19d488890362e"
+          "url": "https://files.pythonhosted.org/packages/a3/bb/f64fddce54126585b50a0d78dc4876cd5d53409ada2752fd961cf0631d21/highspy-1.16.1-cp313-cp313-macosx_11_0_arm64.whl",
+          "sha256": "a83a3484102efa1669865c48718bc7d1e267ca07e262ebff3a1f699364d07208"
         },
         "llvmlite": {
           "url": "https://files.pythonhosted.org/packages/b8/1f/1d585b2122bcc9fe1615c0097730baebdef1b80e6acd07fe921ee501576b/llvmlite-0.50.0-cp313-cp313-macosx_12_0_arm64.whl",
@@ -133,20 +133,20 @@
           ]
         },
         "highs": {
-          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:0d871d4f78a7cf450d092bc74ad4339ef60093e3e0efee8c519dd67a9c2f8e83",
-          "sha256": "0d871d4f78a7cf450d092bc74ad4339ef60093e3e0efee8c519dd67a9c2f8e83",
+          "url": "https://ghcr.io/v2/homebrew/core/highs/blobs/sha256:e4f08f574323f3fd7941795488516dc0130ff4b8249d53a35c801977fd582afe",
+          "sha256": "e4f08f574323f3fd7941795488516dc0130ff4b8249d53a35c801977fd582afe",
           "strip": 2,
           "library": "lib/libhighs.so"
         },
         "highs-cli": {
-          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.0/highs-1.16.0-x86_64-linux-gnu-static-mit.tar.gz",
-          "sha256": "efff37587a1af0a1c7086be7a232c19de3b545f62fb7e2f19cd49b37c7718fe1",
+          "url": "https://github.com/ERGO-Code/HiGHS/releases/download/v1.16.1/highs-1.16.1-x86_64-linux-gnu-static-mit.tar.gz",
+          "sha256": "c642f5d8115eed942be9a94f625eef05469a36a7bb93aeb7fb428a55bd906f5f",
           "strip": 0,
           "executable": "bin/highs"
         },
         "highs-source": {
-          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.0",
-          "sha256": "0fa9da512955fb08c6cca7bfb274ca12e8a0e8a12e44189bd6e0c355ce7701bc",
+          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.1",
+          "sha256": "91c2c1ff3e062590f37fbc3e8f37d4107bae6e663fab63e1093bb3d209266a3b",
           "strip": 1,
           "files": [
             "CMakeLists.txt",
@@ -202,8 +202,8 @@
           "sha256": "f8d361636f69f9483505a26299807a3855f637217e1ed0eb3f00496450477e66"
         },
         "highspy": {
-          "url": "https://files.pythonhosted.org/packages/b6/f7/ae2cbfc8a5ade8b0e7f12ae1afb91c88d61ba98233f2300cf2ecc45086e5/highspy-1.16.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
-          "sha256": "9340b4a23ae56638d9131978c803398544c03e9b14d09be4b20b09c5d6d202db"
+          "url": "https://files.pythonhosted.org/packages/26/ac/07c4830da54e93cb2cbb5e62a88a3be97f07c20289f9fb3df759f0a1e366/highspy-1.16.1-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+          "sha256": "261969cb9eea7ed0ce4dcf268d5266405b6ce75fea87cdf3622913fcf49e4e4a"
         },
         "llvmlite": {
           "url": "https://files.pythonhosted.org/packages/ed/c2/5e9d0773f1589397a3ea3dcfa4bbee36e2855ad938d738dd6ff9f505a59b/llvmlite-0.50.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",

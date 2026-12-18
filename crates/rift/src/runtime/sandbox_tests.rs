@@ -275,7 +275,7 @@ async fn probe_open_packages(
                 "-ec",
                 r#"
 python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
-highs --version | grep -F '1.16.0'
+highs --version | grep -F '1.16.1'
 uv pip list | grep -F highspy
 python -c "$1"
 "#,

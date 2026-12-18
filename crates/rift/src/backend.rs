@@ -16,10 +16,11 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     ClaimId,
-    claim::{Claim, ClaimDisposition},
+    claim::{Claim, ClaimDisposition, TrustLevel},
     dependencies,
     event::{Event, Lane, LaneExit, LaneExitKind},
     protocol::{PROTOCOL_VERSION, WorkerMessage, WorkerStatus},
+    state::{SessionPhase, SolveSnapshot},
 };
 use serde::Deserialize;
 use std::{
@@ -34,7 +35,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::oneshot,
+    sync::{oneshot, watch},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -42,6 +43,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Worker {
     pub path: PathBuf,
     pub manifest: BaselineManifest,
+    pub(crate) injections: Option<watch::Receiver<SolveSnapshot>>,
     library: Option<PathBuf>,
 }
 
@@ -72,6 +74,7 @@ impl Worker {
         Ok(Self {
             path,
             library,
+            injections: None,
             manifest: BaselineManifest {
                 name: probe.backend,
                 version: probe.version,
@@ -276,6 +279,12 @@ async fn drive(
     ] {
         command.env(variable, budget.threads.to_string());
     }
+    if worker.injections.is_some() {
+        command
+            .arg("--solution-dir")
+            .arg(artifacts.directory(ArtifactKind::Solution))
+            .stdin(Stdio::piped());
+    }
     let mut process = resources.spawn(command, Role::Baseline)?;
     let stdout = process
         .child
@@ -290,10 +299,26 @@ async fn drive(
         lane: Lane::Baseline,
     })
     .await?;
+    let exchange = async {
+        let events = read_events(stdout, paths, &worker.manifest.version, &artifacts, sink);
+        tokio::pin!(events);
+        if let (Some(view), Some(input)) = (worker.injections, process.child.stdin.take()) {
+            // Keep draining solver events even if the optional input pipe closes.
+            tokio::select! {
+                result = &mut events => return result,
+                result = forward_solutions(view, input) => {
+                    if let Err(error) = result && error.kind() != io::ErrorKind::BrokenPipe {
+                        eprintln!("HiGHS solution injection stopped: {error}");
+                    }
+                }
+            }
+        }
+        events.await
+    };
     let read_result = tokio::select! {
         biased;
         _ = cancel.cancelled() => None,
-        result = read_events(stdout, paths, &worker.manifest.version, &artifacts, sink) => Some(result),
+        result = exchange => Some(result),
     };
     let (kind, native_status, detail) = match read_result {
         None => {
@@ -328,6 +353,37 @@ async fn drive(
         native_status,
         detail,
     })
+}
+
+/// Only the Controller's verified, globally improving incumbent can cross
+/// this pipe. A watch receiver coalesces updates if the worker falls behind.
+async fn forward_solutions(
+    mut view: watch::Receiver<SolveSnapshot>,
+    mut input: impl tokio::io::AsyncWrite + Unpin,
+) -> io::Result<()> {
+    let mut best = f64::INFINITY;
+    while view.changed().await.is_ok() {
+        let id = {
+            let snapshot = view.borrow_and_update();
+            if snapshot.phase != SessionPhase::Running || snapshot.baseline.status.has_exited() {
+                break;
+            }
+            let Some(primal) = snapshot.effective.primal else {
+                continue;
+            };
+            let value = snapshot.objective_sense.normalize(primal.bound.value.get());
+            if primal.bound.source != Lane::Adaptive
+                || primal.bound.trust != TrustLevel::MiplibVerified
+                || value >= best
+            {
+                continue;
+            }
+            best = value;
+            primal.solution.artifact_id
+        };
+        input.write_all(format!("{id}\n").as_bytes()).await?;
+    }
+    Ok(())
 }
 
 async fn read_events(

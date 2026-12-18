@@ -27,7 +27,7 @@ impl Fixture {
         fs::create_dir(&highs_source).unwrap();
         fs::write(
             highs_source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
+            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=1\n",
         )
         .unwrap();
         fs::write(
@@ -817,5 +817,38 @@ fn repeating_one_signal_never_finishes_even_after_the_baseline_solves() {
         assert!(error.contains("belongs to the other agent"));
         let events = fs::read_to_string(f.root().join("events.jsonl")).unwrap();
         assert_eq!(events.matches("\"type\":\"agent_finished\"").count(), 2);
+    }
+}
+
+#[test]
+fn highs_receives_only_improving_checked_artifacts_unless_disabled() {
+    for mode in ["default", "flag", "config"] {
+        let f = Fixture::new();
+        fs::write(&f.model, MPS.replace("ENDATA", "BOUNDS\n LI b x 0\nENDATA")).unwrap();
+        let mut command = f.solve("inject", 16.0, mode != "config", "json");
+        command.env("RIFT_TEST_CODEX_SCENARIO", "inject");
+        if mode == "flag" {
+            command.arg("--no-inject-solutions");
+        } else if mode == "config" {
+            fs::write(
+                f.temp.path().join("config.toml"),
+                "[solver]\ninject_solutions = false\n",
+            )
+            .unwrap();
+        }
+        let solved = checked(command.output().unwrap(), 0);
+        assert!(solved.finishes.complete(), "{mode}");
+        assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
+        assert_eq!(solved.baseline.primal_bound.unwrap().get(), 8.0);
+        let root = f.root();
+        assert_eq!(root.join("baseline/injected").exists(), mode == "default");
+        let config: toml::Table = fs::read_to_string(root.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            config["solver"]["inject_solutions"].as_bool(),
+            Some(mode == "default")
+        );
     }
 }

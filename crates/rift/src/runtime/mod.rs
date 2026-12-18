@@ -17,7 +17,7 @@ use crate::{
     },
     artifact::ArtifactStore,
     backend::{self, Worker},
-    config::{SolveConfig, data_dir},
+    config::{Backend, SolveConfig, data_dir},
     ipc::ReportSocket,
     journal::Journal,
     session::{self, Manifest, SessionPaths},
@@ -47,7 +47,7 @@ pub struct RunOutcome {
 
 pub async fn solve(
     config: SolveConfig,
-    worker: Worker,
+    mut worker: Worker,
     codex: Installation,
     uv: PathBuf,
     requested_cancel: CancellationToken,
@@ -145,6 +145,10 @@ pub async fn solve(
         cancel.clone(),
     ));
     let baseline_version = worker.manifest.version.clone();
+    let solver = &config.settings.solver;
+    if solver.backend == Backend::Highs && solver.inject_solutions {
+        worker.injections = Some(view.clone());
+    }
     tasks.spawn(backend::run(
         worker,
         paths.clone(),

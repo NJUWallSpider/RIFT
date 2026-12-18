@@ -22,6 +22,7 @@ Linux honors `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. Use `RIFT_DATA_DIR` for the 
 backend = "highs"
 time_limit = 3600.0
 relative_gap = 0.0001
+inject_solutions = true
 
 [adaptive]
 effort = "high"
@@ -49,6 +50,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | Flag | Effect |
 | --- | --- |
 | `--backend highs` | Selects the Baseline solver. The native choices are `highs`, `scip`, `gurobi`, and `copt`. |
+| `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
 | `--relative-gap 0.001` | Stops when the active gap reaches 0.1% or another termination condition applies. |
 | `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
@@ -59,6 +61,12 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--output result.json` | Writes an additional copy of the final JSON result. |
 
 Run `rift solve --help` for the full CLI reference. Both `.mps` and `.mps.gz` inputs are supported. `rift problem.mps` is shorthand for `rift solve problem.mps`.
+
+### HiGHS solution injection
+
+By default, the Controller forwards an Adaptive solution to a running HiGHS MIP search when it passes MIPLIB verification and improves the best known objective. HiGHS can use it for pruning at its next request for a user solution. The timing depends on the solver. If several improvements arrive between requests, only the best pending solution is needed. Other backends and continuous LPs keep their usual behavior.
+
+Use `rift solve --no-inject-solutions model.mps.gz` to keep the searches separate. Verification and the combined result still include solutions from both lanes. The run's `config.toml` records the setting.
 
 ## Tool permissions and remote inference
 

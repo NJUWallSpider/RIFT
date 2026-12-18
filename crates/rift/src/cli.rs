@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Run two independent LP/MILP solve lanes on an MPS model",
+    about = "Run parallel LP/MILP solve lanes on an MPS model",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
     arg_required_else_help = true
@@ -136,6 +136,9 @@ pub struct SolveArgs {
     pub time_limit: Option<f64>,
     #[arg(long)]
     pub relative_gap: Option<f64>,
+    /// Disable live injection of verified Adaptive solutions into HiGHS MIP.
+    #[arg(long)]
+    pub no_inject_solutions: bool,
     #[arg(long)]
     pub threads: Option<u32>,
     #[arg(long)]

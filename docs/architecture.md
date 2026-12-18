@@ -10,6 +10,7 @@ flowchart TD
   A -->|Source, data and public progress| P
   P -->|rift proof finish| C
   B -->|Bounds and solutions| C["Controller"]
+  C -->|Verified improvements for HiGHS MIP| B
   A -->|Reports and rift solve finish| C
   C <-->|Verify solutions| V["MIPLIB Checker"]
   C -->|Status and feedback| A
@@ -19,7 +20,9 @@ flowchart TD
 
 ## Baseline
 
-Baseline is a separate process for a pinned native solver. HiGHS is the default. Workers load shared libraries at runtime and report incumbents, bounds, and termination details to the Controller. This track runs conventional optimization search independently of Adaptive.
+Baseline is a separate process for a pinned native solver. HiGHS is the default. Workers load shared libraries at runtime and report incumbents, bounds, and termination details to the Controller. When [solution injection](configuration.md#highs-solution-injection) is enabled, the Controller sends the content hash of a better, checked Adaptive solution over the HiGHS worker's private stdin. A reader thread loads the immutable SOL file in original column order. At the next MIP user solution callback, the worker supplies the values through `Highs_setCallbackSolution`. HiGHS checks feasibility and updates its incumbent without restarting the tree.
+
+The worker records submissions in `baseline/stdout.log`. A HiGHS progress row marked `X` indicates a user solution. The Controller keeps the original Adaptive claim and only updates Baseline's reported primal bound from independently verified worker reports.
 
 ## Adaptive
 

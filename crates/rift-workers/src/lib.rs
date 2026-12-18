@@ -75,12 +75,15 @@ struct Args {
     threads: i32,
     #[arg(long, default_value = "stdout", value_parser = ["stdout"], hide = true)]
     event_channel: String,
+    #[arg(long, hide = true)]
+    solution_dir: Option<PathBuf>,
 }
 
 pub struct Options {
     started: Instant,
     deadline: Instant,
     pub threads: i32,
+    pub solution_dir: Option<PathBuf>,
 }
 
 impl Options {
@@ -118,6 +121,7 @@ fn entry<B: NativeBackend>() -> Result<()> {
         started: start,
         deadline,
         threads: args.threads,
+        solution_dir: args.solution_dir,
     };
 
     // Keep the binary protocol on its original descriptor. Native libraries

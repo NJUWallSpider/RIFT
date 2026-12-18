@@ -7,3 +7,6 @@ license*.key
 license*.dat
 *.lic
 tmp/
+reports/
+/proof/.lake/
+/proof/__pycache__/

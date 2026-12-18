@@ -65,7 +65,7 @@ HiGHS is the default. Install SCIP through `rift setup --with scip`. Obtain Guro
 
 | Backend | Version | Explicit shared library override |
 | --- | --- | --- |
-| `highs` | 1.16.0 | `RIFT_HIGHS_LIBRARY` |
+| `highs` | 1.16.1 | `RIFT_HIGHS_LIBRARY` |
 | `scip` | 10.1.0 | `RIFT_SCIP_LIBRARY` |
 | `gurobi` | 14.0.0 | `RIFT_GUROBI_LIBRARY` |
 | `copt` | 8.0.7 | `RIFT_COPT_LIBRARY` |

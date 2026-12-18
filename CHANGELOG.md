@@ -4,6 +4,7 @@
 
 ## [0.4.0]
 
+- Upgrade HiGHS and highspy to 1.16.1. Send improving, verified Adaptive solutions to the live HiGHS MIP search by default. Use `--no-inject-solutions` to disable this.
 - Replace the single Adaptive session with parallel solve and proof agents sharing one frozen model and a one-way workspace mirror.
 - Provide Lean 4 and Mathlib and return exact MPS expansion feedback to Agent 2.
 - Finalize on receipt of both `rift solve finish` and `rift proof finish`. Record both timestamps in the result.

@@ -13,6 +13,8 @@
 
 RIFT runs a native LP/MILP solver and two Codex agents on one MPS model. Agent 1 solves the model and writes a Lean proof. Agent 2 independently reconstructs the original rows and columns from Agent 1’s data, proves equivalence, and transfers the bound.
 
+For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
+
 > [!IMPORTANT]
 > **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. The `baseline-only` backend policy limits which solver Adaptive can use. Adaptive still runs. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
 

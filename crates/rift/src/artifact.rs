@@ -33,7 +33,7 @@ impl ArtifactStore {
         })
     }
 
-    fn directory(&self, kind: ArtifactKind) -> &Path {
+    pub(crate) fn directory(&self, kind: ArtifactKind) -> &Path {
         match kind {
             ArtifactKind::Solution => &self.solutions,
             ArtifactKind::Evidence => &self.evidence,

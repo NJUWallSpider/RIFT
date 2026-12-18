@@ -303,6 +303,29 @@ fn serve(
                         std::thread::sleep(Duration::from_millis(300));
                         run_report(cli, &environment, &[finish, "finish"], true)?;
                     }
+                } else if scenario == "inject" {
+                    if !proof {
+                        wait_for_primal(cli, &environment)?;
+                        for value in [3, 9, 6, 6, 7, 4] {
+                            std::fs::write(
+                                cwd.join("candidate.sol"),
+                                format!("=obj= {value}.000001\nx {value}\n"),
+                            )?;
+                            run_report(
+                                cli,
+                                &environment,
+                                &["report", "solution", "candidate.sol"],
+                                value >= 4,
+                            )?;
+                            if value == 6 {
+                                wait_for_status(&environment, |s| {
+                                    !s["baseline"]["dual"].is_null()
+                                })?;
+                            }
+                        }
+                        wait_for_status(&environment, |s| s["baseline"]["status"] == "completed")?;
+                    }
+                    run_report(cli, &environment, &[finish, "finish"], true)?;
                 } else if scenario == "joint"
                     || (proof && matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded"))
                 {
@@ -436,6 +459,9 @@ fn serve(
                     goal_turn(&mut output, "turn-1", status)?;
                     adaptive_turn = None;
                 }
+            }
+            "turn/steer" if scenario == "inject" => {
+                send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
             }
             "turn/steer" => {
                 ensure!(scenario == "steer", "unexpected steering request");

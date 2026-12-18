@@ -996,7 +996,7 @@ mod tests {
         fs::create_dir(&source)?;
         fs::write(
             source.join("Version.txt"),
-            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=0\n",
+            "HIGHS_MAJOR=1\nHIGHS_MINOR=16\nHIGHS_PATCH=1\n",
         )?;
         fs::write(source.join("CMakeLists.txt"), "project(HiGHS)\n")?;
         let mps = temp.path().join("m.mps");

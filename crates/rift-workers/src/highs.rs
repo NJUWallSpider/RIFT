@@ -1,3 +1,5 @@
+mod injection;
+
 use crate::{
     NativeBackend, Options, Outcome, Output, api, bound_value, c_string, callback, finite, is_mip,
     library, lp_bound, native_sense,
@@ -70,6 +72,7 @@ api!(Api {
     solution: unsafe extern "C" fn(Ptr, *mut f64, *mut f64, *mut f64, *mut f64) -> i32 = "Highs_getSolution",
     set_callback: unsafe extern "C" fn(Ptr, Option<LogCallback>, Ptr) -> i32 = "Highs_setCallback",
     start_callback: unsafe extern "C" fn(Ptr, i32) -> i32 = "Highs_startCallback",
+    set_callback_solution: unsafe extern "C" fn(Ptr, i32, *const f64) -> i32 = "Highs_setCallbackSolution",
     callback_item: unsafe extern "C" fn(*const c_void, *const c_char) -> *const c_void = "Highs_getCallbackDataOutItem",
 });
 
@@ -79,6 +82,7 @@ const IPM_INTERRUPT: i32 = 2;
 const IMPROVING_SOLUTION: i32 = 4;
 const MIP_LOGGING: i32 = 5;
 const MIP_INTERRUPT: i32 = 6;
+const MIP_USER_SOLUTION: i32 = 9;
 const FEASIBLE: i32 = 2;
 
 pub struct Highs {
@@ -121,9 +125,18 @@ impl NativeBackend for Highs {
             api,
             columns: model.columns.len(),
             infinity: f64::INFINITY,
+            injections: None,
         };
         let highs = Instance::open(api)?;
         let mip = is_mip(model);
+        if mip && let Some(dir) = &options.solution_dir {
+            match injection::listen(dir.clone(), output.names.clone()) {
+                Ok(pending) => context.injections = Some(pending),
+                Err(error) => output.log(&format!(
+                    "RIFT: HiGHS solution injection unavailable: {error}\n"
+                )),
+            }
+        }
         let infinity = highs.double_option(c"infinite_bound")?;
         let infinite_cost = highs.double_option(c"infinite_cost")?;
         ensure!(
@@ -165,6 +178,11 @@ impl NativeBackend for Highs {
                 checked((api.start_callback)(highs.ptr, kind), "start callback")?;
             }
             if mip {
+                if context.injections.is_some()
+                    && (api.start_callback)(highs.ptr, MIP_USER_SOLUTION) < 0
+                {
+                    output.log("RIFT: HiGHS user solution callback unavailable.\n");
+                }
                 for kind in [IMPROVING_SOLUTION, MIP_LOGGING, MIP_INTERRUPT] {
                     checked((api.start_callback)(highs.ptr, kind), "start MIP callback")?;
                 }
@@ -399,6 +417,7 @@ struct CallbackContext<'a> {
     api: &'a Api,
     columns: usize,
     infinity: f64,
+    injections: Option<std::sync::Arc<injection::Inbox>>,
 }
 
 unsafe extern "C" fn progress(
@@ -414,6 +433,29 @@ unsafe extern "C" fn progress(
         if kind == LOGGING {
             if let Some(text) = c_string(text) {
                 data.output.log(&text);
+            }
+            return;
+        }
+        if kind == MIP_USER_SOLUTION {
+            // Only HiGHS' synchronous query may update the incumbent. No
+            // input reads, parsing or waiting for a candidate on this thread.
+            if !input.is_null()
+                && !data.output.cancelled()
+                && let Some(inbox) = &data.injections
+                && let Some(solution) = inbox.take()
+            {
+                let status = unsafe {
+                    (data.api.set_callback_solution)(
+                        input,
+                        solution.values.len() as i32,
+                        solution.values.as_ptr(),
+                    )
+                };
+                let action = if status < 0 { "rejected" } else { "submitted" };
+                data.output.log(&format!(
+                    "RIFT: {action} verified Adaptive solution {} to HiGHS (objective {}, callback status {status})\n",
+                    solution.id, solution.objective
+                ));
             }
             return;
         }

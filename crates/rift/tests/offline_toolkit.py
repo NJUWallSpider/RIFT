@@ -78,7 +78,7 @@ RHS
 ENDATA
 """
 highs = Highs()
-assert highs.version() == "1.16.0"
+assert highs.version() == "1.16.1"
 highs.setOptionValue("output_flag", False)
 highs.setOptionValue("threads", threads)
 with tempfile.TemporaryDirectory() as directory:

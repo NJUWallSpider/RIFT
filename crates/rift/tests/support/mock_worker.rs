@@ -38,6 +38,37 @@ fn main() -> anyhow::Result<()> {
     )?;
     let scenario = std::env::var("RIFT_TEST_SCENARIO").unwrap_or_default();
     let (status, bound) = match scenario.as_str() {
+        "inject" => {
+            incumbent(&mut stdout, 8.0)?;
+            let mut args = std::env::args_os();
+            if args.any(|a| a == "--solution-dir") {
+                let dir = std::path::PathBuf::from(args.next().unwrap());
+                for expected in [6, 4] {
+                    let mut line = String::new();
+                    io::stdin().read_line(&mut line)?;
+                    let id = line.trim().parse::<rift_core::ArtifactId>()?;
+                    let bytes = std::fs::read(dir.join(format!("{id}.sol")))?;
+                    // The original submissions have a slightly inaccurate header.
+                    assert_eq!(
+                        bytes,
+                        format!("=obj= {expected}e0\nx {expected}\n").as_bytes()
+                    );
+                    assert_eq!(id, rift_core::ArtifactId::of(&bytes));
+                    if expected == 6 {
+                        send(
+                            &mut stdout,
+                            WorkerMessage::DualBound {
+                                value: 2.0.try_into()?,
+                            },
+                        )?;
+                    }
+                }
+                std::fs::write("injected", "6 4")?;
+            } else {
+                assert_eq!(io::stdin().read_line(&mut String::new())?, 0);
+            }
+            (WorkerStatus::Limit, Some(2.0))
+        }
         "infeasible" => (WorkerStatus::Infeasible, None),
         "uncertain" => (WorkerStatus::InfeasibleOrUnbounded, None),
         "crash" => std::process::exit(23),

@@ -47,6 +47,8 @@ pub struct Output {
     progress: Arc<Mutex<Progress>>,
     stop: Arc<AtomicBool>,
     sense: ObjectiveSense,
+    #[cfg(feature = "highs")]
+    pub(super) names: Arc<[Box<str>]>,
 }
 
 impl Output {
@@ -58,13 +60,14 @@ impl Output {
     ) -> (Self, JoinHandle<Result<()>>) {
         let (send, receive) = mpsc::sync_channel(8);
         let progress = Arc::new(Mutex::new(Progress::default()));
+        let names: Arc<[Box<str>]> = model
+            .columns
+            .iter()
+            .map(|column| column.sol_name.as_ref().unwrap_or(&column.name).clone())
+            .collect();
         let writer = {
             let progress = Arc::clone(&progress);
-            let names = model
-                .columns
-                .iter()
-                .map(|column| column.sol_name.as_ref().unwrap_or(&column.name).clone())
-                .collect::<Vec<_>>();
+            let names = Arc::clone(&names);
             thread::spawn(move || write_events(channel, version, receive, progress, &names))
         };
         let output = Self {
@@ -72,6 +75,8 @@ impl Output {
             progress,
             stop,
             sense: model.sense,
+            #[cfg(feature = "highs")]
+            names,
         };
         (output, writer)
     }

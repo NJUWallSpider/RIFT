@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-highs = ["highspy==1.16.0"]
+highs = ["highspy==1.16.1"]
 
 [tool.uv]
 package = false

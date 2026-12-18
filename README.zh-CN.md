@@ -4,6 +4,8 @@
 
 RIFT 在终端并行运行原生求解器和两位 Codex Agent。Agent 1 求解并用 Lean 证明全局界。Agent 2 从同一份数据展开原始模型，证明可行性双向对应和目标一致，再引用 Agent 1 的定理。
 
+HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且刷新全局最好目标值的 Adaptive 解注入正在运行的 Baseline，供其剪枝。单次关闭用 `--no-inject-solutions`，长期关闭可在配置文件的 `[solver]` 下设置 `inject_solutions = false`。
+
 > [!IMPORTANT]
 > 模型内容和工具输出可能进入远端模型上下文。`--network off` 限制工具访问公网并关闭网页搜索。Codex 仍需连接远端模型服务。`baseline-only` 只限制 Adaptive 可用的求解器。
 
