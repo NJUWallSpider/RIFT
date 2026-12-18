@@ -35,17 +35,6 @@
           "strip": 0,
           "executable": "bin/highs"
         },
-        "highs-source": {
-          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.1",
-          "sha256": "91c2c1ff3e062590f37fbc3e8f37d4107bae6e663fab63e1093bb3d209266a3b",
-          "strip": 1,
-          "files": [
-            "CMakeLists.txt",
-            "Version.txt",
-            "LICENSE.txt",
-            "THIRD_PARTY_NOTICES.md"
-          ]
-        },
         "scip": {
           "url": "https://github.com/scipopt/scip/releases/download/v10.1.0/scipoptsuite-10.1.0-macos13-arm64.tgz",
           "sha256": "62a2dc8eea45ede50a1f2aad6ad8f4bc1dfff8fe19521c8d145745c95aa90559",
@@ -143,17 +132,6 @@
           "sha256": "c642f5d8115eed942be9a94f625eef05469a36a7bb93aeb7fb428a55bd906f5f",
           "strip": 0,
           "executable": "bin/highs"
-        },
-        "highs-source": {
-          "url": "https://codeload.github.com/ERGO-Code/HiGHS/tar.gz/refs/tags/v1.16.1",
-          "sha256": "91c2c1ff3e062590f37fbc3e8f37d4107bae6e663fab63e1093bb3d209266a3b",
-          "strip": 1,
-          "files": [
-            "CMakeLists.txt",
-            "Version.txt",
-            "LICENSE.txt",
-            "THIRD_PARTY_NOTICES.md"
-          ]
         },
         "scip": {
           "url": "https://github.com/scipopt/scip/releases/download/v10.1.0/scipoptsuite-10.1.0-glibc2_34-amd64.tgz",

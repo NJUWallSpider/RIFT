@@ -88,7 +88,6 @@ impl Environment {
         proof
             .environment
             .insert("RIFT_AGENT".into(), "proof".into());
-        proof.highs_source = None;
         Ok(proof)
     }
 

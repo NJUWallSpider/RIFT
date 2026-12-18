@@ -1,7 +1,7 @@
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
-    environment::{Environment, HIGHS_SOURCE_INTERFACE, PROFILE},
+    environment::{Environment, PROFILE},
     peer,
 };
 use crate::{
@@ -172,8 +172,6 @@ impl Adaptive {
                     "wheelhouse": self.environment.wheelhouse.is_some(),
                     "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
                     "python_environment": self.environment.python_context(Path::to_path_buf),
-                    "highs_source_hash": self.environment.highs_source.as_ref().map(|source| &source.hash),
-                    "highs_source_version": self.environment.highs_source.as_ref().and_then(|source| source.version.as_ref()),
                 }),
             )?;
             let context_path = self.write_context_files()?;
@@ -400,7 +398,6 @@ impl Adaptive {
                 let interfaces: Vec<_> = backend
                     .interfaces
                     .iter()
-                    .filter(|interface| interface.as_str() != HIGHS_SOURCE_INTERFACE)
                     .map(|interface| path(Path::new(interface)))
                     .collect();
                 json!({"name": backend.name, "interfaces": interfaces})
@@ -444,10 +441,6 @@ impl Adaptive {
             "python_environment": self.environment.python_context(path),
             "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
-            "highs_source": self.environment.highs_source.as_ref().map(|source| json!({
-                "path": path(&source.path),
-                "version": source.version,
-            })),
             "relative_gap": self.config.gap_limit,
         });
         let context_path = self.paths.input.join(match self.agent {

@@ -24,6 +24,16 @@ mod tests {
     use super::{Backend, Downloads, LOCK, SolverStatus};
 
     #[test]
+    fn highs_uses_only_prebuilt_dependencies() {
+        for target in LOCK.targets.values() {
+            assert!(!target.archives.contains_key("highs-source"));
+            assert!(target.archives["highs"].library.is_some());
+            assert!(target.archives["highs-cli"].executable.is_some());
+            assert!(target.wheels.contains_key("highspy"));
+        }
+    }
+
+    #[test]
     fn missing_commercial_solvers_require_a_vendor_installation() {
         for backend in [Backend::Gurobi, Backend::Copt] {
             let mut downloads = Downloads::default();
@@ -156,7 +166,6 @@ async fn survey() -> [(Backend, SolverStatus); 4] {
 fn archive_label(name: &str) -> String {
     match name {
         "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
-        "highs-source" => format!("HiGHS {} source", dependencies::version("highs")),
         _ => {
             let label = match name {
                 "gmp" => "GMP",
@@ -191,9 +200,7 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     local_uv().await?;
     let solvers = survey().await;
     let mut downloads = Downloads::default();
-    for name in ["gmp", "highs-source"] {
-        downloads.add(name);
-    }
+    downloads.add("gmp");
     downloads.python(true)?;
     downloads.codex();
 
@@ -256,7 +263,6 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
             continue;
         }
         if *item == Backend::Highs {
-            downloads.add("highs-source");
             if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
                 downloads.add("highs-cli");
             }

@@ -399,14 +399,10 @@ fn serve(
                             && context.get("wheelhouse_path").is_none(),
                         "expected the prepared Python environment in context.md"
                     );
-                    let source = &context["highs_source"];
                     ensure!(
-                        !context_md.contains("c_cpp_source:")
-                            && (source.is_null() || source["path"] == "highs-source")
-                            && context_md.matches("highs-source").count() <= 1
-                            && context["status"]["command"] == json!(["rift", "status", "--json"])
+                        context["status"]["command"] == json!(["rift", "status", "--json"])
                             && context["report"]["command_prefix"] == json!(["rift", "report"]),
-                        "expected one HiGHS source path and PATH-based Controller commands"
+                        "expected PATH-based Controller commands"
                     );
                     let path = PathBuf::from(
                         context["report"]["command_prefix"][0]

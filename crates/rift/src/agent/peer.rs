@@ -127,12 +127,7 @@ impl Mirror {
             if name.starts_with('.')
                 || matches!(
                     name.as_ref(),
-                    "tmp"
-                        | "peer"
-                        | "__pycache__"
-                        | "highs-source"
-                        | "PROGRESS.md"
-                        | "TOOL_RESULTS.jsonl"
+                    "tmp" | "peer" | "__pycache__" | "PROGRESS.md" | "TOOL_RESULTS.jsonl"
                 )
             {
                 continue;
