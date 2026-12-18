@@ -2,7 +2,7 @@ use crate::{
     ClaimId, EventId, ModelId, SessionId,
     bounds::{Finite, Gap, ObjectiveSense},
     claim::TrustLevel,
-    event::{Lane, LaneExit, LaneExitKind, TokenUsage},
+    event::{ExpansionCheck, Lane, LaneExit, LaneExitKind, TokenUsage},
     miplib::VerifiedSolution,
 };
 use serde::{Deserialize, Serialize};
@@ -178,6 +178,8 @@ pub struct SolveSnapshot {
     pub proof_token_usage: TokenUsage,
     #[serde(default)]
     pub proof_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<ExpansionCheck>,
     pub observer_token_usage: TokenUsage,
     #[serde(default)]
     pub adaptive_model: Option<String>,

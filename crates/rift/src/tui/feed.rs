@@ -113,6 +113,7 @@ pub enum Severity {
 pub enum Who {
     Baseline,
     Adaptive,
+    Verifier,
     Observer,
     Controller,
 }
@@ -227,14 +228,45 @@ impl Timeline {
                 self.t("Lane started", "路线启动").into(),
                 None,
             )),
+            "proof_model_selected" => out.push(entry(
+                Who::Verifier,
+                Mark::Start,
+                Severity::Info,
+                self.t("Session started", "会话启动").into(),
+                None,
+            )),
+            "expansion_check" => {
+                let check = &event["check"];
+                let (severity, status) = match check["status"].as_str() {
+                    Some("checking") => (Severity::Info, self.t("checking", "核对中")),
+                    Some("passed") => (Severity::Good, self.t("matched", "一致")),
+                    Some("failed") => (Severity::Warn, self.t("failed", "未通过")),
+                    _ => return out,
+                };
+                out.push(entry(
+                    Who::Verifier,
+                    Mark::Status,
+                    severity,
+                    format!(
+                        "{} #{} · {status}",
+                        self.t("MPS expansion", "MPS 展开核对"),
+                        check["revision"]
+                    ),
+                    None,
+                ));
+            }
             "agent_finished" => out.push(entry(
-                Who::Adaptive,
+                if event["agent"] == "solve" {
+                    Who::Adaptive
+                } else {
+                    Who::Verifier
+                },
                 Mark::Status,
                 Severity::Good,
                 if event["agent"] == "solve" {
-                    self.t("Agent 1 sent solve finish", "Agent 1 已发出求解完成信号")
+                    self.t("Solve finish received", "已收到求解完成信号")
                 } else {
-                    self.t("Agent 2 sent proof finish", "Agent 2 已发出证明完成信号")
+                    self.t("Proof finish received", "已收到证明完成信号")
                 }
                 .into(),
                 None,

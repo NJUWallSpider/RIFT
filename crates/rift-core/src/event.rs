@@ -46,6 +46,21 @@ impl TokenUsage {
     }
 }
 
+/// One attempt to compare the Lean expansion with the input MPS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpansionCheck {
+    pub revision: u64,
+    pub status: ExpansionStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpansionStatus {
+    Checking,
+    Passed,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -55,6 +70,9 @@ pub enum Event {
     },
     ProofModelSelected {
         model: String,
+    },
+    ExpansionCheck {
+        check: ExpansionCheck,
     },
     LaneStarted {
         lane: Lane,

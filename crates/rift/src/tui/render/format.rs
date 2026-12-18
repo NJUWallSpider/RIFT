@@ -44,27 +44,6 @@ fn group(text: &str) -> String {
     }
 }
 
-/// Short axis labels.
-pub fn compact(value: f64) -> String {
-    let magnitude = value.abs();
-    if value == 0.0 {
-        "0".into()
-    } else if !(1e-3..1e12).contains(&magnitude) {
-        format!("{value:.2e}")
-    } else if magnitude >= 1e9 {
-        format!("{:.2}G", value / 1e9)
-    } else if magnitude >= 1e6 {
-        format!("{:.2}M", value / 1e6)
-    } else if magnitude >= 1e4 {
-        format!("{:.1}k", value / 1e3)
-    } else if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        let text = format!("{value:.3}");
-        text.trim_end_matches('0').trim_end_matches('.').into()
-    }
-}
-
 pub fn percent(gap: f64) -> String {
     let p = gap * 100.0;
     if p == 0.0 {
@@ -130,7 +109,6 @@ mod tests {
         assert_eq!(value(0.000_25), "2.5000e-4");
         assert_eq!(percent(0.0031), "0.310 %");
         assert_eq!(percent(0.25), "25.00 %");
-        assert_eq!(compact(48_200.0), "48.2k");
         assert_eq!(span(192_000), "3 m 12 s");
         assert_eq!(clock(3_725_000), "1:02:05");
     }

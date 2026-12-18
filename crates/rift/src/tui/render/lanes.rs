@@ -1,4 +1,4 @@
-//! Baseline and Adaptive side by side, split by the rift.
+//! Baseline, Adaptive and Verifier activity.
 
 use super::{
     super::{
@@ -15,11 +15,25 @@ use ratatui::{
     widgets::Paragraph,
 };
 use rift_core::{
-    event::Lane,
-    state::{LaneState, LaneStatus},
+    event::{ExpansionStatus, Lane},
+    state::{LaneState, LaneStatus, SessionPhase},
 };
+use unicode_width::UnicodeWidthStr;
 
-pub fn cards(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+pub fn cards(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, columns: bool) {
+    let area = if columns {
+        let [solvers, seam, proof] = Layout::horizontal([
+            Constraint::Fill(2),
+            Constraint::Length(5),
+            Constraint::Fill(1),
+        ])
+        .areas(area);
+        draw_seam(frame, seam, cx);
+        verifier(frame, proof, cx);
+        solvers
+    } else {
+        area
+    };
     let [old, seam, new] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(5),
@@ -89,11 +103,10 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         Lane::Adaptive => (
             p.rift,
             cx.t("Adaptive", "自适应"),
-            match (cx.state.finishes.solve_ms, cx.state.finishes.proof_ms) {
-                (None, None) => cx.t("Solve + Proof", "求解 + 证明"),
-                (Some(_), None) => cx.t("Solve ✓ · Proof …", "求解 ✓ · 证明中"),
-                (None, Some(_)) => cx.t("Solve … · Proof ✓", "求解中 · 证明 ✓"),
-                (Some(_), Some(_)) => cx.t("Solve ✓ · Proof ✓", "求解 ✓ · 证明 ✓"),
+            if cx.state.finishes.solve_ms.is_some() {
+                cx.t("solve ✓", "求解 ✓")
+            } else {
+                "Agent 1"
             },
             cx.state
                 .adaptive_model
@@ -104,12 +117,18 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
     };
     let bold = Modifier::BOLD;
     let color = status_color(cx, state.status, accent);
+    let title = super::spaced(title);
+    let note = format!("   {tagline} · {engine}");
+    let note = if title.width() + note.width() <= area.width as usize {
+        note
+    } else if lane == Lane::Baseline {
+        format!("   {engine}")
+    } else {
+        format!("   {tagline}")
+    };
     let mut lines = vec![Line::from(vec![
-        Span::styled(
-            super::spaced(title),
-            Style::new().fg(accent).add_modifier(bold),
-        ),
-        Span::styled(format!("   {tagline} · {engine}"), cx.muted()),
+        Span::styled(title, Style::new().fg(accent).add_modifier(bold)),
+        Span::styled(note, cx.muted()),
     ])];
     let holds_primal = cx
         .state
@@ -164,7 +183,7 @@ fn improvement(cx: &Ctx<'_>, primal: usize, dual: usize) -> Span<'static> {
         match last {
             Some(ms) => format!(
                 "{} {}",
-                cx.t("last improvement", "最近改进"),
+                cx.t("improved", "最近改进"),
                 cx.app
                     .lang
                     .ago(&format::span(cx.elapsed.saturating_sub(ms)))
@@ -221,12 +240,8 @@ fn baseline_lines(cx: &Ctx<'_>, state: &LaneState, lines: &mut Vec<Line<'static>
 
 fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
     let p = cx.p;
-    let (label, transcript) =
-        if cx.state.finishes.solve_ms.is_some() && cx.state.finishes.proof_ms.is_none() {
-            (cx.t("Proof  ", "证明  "), &cx.app.feeds.proof)
-        } else {
-            (cx.t("Solve  ", "求解  "), &cx.app.feeds.transcript)
-        };
+    let transcript = &cx.app.feeds.transcript;
+    let label = cx.t("latest  ", "动态  ");
     let mut now_line = vec![Span::styled(label, cx.faint())];
     if transcript.message.trim().is_empty() {
         now_line.push(Span::styled(
@@ -253,13 +268,9 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
             .filter(|e| e.who == Who::Adaptive && e.mark == mark)
             .count()
     };
-    let tokens = cx
-        .state
-        .statistics
-        .adaptive_tokens
-        .saturating_add(cx.state.statistics.proof_tokens);
+    let tokens = cx.state.statistics.adaptive_tokens;
     lines.push(Line::from(vec![
-        Span::styled(cx.t("claims  ", "声明  "), cx.faint()),
+        Span::styled(cx.t("claims ", "声明 "), cx.faint()),
         Span::styled(format!("{}", count(Mark::Claim)), cx.fg()),
         Span::styled("  ✓ ", Style::new().fg(p.ok)),
         Span::styled(format!("{}", count(Mark::Accepted)), cx.fg()),
@@ -267,8 +278,114 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
         Span::styled(format!("{}", count(Mark::Rejected)), cx.fg()),
         Span::styled("  ⟲ ", Style::new().fg(p.warning)),
         Span::styled(format!("{}", count(Mark::Revoked)), cx.fg()),
-        Span::styled(format!("   ·  {} tok", format::tokens(tokens)), cx.muted()),
+        Span::styled(format!(" · {} tok", format::tokens(tokens)), cx.muted()),
     ]));
+}
+
+pub fn verifier(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    let area = inset(area);
+    let state = cx.state;
+    let transcript = &cx.app.feeds.proof;
+    let p = cx.p;
+    let stacked = area.height < 5;
+    let stopped = state.adaptive.status.has_exited()
+        || matches!(
+            state.phase,
+            SessionPhase::Finalizing | SessionPhase::Finished
+        );
+    let (status, color) = if let Some(ms) = state.finishes.proof_ms {
+        (
+            format!(
+                "{} {}",
+                cx.t("proof reported", "已报告证明完成"),
+                format::clock(ms)
+            ),
+            p.ok,
+        )
+    } else if stopped {
+        (cx.t("no finish signal", "未收到完成信号").into(), p.warning)
+    } else if state.proof_model.is_none() {
+        (cx.t("starting", "启动中").into(), p.muted)
+    } else if transcript.thinking {
+        (cx.t("thinking", "思考中").into(), p.verifier)
+    } else {
+        (cx.t("running", "运行中").into(), p.verifier)
+    };
+    let name = cx.t("Verifier", "验证者");
+    let mut title = vec![Span::styled(
+        if stacked && area.width < 80 {
+            name.into()
+        } else {
+            super::spaced(name)
+        },
+        Style::new().fg(p.verifier).add_modifier(Modifier::BOLD),
+    )];
+    let agent = Span::styled("   Agent 2", cx.muted());
+    let model = state
+        .proof_model
+        .as_deref()
+        .or(cx.app.info.agent.as_deref())
+        .unwrap_or("Codex");
+    let status = Span::styled(format!("● {status}"), Style::new().fg(color));
+    let usage = Span::styled(
+        format!("   {} tok", format::tokens(state.statistics.proof_tokens)),
+        cx.muted(),
+    );
+    let mut lines = Vec::new();
+    if stacked {
+        if area.width >= 60 {
+            title.push(agent);
+        }
+        title.extend([Span::raw("   "), status, usage]);
+        if area.width >= 76 {
+            title.push(Span::styled(format!("   · {model}"), cx.muted()));
+        }
+        lines.push(Line::from(title));
+    } else {
+        title.extend([agent, Span::styled(format!(" · {model}"), cx.muted())]);
+        lines.push(Line::from(title));
+        lines.push(Line::from(vec![status, usage]));
+    }
+    let check = match state.expansion {
+        Some(check) => {
+            let (label, color) = match check.status {
+                ExpansionStatus::Checking if stopped => (cx.t("no result", "未返回结果"), p.muted),
+                ExpansionStatus::Checking => (cx.t("checking", "核对中"), p.verifier),
+                ExpansionStatus::Passed => (cx.t("matched", "一致"), p.ok),
+                ExpansionStatus::Failed => (cx.t("failed", "未通过"), p.warning),
+            };
+            Line::from(vec![
+                Span::styled(
+                    format!(
+                        "{} #{}  ",
+                        cx.t("MPS expansion", "MPS 展开核对"),
+                        check.revision
+                    ),
+                    cx.muted(),
+                ),
+                Span::styled(label, Style::new().fg(color)),
+            ])
+        }
+        None => Line::styled(
+            cx.t("MPS expansion · no submission", "MPS 展开核对 · 尚未送检"),
+            cx.muted(),
+        ),
+    };
+    lines.push(check);
+    let body = Rect::new(
+        area.x,
+        area.y + lines.len() as u16,
+        area.width,
+        area.height.saturating_sub(lines.len() as u16),
+    );
+    frame.render_widget(Paragraph::new(lines), area);
+    if !transcript.message.trim().is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::styled(first(&transcript.message), cx.fg()))
+                .wrap(ratatui::widgets::Wrap { trim: true }),
+            body,
+        );
+    }
 }
 
 fn first(text: &str) -> String {
@@ -283,14 +400,17 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         .map(|(lane, accent)| {
             let state = lane_state(cx, lane);
             let color = status_color(cx, state.status, accent);
-            Line::from(vec![
+            let mut row = vec![
                 Span::styled(
                     format!(" {}", pad(cx.app.lang.lane(lane), 9)),
                     Style::new().fg(accent).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("● ", Style::new().fg(color)),
                 Span::styled(
-                    pad(cx.app.lang.lane_status(state.status), 10),
+                    pad(
+                        cx.app.lang.lane_status(state.status),
+                        if area.width < 50 { 6 } else { 10 },
+                    ),
                     Style::new().fg(color),
                 ),
                 Span::styled(
@@ -305,13 +425,26 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                     ),
                     cx.fg(),
                 ),
-            ])
+            ];
+            if lane == Lane::Adaptive {
+                if cx.state.finishes.solve_ms.is_some() {
+                    row.push(Span::styled(
+                        cx.t("  solve ✓", "  求解 ✓"),
+                        Style::new().fg(p.ok),
+                    ));
+                }
+                row.push(Span::styled(
+                    format!("   {}", first(&cx.app.feeds.transcript.message)),
+                    cx.muted(),
+                ));
+            }
+            Line::from(row)
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn pad(text: &str, width: usize) -> String {
-    let used = unicode_width::UnicodeWidthStr::width(text);
+    let used = text.width();
     format!("{text}{}", " ".repeat(width.saturating_sub(used)))
 }

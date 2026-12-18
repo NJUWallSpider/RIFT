@@ -107,6 +107,7 @@ impl Controller {
             finishes: Default::default(),
             proof_token_usage: Default::default(),
             proof_model: None,
+            expansion: None,
             adaptive_token_usage: Default::default(),
             observer_token_usage: Default::default(),
             adaptive_model: None,
@@ -231,6 +232,7 @@ impl Controller {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
             Event::AgentFinished { agent } => self.finish_agent(agent, elapsed_ms, &mut effects),
             Event::ProofModelSelected { model } => self.snapshot.proof_model = Some(model),
+            Event::ExpansionCheck { check } => self.snapshot.expansion = Some(check),
             Event::LaneStarted { lane } => {
                 if self.snapshot.phase == SessionPhase::Running && self.stop.is_none() {
                     let state = self.lane_state_mut(lane);

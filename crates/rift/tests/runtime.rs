@@ -591,6 +591,70 @@ fn observer_starts_at_seven_seconds_and_reports_without_forming_claims() {
 }
 
 #[test]
+fn observer_reports_verifier_retries_without_bound_changes_or_a_finish() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.temp.path().join("config.toml"),
+        "[observer]\nstart_delay_seconds=0\nmin_interval_seconds=1\nmax_interval_seconds=30\n",
+    )
+    .unwrap();
+    let output = fixture
+        .rift()
+        .arg("solve")
+        .arg(&fixture.model)
+        .args([
+            "--no-tui",
+            "--language",
+            "zh",
+            "--format",
+            "jsonl",
+            "--time-limit",
+            "5",
+        ])
+        .env("RIFT_TEST_SCENARIO", "limit")
+        .env("RIFT_TEST_CODEX_SCENARIO", "verifier_progress")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let checks: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "expansion_check")
+        .map(|e| {
+            (
+                e["check"]["revision"].as_u64().unwrap(),
+                e["check"]["status"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            (1, "checking"),
+            (1, "failed"),
+            (2, "checking"),
+            (2, "passed")
+        ],
+        "{events:#?}"
+    );
+    assert!(
+        events.iter().any(|e| e["type"] == "observer_report"
+            && e["text"] == "Verifier matched the MPS on attempt 2."),
+        "{events:#?}"
+    );
+    assert!(!events.iter().any(|e| e["type"] == "agent_finished"));
+    assert_eq!(events.last().unwrap()["status"], "time_limit");
+}
+
+#[test]
 fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
     let fixture = Fixture::new();
     fs::write(
@@ -623,6 +687,12 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
             .any(|event| event["type"] == "observer_report"
                 && event["source"] == "controller_summary")
     );
+    assert!(events.iter().any(|e| {
+        e["type"] == "observer_report"
+            && e["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Verifier") || t.contains("验证者"))
+    }));
     assert_eq!(events.last().unwrap()["result"]["dual_bound"], 4.0);
     assert_eq!(events.last().unwrap()["status"], "time_limit");
 }

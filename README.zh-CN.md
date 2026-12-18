@@ -2,7 +2,7 @@
 
 **在求解过程中设计算法的混合整数规划工具**
 
-RIFT 在终端并行运行原生求解器和两位 Codex Agent。Agent 1 求解并用 Lean 证明全局界。Agent 2 从同一份数据展开原始模型，证明可行性双向对应和目标一致，再引用 Agent 1 的定理。
+RIFT 在终端并行运行原生求解器和两位 Codex Agent。Agent 1 求解并用 Lean 证明全局界。验证者（Verifier，Agent 2）从同一份数据展开原始模型，证明可行性双向对应和目标一致，再引用 Agent 1 的定理。
 
 HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且刷新全局最好目标值的 Adaptive 解注入正在运行的 Baseline，供其剪枝。单次关闭用 `--no-inject-solutions`，长期关闭可在配置文件的 `[solver]` 下设置 `inject_solutions = false`。
 

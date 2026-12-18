@@ -87,6 +87,8 @@ fn serve(
                     "Baseline log fixture"
                 } else if path.ends_with("/adaptive/transcript.jsonl") {
                     "Adaptive log fixture"
+                } else if path.ends_with("/proof/transcript.jsonl") {
+                    "Verifier log fixture"
                 } else {
                     anyhow::bail!("unexpected observer log path {path}");
                 };
@@ -94,6 +96,23 @@ fn serve(
                     &mut output,
                     json!({"id":id,"result":{"exitCode":0,"stdout":text,"stderr":""}}),
                 )?;
+            }
+            "command/exec"
+                if proof
+                    && scenario == "verifier_progress"
+                    && params["command"][2]
+                        .as_str()
+                        .is_some_and(|p| p.ends_with("/check_expand.py")) =>
+            {
+                let result = match params["command"][3].as_str() {
+                    Some("1") => {
+                        std::fs::write("expand.ready", "2")?;
+                        json!({"exitCode":1, "stdout":"FAIL. wrong coefficient", "stderr":""})
+                    }
+                    Some("2") => json!({"exitCode":0, "stdout":"PASS. data matched", "stderr":""}),
+                    _ => anyhow::bail!("unexpected expansion check"),
+                };
+                send(&mut output, json!({"id":id,"result":result}))?;
             }
             "command/exec" => send(
                 &mut output,
@@ -198,6 +217,12 @@ fn serve(
                     readable["baseline_log"].is_string()
                         && readable["adaptive_workspace"].is_string()
                         && readable["adaptive_transcript"].is_string()
+                        && readable["proof_workspace"]
+                            .as_str()
+                            .is_some_and(|p| p.ends_with("/proof/workspace"))
+                        && readable["proof_transcript"]
+                            .as_str()
+                            .is_some_and(|p| p.ends_with("/proof/transcript.jsonl"))
                         && readable["events"].is_string()
                         && readable["status"].is_string(),
                     "observer update missing readable_paths: {update_json}"
@@ -205,14 +230,28 @@ fn serve(
                 let excerpts = &update_json["log_excerpts"];
                 ensure!(
                     excerpts["baseline_log"]["text"] == "Baseline log fixture"
-                        && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture",
+                        && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture"
+                        && excerpts["proof_transcript"]["text"] == "Verifier log fixture"
+                        && (prompt.contains("Verifier (Agent 2)")
+                            || prompt.contains("验证者（Agent 2）")),
                     "observer update missing log excerpts: {update_json}"
                 );
                 if scenario != "observer_silent" {
+                    let message = if scenario == "verifier_progress"
+                        && update_json["snapshot"]["expansion"]["status"] == "passed"
+                    {
+                        ensure!(
+                            update_json["snapshot"]["finishes"]["proof_ms"].is_null(),
+                            "expansion finished the proof"
+                        );
+                        "Verifier matched the MPS on attempt 2."
+                    } else {
+                        "Observed solver progress."
+                    };
                     send(
                         &mut output,
                         json!({"method":"item/completed","params":{
-                            "threadId":"test-thread","item":{"type":"agentMessage","text":"Observed solver progress."}
+                            "threadId":"test-thread","item":{"type":"agentMessage","text":message}
                         }}),
                     )?;
                 }
@@ -282,6 +321,9 @@ fn serve(
                         && !prompt.contains("rift report method"),
                     "expected only the current agent instructions and its context path"
                 );
+                if proof && scenario == "verifier_progress" {
+                    std::fs::write("expand.ready", "1")?;
+                }
                 if scenario == "disconnect" {
                     return Ok(());
                 }

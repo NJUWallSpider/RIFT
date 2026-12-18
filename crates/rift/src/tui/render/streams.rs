@@ -85,6 +85,7 @@ fn who_style(cx: &Ctx<'_>, who: Who) -> (&'static str, Color) {
     match who {
         Who::Baseline => (cx.t("baseline", "基线"), cx.p.old),
         Who::Adaptive => (cx.t("adaptive", "自适应"), cx.p.rift),
+        Who::Verifier => (cx.t("verifier", "验证者"), cx.p.verifier),
         Who::Observer => (cx.t("observer", "观察员"), cx.p.muted),
         Who::Controller => (cx.t("control", "控制器"), cx.p.faint),
     }
@@ -171,7 +172,8 @@ fn headline(entry: &Entry) -> bool {
             true
         }
         Mark::Start => entry.who != Who::Controller && entry.severity != Severity::Quiet,
-        Mark::Status | Mark::Report => false,
+        Mark::Status => matches!(entry.who, Who::Adaptive | Who::Verifier),
+        Mark::Report => false,
     }
 }
 
@@ -346,16 +348,17 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         )
     });
     super::section(frame, area, cx, cx.t("Observer", "观察员"), note);
+    let offset = if area.height < 9 { 1 } else { 2 };
     let body = Rect::new(
         area.x + 1,
-        area.y + 2,
+        area.y + offset,
         area.width.saturating_sub(2),
-        area.height.saturating_sub(2),
+        area.height.saturating_sub(offset),
     );
     if reports.is_empty() {
         let text = cx.t(
-            "The observer reports once the run has been going for a few seconds. It summarises what both lanes are doing, including the agent's commands and their results.",
-            "求解持续几秒后，观察员开始汇报，总结两条路线的进展，包括 Agent 执行的命令及其结果。",
+            "The observer will report on Baseline, Adaptive and Verifier as the run progresses.",
+            "观察员将在几秒后开始汇报基线、自适应求解和验证者的进展。",
         );
         frame.render_widget(
             Paragraph::new(Line::styled(text, cx.faint())).wrap(Wrap { trim: true }),
@@ -368,19 +371,18 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     for (index, (ms, text)) in reports.iter().rev().enumerate() {
         let newest = index == 0;
         let style = if newest { cx.fg() } else { cx.muted() };
-        let mut block = vec![Line::from(vec![
-            Span::styled(format!("{:>6}  ", format::clock(*ms)), cx.faint()),
-            Span::styled(
-                "❝",
-                Style::new().fg(if newest { cx.p.rift } else { cx.p.faint }),
-            ),
-        ])];
+        let mut block = Vec::new();
         for paragraph in text.lines().filter(|l| !l.trim().is_empty()) {
             for row in word_wrap(paragraph.trim(), width) {
-                block.push(Line::from(vec![
-                    Span::raw(" ".repeat(9)),
-                    Span::styled(row, style),
-                ]));
+                let prefix = if block.is_empty() {
+                    Span::styled(
+                        format!("{:>7}  ", format::clock(*ms)),
+                        Style::new().fg(if newest { cx.p.rift } else { cx.p.faint }),
+                    )
+                } else {
+                    Span::raw(" ".repeat(9))
+                };
+                block.push(Line::from(vec![prefix, Span::styled(row, style)]));
             }
         }
         if !newest && lines.len() + block.len() > body.height as usize {

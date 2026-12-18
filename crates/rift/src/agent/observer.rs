@@ -14,7 +14,10 @@ use crate::{
     session::SessionPaths,
 };
 use anyhow::{Context, Result, bail, ensure};
-use rift_core::state::{EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot};
+use rift_core::{
+    event::{ExpansionCheck, ExpansionStatus},
+    state::{AgentFinishes, EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -110,6 +113,7 @@ impl Observer {
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
         while self.running() {
+            let read_at = Instant::now();
             let excerpts = match &conversation {
                 Some(active) => tokio::select! {
                     _ = self.cancel.cancelled() => break,
@@ -132,6 +136,8 @@ impl Observer {
                     "baseline_log": self.paths.input.join("baseline.log"),
                     "adaptive_workspace": self.paths.workspace,
                     "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
+                    "proof_workspace": self.paths.proof.join("workspace"),
+                    "proof_transcript": self.paths.proof.join("transcript.jsonl"),
                 },
                 "log_excerpts": excerpts,
                 "snapshot": snapshot,
@@ -180,7 +186,8 @@ impl Observer {
                 }
                 self.events.report(text, source).await?;
             }
-            let Some(next_trigger) = self.wait_for_progress(signature, min, max).await? else {
+            let Some(next_trigger) = self.wait_for_progress(signature, read_at, min, max).await?
+            else {
                 break;
             };
             trigger = next_trigger;
@@ -200,13 +207,15 @@ impl Observer {
     async fn wait_for_progress(
         &mut self,
         previous: Signature,
+        read_at: Instant,
         min: Duration,
         max: Duration,
     ) -> Result<Option<&'static str>> {
-        let started = Instant::now();
-        let min = tokio::time::sleep(min);
+        // Transcripts can advance between controller events, including during a report.
+        let mut logs =
+            tokio::time::interval_at(tokio::time::Instant::now() + min, Duration::from_secs(1));
         let max = tokio::time::sleep(max);
-        tokio::pin!(min, max);
+        tokio::pin!(max);
         let mut min_elapsed = false;
         loop {
             if !self.running() {
@@ -218,10 +227,11 @@ impl Observer {
             tokio::select! {
                 _ = self.cancel.cancelled() => return Ok(None),
                 _ = &mut max => return Ok(Some("heartbeat")),
-                _ = &mut min, if !min_elapsed => {
+                _ = logs.tick() => {
                     min_elapsed = true;
-                    if log_modified(&self.paths.adaptive.join("transcript.jsonl"), started)
-                        || log_modified(&self.paths.input.join("baseline.log"), started)
+                    if log_modified(&self.paths.adaptive.join("transcript.jsonl"), read_at)
+                        || log_modified(&self.paths.proof.join("transcript.jsonl"), read_at)
+                        || log_modified(&self.paths.input.join("baseline.log"), read_at)
                     {
                         return Ok(Some("progress"));
                     }
@@ -365,11 +375,13 @@ async fn log_excerpts(client: &Client, paths: &SessionPaths) -> Value {
     let cwd = paths.observer.join("work");
     let baseline = paths.input.join("baseline.log");
     let adaptive = paths.adaptive.join("transcript.jsonl");
-    let (baseline, adaptive) = tokio::join!(
+    let proof = paths.proof.join("transcript.jsonl");
+    let (baseline, adaptive, proof) = tokio::join!(
         read_log(client, &cwd, &baseline),
-        read_log(client, &cwd, &adaptive)
+        read_log(client, &cwd, &adaptive),
+        read_log(client, &cwd, &proof)
     );
-    json!({"baseline_log": baseline, "adaptive_transcript": adaptive})
+    json!({"baseline_log": baseline, "adaptive_transcript": adaptive, "proof_transcript": proof})
 }
 
 async fn read_log(client: &Client, cwd: &Path, path: &Path) -> Value {
@@ -421,6 +433,9 @@ struct Signature {
     bounds: EffectiveBounds,
     baseline: LaneStatus,
     adaptive: LaneStatus,
+    verifier_started: bool,
+    expansion: Option<ExpansionCheck>,
+    finishes: AgentFinishes,
 }
 
 impl From<&SolveSnapshot> for Signature {
@@ -429,6 +444,9 @@ impl From<&SolveSnapshot> for Signature {
             bounds: state.effective,
             baseline: state.baseline.status,
             adaptive: state.adaptive.status,
+            verifier_started: state.proof_model.is_some(),
+            expansion: state.expansion,
+            finishes: state.finishes,
         }
     }
 }
@@ -523,6 +541,23 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
     if current.adaptive.status != previous.adaptive.status {
         events.push(format!("adaptive_status:{:?}", current.adaptive.status));
     }
+    if current.proof_model != previous.proof_model {
+        events.push("verifier_started".into());
+    }
+    if current.expansion != previous.expansion
+        && let Some(check) = current.expansion
+    {
+        events.push(format!(
+            "expansion_check:{}:{:?}",
+            check.revision, check.status
+        ));
+    }
+    if current.finishes.solve_ms != previous.finishes.solve_ms {
+        events.push("solve_finish".into());
+    }
+    if current.finishes.proof_ms != previous.finishes.proof_ms {
+        events.push("proof_finish".into());
+    }
     events
 }
 
@@ -560,11 +595,50 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
         .dual
         .map_or("—".into(), |d| d.value.get().to_string());
     let seconds = snapshot.elapsed_ms / 1_000;
-    if is_chinese(language) {
+    let zh = is_chinese(language);
+    let pick = |en, cn| if zh { cn } else { en };
+    let mut text = if zh {
         format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，对偶界 {dual}。")
     } else {
         format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
+    };
+    if let Some(check) = snapshot.expansion {
+        let status = match check.status {
+            ExpansionStatus::Checking => pick("in progress", "核对中"),
+            ExpansionStatus::Passed => pick("matched", "一致"),
+            ExpansionStatus::Failed => pick("failed", "未通过"),
+        };
+        if zh {
+            text.push_str(&format!(
+                "验证者的 MPS 展开核对 #{} {status}。",
+                check.revision
+            ));
+        } else {
+            text.push_str(&format!(
+                " Verifier MPS expansion #{} {status}.",
+                check.revision
+            ));
+        }
     }
+    text.push_str(if snapshot.finishes.proof_ms.is_some() {
+        pick(
+            " Verifier reported proof completion.",
+            "验证者已发出证明完成信号。",
+        )
+    } else if snapshot.adaptive.status.has_exited() {
+        pick(
+            " Verifier stopped without a finish signal.",
+            "验证者已停止，未收到证明完成信号。",
+        )
+    } else if snapshot.proof_model.is_none() {
+        pick(" Verifier is starting.", "验证者正在启动。")
+    } else {
+        pick(
+            " Verifier has not yet reported proof completion.",
+            "验证者尚未发出证明完成信号。",
+        )
+    });
+    text
 }
 
 pub fn freeze_prompt(paths: &SessionPaths, language_setting: &str) -> Result<String> {
@@ -602,6 +676,7 @@ fn filesystem_access(
         paths.input.as_path(),
         paths.baseline.as_path(),
         paths.adaptive.as_path(),
+        paths.proof.as_path(),
     ] {
         access.insert(string(path)?, "read");
     }
@@ -644,6 +719,9 @@ mod tests {
             paths.adaptive.join("transcript.jsonl"),
             "Adaptive fixture\n",
         )?;
+        std::fs::write(paths.proof.join("transcript.jsonl"), "Verifier fixture\n")?;
+        let proof_file = paths.proof.join("workspace/Expand.lean");
+        std::fs::write(&proof_file, "def expanded := 1\n")?;
         std::fs::write(&workspace, "Workspace fixture\n")?;
         let install = Installation::locate_in(temp.path().join("codex-home")).await?;
         let private = install.home.join("private-fixture.txt");
@@ -661,6 +739,7 @@ mod tests {
         client.initialize().await?;
         let excerpts = log_excerpts(&client, &paths).await;
         let workspace = read_log(&client, &cwd, &workspace).await;
+        let proof = read_log(&client, &cwd, &proof_file).await;
         let denied = read_log(&client, &cwd, &private).await;
         client.stop().await?;
         assert_eq!(
@@ -671,6 +750,8 @@ mod tests {
             excerpts["adaptive_transcript"],
             json!({"exit_code": 0, "text": "Adaptive fixture\n"})
         );
+        assert_eq!(excerpts["proof_transcript"]["text"], "Verifier fixture\n");
+        assert_eq!(proof["text"], "def expanded := 1\n");
         assert_eq!(
             workspace,
             json!({"exit_code": 0, "text": "Workspace fixture\n"})
@@ -709,6 +790,7 @@ mod tests {
             paths.input.as_path(),
             paths.baseline.as_path(),
             paths.adaptive.as_path(),
+            paths.proof.as_path(),
             &paths.root.join("events.jsonl"),
         ] {
             assert_eq!(

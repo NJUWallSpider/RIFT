@@ -6,7 +6,7 @@ RIFT solves one MPS or MPS.GZ model with two concurrent tracks. A Controller com
 flowchart TD
   M["MPS model"] --> B["Baseline"]
   M --> A["Adaptive · Solve"]
-  M --> P["Adaptive · Proof"]
+  M --> P["Verifier · Proof"]
   A -->|Source, data and public progress| P
   P -->|rift proof finish| C
   B -->|Bounds and solutions| C["Controller"]
@@ -29,7 +29,7 @@ The worker records submissions in `baseline/stdout.log`. A HiGHS progress row ma
 Adaptive runs two independent Codex sessions under the same model and effort settings. Each has its own workspace. Both share the frozen MPS, a read-only Python environment, Lean 4 and Mathlib.
 
 1. Agent 1 works in `adaptive/workspace/`. It binds the original MPS to executable Lean data, searches for a solution, submits reports and proves a bound. It sends `rift solve finish` as soon as it obtains the global conclusion and can continue writing its Lean proof.
-2. Agent 2 works in `proof/workspace/`. A one-way mirror under `peer/` provides code, data, compiled modules, public messages in `PROGRESS.md` and command results in `TOOL_RESULTS.jsonl`. Agent 2 implements `expand(S)`, proves both directions of feasibility and objective preservation, and imports Agent 1's actual theorem. It sends `rift proof finish` when done.
+2. Verifier (Agent 2) works in `proof/workspace/`. A one-way mirror under `peer/` provides code, data, compiled modules, public messages in `PROGRESS.md` and command results in `TOOL_RESULTS.jsonl`. Agent 2 implements `expand(S)`, proves both directions of feasibility and objective preservation, and imports Agent 1's actual theorem. It sends `rift proof finish` when done.
 
 Agent 2 lists sources in `expand.files` and increments the integer in `expand.ready`. RIFT recompiles these inputs in a fresh directory inside its sandbox. It compares the expanded rows and columns with the exact rational output of the MIPLIB reader and writes `expand-check-N.txt`. A ranged row with distinct endpoints becomes two rows with suffixes `:lower` and `:upper`. The feedback is advisory.
 
@@ -43,7 +43,7 @@ The Controller tracks provisional mathematical conclusions while both agents con
 
 ## Observer and terminal UI
 
-Observer reads solving progress and reports it to the user. The Controller owns the mathematical state and termination decisions. The TUI displays both tracks, the active bounds, the gap, convergence history, and major events. JSON and JSON Lines provide the same result provenance for automation.
+Observer reads the Baseline log, both agent transcripts and both workspaces with read-only access. Verifier activity can trigger a report even when the bounds stay fixed. The TUI displays the current bounds and gap alongside Baseline, Adaptive and Verifier. The journal records an `expansion_check` event with `check.revision` and `check.status` for each check update. A `passed` result records data agreement for that revision. Only the separate `rift proof finish` signal records Verifier's completion. The Controller owns the mathematical state and termination decisions. JSON and JSON Lines provide the same result provenance for automation.
 
 ## Repository map
 

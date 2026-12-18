@@ -106,7 +106,7 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows the primal and dual bounds, the current gap, each solving track, progress over time, and key events. Observer provides periodic reports when it is enabled and the run lasts long enough. After a solve finishes, the TUI keeps the final state on screen.
+In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows current bounds, gap and separate progress for Baseline, Adaptive and Verifier (Agent 2). Verifier shows its latest message, token usage, MPS expansion check and proof finish signal. It stays visible with `--no-observer`. When enabled, Observer covers both solving and proof work. After a solve finishes, the TUI keeps the final state on screen.
 
 | Key | Action |
 | --- | --- |

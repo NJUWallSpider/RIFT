@@ -15,7 +15,10 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     controller::AdaptiveFeedback,
-    event::{AgentKind, Event, FinishAgent, Lane, LaneExit, LaneExitKind, TokenUsage},
+    event::{
+        AgentKind, Event, ExpansionCheck, ExpansionStatus, FinishAgent, Lane, LaneExit,
+        LaneExitKind, TokenUsage,
+    },
     state::SolveSnapshot,
 };
 use serde_json::{Value, json};
@@ -309,6 +312,15 @@ impl Adaptive {
                 continue;
             }
             last = n;
+            let report = |status| {
+                self.sink.event(Event::ExpansionCheck {
+                    check: ExpansionCheck {
+                        revision: n,
+                        status,
+                    },
+                })
+            };
+            report(ExpansionStatus::Checking).await?;
             let res = async {
                 let reference = self.environment.tools_root.join("original.tsv");
                 if !reference.exists() {
@@ -326,8 +338,14 @@ impl Adaptive {
                 self.environment.check_expand(client, n).await
             }
             .await;
-            let reply =
-                res.unwrap_or_else(|e| format!("FAIL. {e:#}\n请修正后更新 expand.ready 再送检。"));
+            let (status, reply) = match res {
+                Ok(reply) => (ExpansionStatus::Passed, reply),
+                Err(e) => (
+                    ExpansionStatus::Failed,
+                    format!("FAIL. {e:#}\n请修正后更新 expand.ready 再送检。"),
+                ),
+            };
+            report(status).await?;
             crate::session::atomic_write(&work.join(format!("expand-check-{n}.txt")), |file| {
                 use std::io::Write;
                 writeln!(file, "{reply}")
