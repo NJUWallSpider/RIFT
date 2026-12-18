@@ -1,6 +1,7 @@
 use super::{Controller, Effect, FeedbackKind, decision::LaneMath};
 use crate::{
     ClaimId,
+    bounds::{Bound, relative_gap},
     claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
     event::Lane,
     miplib::{VerificationError, VerificationResult},
@@ -142,10 +143,11 @@ impl Controller {
                     .quality
                     .objective;
                 let (primal, dual) = (self.normalize(objective), self.normalize(bound));
-                if Self::above(primal, dual) {
+                let gap = relative_gap(Bound::Finite(primal), Bound::Finite(dual));
+                if Self::above(primal, dual) && !gap.within(self.config.relative_gap_limit) {
                     self.reject(
                         id,
-                        "reported optimal bound does not close the gap to the referenced solution"
+                        "the gap to the referenced solution exceeds the optimality tolerance"
                             .into(),
                         None,
                         effects,

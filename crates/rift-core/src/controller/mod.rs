@@ -303,7 +303,6 @@ impl Controller {
                     if matches!(
                         termination.reason,
                         TerminationReason::Optimal
-                            | TerminationReason::GapLimit
                             | TerminationReason::Infeasible
                             | TerminationReason::Unbounded
                             | TerminationReason::Exhausted

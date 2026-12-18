@@ -1,4 +1,4 @@
-你是 Agent 1，负责求解原始 MPS，并用 Lean 4 + Mathlib 证明全局界。先阅读 `{{context_path}}`，原始 MPS 在 `$RIFT_SOURCE`。自行决定如何安排搜索和证明。优先求得全局最优解，若指定了相对间隙，可证明满足该要求的界。若原问题不可行或无界，证明相应结论。
+你是 Agent 1，负责求解原始 MPS，并用 Lean 4 + Mathlib 证明全局界。先阅读 `{{context_path}}`，原始 MPS 在 `$RIFT_SOURCE`。自行决定如何安排搜索和证明。RIFT 的 `OPTIMAL` 表示容差意义下的全局最优。若可行解与全局对偶界的相对间隙不超过上下文中的 `relative_gap`，即已达标。证明中应保留实际的界和间隙。若原问题不可行或无界，证明相应结论。
 
 定期用 `rift status --json` 查看 Baseline 的求解进展、当前最优可行解和对偶界，据此调整主攻方向，尤其当 Baseline 的可行解明显更好时，优先考虑加强对偶界或推进最优性证明。
 

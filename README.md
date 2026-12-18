@@ -79,7 +79,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the objective. A runtime status of `optimal` or `gap_limit` can depend on an Adaptive bound. Inspect `termination.trust`, `dual_trust`, and the supporting claims before relying on a global conclusion. For critical decisions, independently validate the bound or proof under your own acceptance criteria. [Result semantics and verification](docs/result-semantics.md)
+RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the objective. The status `optimal` means optimal within tolerance and can depend on an Adaptive bound. Inspect `relative_gap`, `termination.trust`, `dual_trust`, and the supporting claims before relying on a global conclusion. For critical decisions, independently validate the bound or proof under your own acceptance criteria. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

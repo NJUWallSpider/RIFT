@@ -57,7 +57,6 @@ impl Lang {
     pub fn reason(self, reason: TerminationReason) -> &'static str {
         match reason {
             TerminationReason::Optimal => self.pick("OPTIMAL", "最优"),
-            TerminationReason::GapLimit => self.pick("GAP REACHED", "达到差距目标"),
             TerminationReason::Infeasible => self.pick("INFEASIBLE", "不可行"),
             TerminationReason::Unbounded => self.pick("UNBOUNDED", "无界"),
             TerminationReason::TimeLimit => self.pick("TIME LIMIT", "时间耗尽"),

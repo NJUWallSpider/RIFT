@@ -24,7 +24,9 @@ rift solve examples/first.mps
 
 ## 实验与结果
 
-论文原版在 MIPLIB 2017 Benchmark v2 的 240 例、单例 3,600 秒条件下，RIFT 有 **225** 例通过事后验收。对比结果使用相同的匿名化输入和本地资源限制，RIFT 额外使用远端模型推理。运行时的 `optimal` 或 `gap_limit` 可能依赖 Adaptive 提供的全局界。查看结果中的 `termination.trust` 和 `dual_trust`，并按实际用途核查全局结论。 [复现说明](docs/reproducibility.md) · [结果语义](docs/result-semantics.md)
+论文原版在 MIPLIB 2017 Benchmark v2 的 240 例、单例 3,600 秒条件下，RIFT 有 **225** 例通过事后验收。对比结果使用相同的匿名化输入和本地资源限制，RIFT 额外使用远端模型推理。
+
+运行时的 `optimal` 表示容差意义下的最优，可能依赖 Adaptive 提供的全局界。查看结果中的 `relative_gap`、`termination.trust` 和 `dual_trust`，并按实际用途核查全局结论。 [复现说明](docs/reproducibility.md) · [结果语义](docs/result-semantics.md)
 
 ## 引用
 

@@ -106,8 +106,8 @@ pub struct EffectiveBounds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminationReason {
+    /// Optimal within tolerance. The reported gap can be nonzero.
     Optimal,
-    GapLimit,
     Infeasible,
     Unbounded,
     TimeLimit,

@@ -134,6 +134,7 @@ pub struct SolveArgs {
     pub backend: Option<Backend>,
     #[arg(long)]
     pub time_limit: Option<f64>,
+    /// Relative gap tolerance for optimality, expressed as a fraction.
     #[arg(long)]
     pub relative_gap: Option<f64>,
     /// Disable live injection of verified Adaptive solutions into HiGHS MIP.

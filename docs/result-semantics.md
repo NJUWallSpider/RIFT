@@ -32,7 +32,7 @@ The two commands `rift solve finish` and `rift proof finish` are self-reports. T
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
-- `optimal` can reflect matching bounds or the two agents’ completion reports. `gap_limit` means the active gap reached the configured target. Inspect the actual bounds and trust fields.
+- `optimal` means optimal within tolerance. A finite relative gap at or below `--relative-gap` (default `0.0001`, or 0.01%) qualifies. RIFT preserves the measured gap, even when it is nonzero. A native optimality report can also qualify within numerical roundoff. The two agents’ [completion reports](#completion-in-040) can supply this status without supporting bounds.
 - `infeasible` and `unbounded` reflect an accepted solver or Adaptive claim. Inspect `termination.trust` for its origin.
 - `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
 - `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.
@@ -63,7 +63,7 @@ rift solve examples/first.mps --no-tui --format json --output first-result.json
 rift solve examples/first.mps --no-tui --format jsonl > first-events.jsonl
 ```
 
-A completed JSONL stream ends with a `session_finished` event containing the final result. The session directory holds the full journal and result if a reader stops consuming stdout early. For a completed solve, exit code 0 includes outcomes such as `gap_limit` and `time_limit`. Cancellation returns 130, and a result of `inconsistent` or `error` returns 2. Launch and usage errors can also exit with a nonzero code. Use the JSON status to make decisions in scripts.
+A completed JSONL stream ends with a `session_finished` event containing the final result. The session directory holds the full journal and result if a reader stops consuming stdout early. For a completed solve, exit code 0 includes outcomes such as `optimal` and `time_limit`. Cancellation returns 130, and a result of `inconsistent` or `error` returns 2. Launch and usage errors can also exit with a nonzero code. Use the JSON status to make decisions in scripts.
 
 RIFT stores each run under `runs/<session_id>/` in its [data directory](configuration.md#paths-and-defaults). In text mode the CLI prints the path to `result.json` after you leave the TUI. The result provides `session_id`, and `solution_artifact` points to the best solution when present. For the example above, locate the session and verify the solution with these commands.
 

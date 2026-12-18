@@ -151,19 +151,9 @@ impl Controller {
             let compatible_optimal =
                 matches!(self.ledger[&dual.claim_id].claim, Claim::Optimal { .. })
                     && !Self::above(primal.bound.value, dual.value);
-            let reason = if primal.bound.value == dual.value || compatible_optimal {
-                Some(Reason::Optimal)
-            } else if gap
-                .finite()
-                .is_some_and(|gap| gap <= self.config.relative_gap_limit)
-            {
-                Some(Reason::GapLimit)
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
+            if gap.within(self.config.relative_gap_limit) || compatible_optimal {
                 return Some(
-                    Termination::new(reason, at)
+                    Termination::new(Reason::Optimal, at)
                         .supported_by(dual.trust, [primal.bound.claim_id, dual.claim_id]),
                 );
             }

@@ -140,7 +140,6 @@ pub fn status(cx: &Ctx<'_>) -> (String, Color) {
     if let Some(termination) = &cx.state.termination {
         let color = match termination.reason {
             TerminationReason::Optimal
-            | TerminationReason::GapLimit
             | TerminationReason::Infeasible
             | TerminationReason::Unbounded => p.ok,
             TerminationReason::Inconsistent | TerminationReason::Error => p.error,

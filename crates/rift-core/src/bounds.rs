@@ -73,6 +73,10 @@ pub enum Gap {
 }
 
 impl Gap {
+    pub(crate) fn within(self, tolerance: Finite) -> bool {
+        self.finite().is_some_and(|gap| gap <= tolerance)
+    }
+
     pub fn finite(self) -> Option<Finite> {
         match self {
             Self::Finite(value) => Some(value),

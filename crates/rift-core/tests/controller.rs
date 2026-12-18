@@ -226,18 +226,48 @@ fn combines_claims_in_both_directions() {
 }
 
 #[test]
-fn objective_direction_and_central_gap_are_consistent() {
+fn maximization_at_the_gap_tolerance_is_optimal_and_preserves_the_gap() {
     let mut run = Run::new(ObjectiveSense::Maximize, 0.02);
     run.primal(Lane::Baseline, 99.0);
     run.claim(Lane::Baseline, solved_bound(104.0));
-    run.primal(Lane::Adaptive, 100.0);
-    run.claim(Lane::Adaptive, agent_bound(102.0));
-    run.finish(TerminationReason::GapLimit);
+    let primal = run.primal(Lane::Adaptive, 100.0);
+    assert!(run.controller.snapshot().provisional.is_none());
+    let dual = run.claim(Lane::Adaptive, agent_bound(102.0));
+    assert!(!run.controller.can_commit());
+    run.finish(TerminationReason::Optimal);
     let result = run.controller.result().unwrap();
     assert_eq!(result.objective_sense, ObjectiveSense::Maximize);
     assert_eq!(result.primal_bound, Some(number(100.0)));
     assert_eq!(result.dual_bound, Some(number(102.0)));
     assert_eq!(result.relative_gap, Some(number(0.02)));
+    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(result.termination.supporting_claims, [primal, dual]);
+    let json = serde_json::to_value(result).unwrap();
+    assert_eq!(json["status"], "optimal");
+    assert_eq!(json["termination"]["reason"], "optimal");
+}
+
+#[test]
+fn baseline_optimal_claims_use_the_configured_gap_tolerance() {
+    let mut run = Run::new(ObjectiveSense::Minimize, 0.02);
+    let solution = run.primal(Lane::Baseline, 100.0);
+    let optimal = |bound| Claim::Optimal {
+        solution,
+        bound: number(bound),
+        evidence: None,
+    };
+    let wide = run.claim(Lane::Baseline, optimal(97.99));
+    assert_eq!(
+        run.controller.claim(wide).unwrap().disposition,
+        ClaimDisposition::Rejected
+    );
+    assert!(run.controller.snapshot().provisional.is_none());
+    let dual = run.claim(Lane::Baseline, optimal(99.0));
+    run.finish(TerminationReason::Optimal);
+    let result = run.controller.result().unwrap();
+    assert_eq!(result.relative_gap, Some(number(0.01)));
+    assert_eq!(result.termination.trust, Some(TrustLevel::SolverReported));
+    assert_eq!(result.termination.supporting_claims, [solution, dual]);
 }
 
 #[test]

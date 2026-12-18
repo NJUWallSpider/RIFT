@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Report `optimal` when the relative gap meets the configured tolerance and preserve the measured gap.
+
 ## [0.4.0]
 
 - Upgrade HiGHS and highspy to 1.16.1. Send improving, verified Adaptive solutions to the live HiGHS MIP search by default. Use `--no-inject-solutions` to disable this.

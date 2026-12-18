@@ -54,7 +54,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--backend highs` | Selects the Baseline solver. The native choices are `highs`, `scip`, `gurobi`, and `copt`. |
 | `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
-| `--relative-gap 0.001` | Stops when the active gap reaches 0.1% or another termination condition applies. |
+| `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. A relative gap at or below this value gives a provisional `optimal` conclusion. |
 | `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
 | `--agent-backends highs,cp-sat,z3` | Selects the solver interfaces available to Adaptive. |
 | `--model` and `--effort` | Select the model and reasoning effort shared by Adaptive and Verifier. Observer has `--observer-model` and `--observer-effort`. |
