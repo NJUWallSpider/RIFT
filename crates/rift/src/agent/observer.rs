@@ -253,16 +253,12 @@ impl Observer {
         )
         .await?;
         client.initialize().await?;
-        let model = match &self.config.settings.observer.model {
-            Some(model) => Some(model.clone()),
-            None => preferred_model(client.request("model/list", json!({"limit":100})).await?),
-        };
         let thread = client
             .request(
                 "thread/start",
                 json!({
                     "cwd":cwd, "permissions":PROFILE, "approvalPolicy":"never",
-                    "model":model, "ephemeral":true, "dynamicTools":[],
+                    "model":self.config.settings.observer.model, "ephemeral":true, "dynamicTools":[],
                 }),
             )
             .await?;
@@ -449,27 +445,6 @@ impl From<&SolveSnapshot> for Signature {
             finishes: state.finishes,
         }
     }
-}
-
-fn preferred_model(models: Value) -> Option<String> {
-    let models = models["data"].as_array()?;
-    models
-        .iter()
-        .filter_map(|entry| {
-            let name = entry["model"].as_str()?;
-            let tier = if name.contains("nano") {
-                0
-            } else if name.contains("mini") {
-                1
-            } else if entry["isDefault"] == true {
-                2
-            } else {
-                3
-            };
-            Some((tier, name))
-        })
-        .min()
-        .map(|(_, name)| name.to_owned())
 }
 
 async fn verify_disabled_tools(client: &Client, thread: &str) -> Result<()> {

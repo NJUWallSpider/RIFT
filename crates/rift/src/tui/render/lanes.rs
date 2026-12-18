@@ -111,8 +111,7 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
             cx.state
                 .adaptive_model
                 .clone()
-                .or_else(|| cx.app.info.agent.clone())
-                .unwrap_or_else(|| "Codex".into()),
+                .unwrap_or_else(|| cx.app.info.agent.clone()),
         ),
     };
     let bold = Modifier::BOLD;
@@ -321,11 +320,7 @@ pub fn verifier(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         Style::new().fg(p.verifier).add_modifier(Modifier::BOLD),
     )];
     let agent = Span::styled("   Agent 2", cx.muted());
-    let model = state
-        .proof_model
-        .as_deref()
-        .or(cx.app.info.agent.as_deref())
-        .unwrap_or("Codex");
+    let model = state.proof_model.as_deref().unwrap_or(&cx.app.info.agent);
     let status = Span::styled(format!("● {status}"), Style::new().fg(color));
     let usage = Span::styled(
         format!("   {} tok", format::tokens(state.statistics.proof_tokens)),

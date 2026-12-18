@@ -40,8 +40,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             .state
             .adaptive_model
             .clone()
-            .or_else(|| info.agent.clone())
-            .unwrap_or_else(|| "Codex".into());
+            .unwrap_or_else(|| info.agent.clone());
         left.push(Span::styled(agent, Style::new().fg(p.rift)));
     }
     frame.render_widget(Paragraph::new(Line::from(left)), row);

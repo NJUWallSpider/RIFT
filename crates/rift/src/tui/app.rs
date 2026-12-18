@@ -114,7 +114,7 @@ impl View {
 pub struct Info {
     pub model: String,
     pub baseline: String,
-    pub agent: Option<String>,
+    pub agent: String,
     pub observer: bool,
     pub time_limit_ms: u64,
     pub gap_limit: f64,

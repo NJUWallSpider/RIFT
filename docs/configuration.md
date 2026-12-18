@@ -25,13 +25,15 @@ relative_gap = 0.0001
 inject_solutions = true
 
 [adaptive]
+model = "gpt-6.3-astra"
 effort = "high"
 backends = "open"
 network = "off"
 
 [observer]
 enabled = true
-effort = "low"
+model = "gpt-6.2-sol"
+effort = "high"
 start_delay_seconds = 7
 min_interval_seconds = 15
 max_interval_seconds = 60
@@ -43,7 +45,7 @@ refresh_hz = 10
 enabled = true
 ```
 
-Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive uses the Codex default model unless you set `[adaptive].model` or `--model`. Observer prefers an available nano model, then a mini model, then another model selected from the available list. Set `[observer].model` or `--observer-model` to select it explicitly.
+Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive and Verifier share the model and reasoning effort in `[adaptive]`. Observer uses its own settings in `[observer]`. Command-line flags override the corresponding settings.
 
 ## Common flags
 
@@ -55,7 +57,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--relative-gap 0.001` | Stops when the active gap reaches 0.1% or another termination condition applies. |
 | `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
 | `--agent-backends highs,cp-sat,z3` | Selects the solver interfaces available to Adaptive. |
-| `--model` and `--effort` | Select the model and reasoning effort shared by both Adaptive agents. Observer has `--observer-model` and `--observer-effort`. |
+| `--model` and `--effort` | Select the model and reasoning effort shared by Adaptive and Verifier. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
 | `--format text\|json\|jsonl` | Selects text output, a final JSON object, or streamed JSON Lines. |
 | `--output result.json` | Writes an additional copy of the final JSON result. |

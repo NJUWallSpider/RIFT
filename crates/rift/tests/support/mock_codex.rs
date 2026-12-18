@@ -118,14 +118,6 @@ fn serve(
                 &mut output,
                 json!({"id":id,"result":{"exitCode":0,"stdout":"","stderr":""}}),
             )?,
-            "model/list" if observer => {
-                send(
-                    &mut output,
-                    json!({"id":id,"result":{"data":[
-                        {"model":"fixture-observer-mini","isDefault":true}
-                    ]}}),
-                )?;
-            }
             "experimentalFeature/list" if observer => {
                 let data: Vec<_> = [
                     "apps",

@@ -182,7 +182,7 @@ impl Default for SolverSettings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AdaptiveSettings {
-    pub model: Option<String>,
+    pub model: String,
     pub effort: String,
     pub backends: BackendPolicy,
     pub network: NetworkPolicy,
@@ -191,7 +191,7 @@ pub struct AdaptiveSettings {
 impl Default for AdaptiveSettings {
     fn default() -> Self {
         Self {
-            model: None,
+            model: "gpt-6.3-astra".into(),
             effort: "high".into(),
             backends: BackendPolicy::Open,
             network: NetworkPolicy::Off,
@@ -203,7 +203,7 @@ impl Default for AdaptiveSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct ObserverSettings {
     pub enabled: bool,
-    pub model: Option<String>,
+    pub model: String,
     pub effort: String,
     pub start_delay_seconds: u64,
     pub min_interval_seconds: u64,
@@ -214,8 +214,8 @@ impl Default for ObserverSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            model: None,
-            effort: "low".into(),
+            model: "gpt-6.2-sol".into(),
+            effort: "high".into(),
             start_delay_seconds: 7,
             min_interval_seconds: 15,
             max_interval_seconds: 60,
@@ -287,9 +287,9 @@ impl Settings {
         solver.inject_solutions &= !args.no_inject_solutions;
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
-        self.adaptive.model = args.model.or(self.adaptive.model);
+        self.adaptive.model = args.model.unwrap_or(self.adaptive.model);
         self.adaptive.effort = args.effort.unwrap_or(self.adaptive.effort);
-        self.observer.model = args.observer_model.or(self.observer.model);
+        self.observer.model = args.observer_model.unwrap_or(self.observer.model);
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
         self.resources.threads = args.threads.or(self.resources.threads);
@@ -355,5 +355,43 @@ pub fn config_path() -> Result<PathBuf> {
     match env::var_os("RIFT_CONFIG_FILE") {
         Some(path) => Ok(PathBuf::from(path)),
         None => Ok(directories()?.config_dir().join("config.toml")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn agent_defaults_and_explicit_overrides() -> Result<()> {
+        let partial: Settings =
+            toml::from_str("[adaptive]\nnetwork='off'\n[observer]\nenabled=true")?;
+        let defaults = partial
+            .resolve(Cli::try_parse_from(["rift", "test.mps"])?.solve)?
+            .settings;
+        assert_eq!(defaults.adaptive.model, "gpt-6.3-astra");
+        assert_eq!(defaults.observer.model, "gpt-6.2-sol");
+        assert_eq!(defaults.adaptive.effort, "high");
+        assert_eq!(defaults.observer.effort, "high");
+
+        let file: Settings = toml::from_str(
+            "[adaptive]\nmodel='solver'\neffort='medium'\n[observer]\nmodel='reader'\neffort='low'",
+        )?;
+        let args = Cli::try_parse_from([
+            "rift",
+            "test.mps",
+            "--model",
+            "override",
+            "--observer-effort",
+            "medium",
+        ])?;
+        let settings = file.resolve(args.solve)?.settings;
+        assert_eq!(settings.adaptive.model, "override");
+        assert_eq!(settings.adaptive.effort, "medium");
+        assert_eq!(settings.observer.model, "reader");
+        assert_eq!(settings.observer.effort, "medium");
+        Ok(())
     }
 }
