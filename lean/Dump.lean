@@ -1,9 +1,10 @@
+import RIFT.Sparse
 import Expand
 
 private def showRatDuo (q : Rat) : String := s!"{q.num}/{q.den}"
 private def showBoundDuo (q : Option Rat) : String := q.elim "inf" showRatDuo
 def main : IO Unit := do
-  let ((isMin, off), cols, rows) := expanded
+  let ((isMin, off), cols, rows) := (expanded : RIFT.Sparse)
   IO.FS.withFile "expanded.tsv" .write fun out => do
     out.putStrLn s!"O\t{isMin}\t{showRatDuo off}"
     for (name, integer, lo, hi, obj) in cols do

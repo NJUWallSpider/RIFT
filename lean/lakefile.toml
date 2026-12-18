@@ -1,5 +1,8 @@
 name = "bare"
 
+[[lean_lib]]
+name = "RIFT"
+
 [[require]]
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4.git"

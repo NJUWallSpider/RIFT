@@ -2,7 +2,48 @@ use super::{Environment, PROFILE, string};
 use crate::{agent::codex::Client, session::SessionPaths};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
-use std::{env, fs, path::PathBuf, time::Duration};
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+const SPARSE: &str = include_str!("../../../../../lean/RIFT/Sparse.lean");
+
+/// Stage one read-only module for both Verifier and the isolated expand check.
+fn stage_sparse(prefix: &Path, project: &Path, root: &Path) -> Result<()> {
+    let dir = root.join("RIFT");
+    fs::create_dir_all(&dir)?;
+    let source = dir.join("Sparse.lean");
+    let object = dir.join("Sparse.olean");
+    fs::write(&source, SPARSE)?;
+    let built = project.join(".lake/build/lib/lean/RIFT/Sparse.olean");
+    if built.is_file()
+        && fs::read_to_string(project.join("RIFT/Sparse.lean")).is_ok_and(|s| s == SPARSE)
+    {
+        fs::copy(built, &object)?;
+    } else {
+        // Existing or externally provisioned Mathlib installations may lack the library.
+        let output = Command::new(prefix.join("bin/lean"))
+            .current_dir(root)
+            .env_remove("LEAN_PATH")
+            .args(["-o", "RIFT/Sparse.olean", "RIFT/Sparse.lean"])
+            .output()
+            .context("precompile RIFT.Sparse")?;
+        ensure!(
+            output.status.success(),
+            "failed to precompile RIFT.Sparse: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    for file in [source, object] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o444))?;
+    }
+    Ok(())
+}
 
 impl Environment {
     pub(crate) fn prepare_lean(&mut self, paths: &SessionPaths, threads: u32) -> Result<()> {
@@ -28,9 +69,10 @@ impl Environment {
                 Some(home.join("toolchains/leanprover--lean4---v4.36.0"))
             })
             .context("set RIFT_LEAN_PREFIX to the Lean 4.36.0 installation")?;
+        let project = crate::config::data_dir()?.join("lean/4.36.0");
         let packages = env::var_os("RIFT_MATHLIB_PACKAGES")
             .map(PathBuf::from)
-            .unwrap_or(crate::config::data_dir()?.join("lean/4.36.0/.lake/packages"));
+            .unwrap_or_else(|| project.join(".lake/packages"));
         ensure!(
             prefix.join("bin/lean").is_file()
                 && packages
@@ -40,6 +82,7 @@ impl Environment {
         );
         let prefix = prefix.canonicalize()?;
         let packages = packages.canonicalize()?;
+        stage_sparse(&prefix, &project, &self.tools_root.join("lean"))?;
         let mut imports = vec![PathBuf::from(".")];
         for entry in fs::read_dir(&packages)? {
             let lib = entry?.path().join(".lake/build/lib/lean");
@@ -66,10 +109,13 @@ impl Environment {
         Ok(())
     }
 
-    /// Share one prepared, read-only toolchain. Only the workspace and scratch
-    /// directory change. Agent 2 sees Agent 1's files through the peer mirror.
+    /// Agent 2 sees Agent 1's files through the peer mirror.
     pub(crate) fn for_proof(&self, paths: &SessionPaths) -> Result<Self> {
         let mut proof = self.clone();
+        if let Some(path) = proof.environment.get_mut("LEAN_PATH") {
+            // Resolve RIFT.Sparse before any workspace or peer modules.
+            *path = format!("{}:{path}", string(&self.tools_root.join("lean"))?);
+        }
         proof.access.remove(&string(&self.cwd)?);
         proof.cwd = paths.proof.join("workspace");
         let scratch = proof.cwd.join("tmp");
