@@ -22,6 +22,8 @@ lean --run Solve.lean highs      # 用原模型的下界，或选 cp-sat
 
 `import RIFT` 后 `open RIFT`。`BaseModel.lean` 是最小模型。`Ranged.lean` 演示稀疏数据、最大化、目标偏移和区间行。CP 约束见 `Schedule.lean`。
 
+**默认参数化建模。** 将索引空间 `s : IndexSpace I` 和系数函数 `c` 一起传给建模函数，避免证明时展开枚举和大表。数据条件写成假设，实例化时再验证。示例中，`boundFor` 在 `(build s c name).denote` 上证明通用下界，`direct` 代入数据并验证 `∀ i, 1 ≤ price i`。只绑定具体实例 `baseModel`。
+
 | 用途 | 常用写法 |
 | --- | --- |
 | 变量键 | `Fin n` 配 `.fin n`，笛卡尔积 `.prod s t`，分组 `.sum s t`，稀疏键 `IndexSpace.ofArray keys` |
@@ -66,7 +68,7 @@ example (h : Relaxation P Q) (hi : IsInfeasible Q) : IsInfeasible P :=
 
 ## 证明与报告
 
-给定 `hx : baseModel.denote.feasible x`，用 `hx.1 i` 取变量域，用 `family_holds_of_feasible hx demand (by simp [baseModel]) i` 取一行，再用 `simp [demand, Family.on]` 化简。要构造可行点，分别证明变量域及各约束族成立。`#check` 看前提，`#print axioms` 查意外公理。
+给定 `hx : (build s c name).denote.feasible x`，用 `hx.1 i` 取变量域，用 `family_holds_of_feasible hx (demand s) (by simp [build]) j` 取一行，再用 `simp [demand, Family.on]` 化简。构造可行点时分别证明变量域及各约束族成立。`#check` 看前提，`#print axioms` 查意外公理。
 
 设已核验目标为 `P`，相对容差为 `ε`，报告的界 `b` 含原目标偏移。`P = 0` 时取 `b = 0`。
 

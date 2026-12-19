@@ -10,22 +10,33 @@ The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `
 
 ## Build a model
 
-In the Adaptive workspace, save the following as `BaseModel.lean`. The corresponding input is [demand.mps](../examples/demand.mps).
+By default, pass the index space and coefficients to a Lean function. Prove general results with the data conditions as hypotheses, then verify those conditions for the instance. Keeping both parameters abstract avoids expanding large enumerations and coefficient tables during proofs.
+
+Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). Bind the concrete `baseModel` as soon as it is ready. The proof can proceed in parallel.
 
 ```lean
 import RIFT
 
 open RIFT
 
-def baseModel : Model (Fin 2) where
-  index := .fin 2
-  column i := ⟨if i.val = 0 then "X" else "Y", .integer (.finite 0) (.finite 3)⟩
-  objective := ⟨.min, .var 0 + (2 : Rat) * Affine.var 1⟩
-  groups := #[Family.on (.fin 1) fun _ =>
-    ⟨"DEMAND", .ge (.var 0 + .var 1) (.const 3)⟩]
+variable {I : Type}
+
+def demand (s : IndexSpace I) : Family (NamedConstraint I) :=
+  Family.on (.fin 1) fun _ => ⟨"DEMAND", .ge (Affine.sum s fun i => Affine.var i) 3⟩
+
+def build (s : IndexSpace I) (c : I → Rat) (name : I → String) : Model I where
+  index := s
+  column i := ⟨name i, .integer (.finite 0) (.finite 3)⟩
+  objective := ⟨.min, Affine.sum s fun i => c i * Affine.var i⟩
+  groups := #[demand s]
+
+-- Bind this instance of min X + 2Y, X + Y ≥ 3, X,Y ∈ {0,1,2,3}.
+def price (i : Fin 2) : Rat := if i.val = 0 then 1 else 2
+def colName (i : Fin 2) := if i.val = 0 then "X" else "Y"
+def baseModel := build (.fin 2) price colName
 ```
 
-This minimizes `X + 2Y` subject to `X + Y ≥ 3`. The two integer variables range from 0 through 3. The optimum is 3 at `(3, 0)`. In [first.mps](../examples/first.mps), X has upper bound 2 and Y is binary. The optimum there is 4 at `(2, 1)`. The library includes [a lower-bound proof](../lean/tests/Demand.lean) and [a proof of optimality](../lean/tests/First.lean).
+This minimizes `X + 2Y` subject to `X + Y ≥ 3`. The two integer variables range from 0 through 3. The optimum is 3 at `(3, 0)`. In [first.mps](../examples/first.mps), X has upper bound 2 and Y is binary. The optimum there is 4 at `(2, 1)`. The library includes [a parameterized lower-bound proof](../lean/agent/Proof.lean) and [a proof of optimality](../lean/tests/First.lean).
 
 Use `IndexSpace.fin`, `prod`, `sum`, `sigma` or `ofEquiv` for typed variable keys. `ofList` and `ofArray` take distinct keys and a proof of uniqueness, filled by `decide` for concrete lists. A `Family.on` builder generates one named constraint per index. Use `Affine.sum` over an index space, list or array to assemble sparse expressions. Use normal Lean functions to filter indices and compute coefficients. [Ranged.lean](../lean/agent/Ranged.lean) demonstrates separate input parameters, sparse keys, repeated terms, reversed column order, a ranged row and a maximization offset.
 

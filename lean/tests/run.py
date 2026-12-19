@@ -207,8 +207,9 @@ def check_bindings(work, env, exact):
     demand = (HERE / "Demand.lean").read_text()
     first = (HERE / "First.lean").read_text()
     ranged = (API / "Ranged.lean").read_text()
-    submit("ApiBinding", {"BaseModel": (API / "BaseModel.lean").read_text()},
-           "BaseModel", "baseModel")
+    api = {"BaseModel": (API / "BaseModel.lean").read_text()}
+    submit("ApiBinding", api, "BaseModel", "baseModel")
+    submit("ApiBuilder", api, "BaseModel", "build", error="expected a closed")
     accepted = submit("Demand", {"Demand": demand}, "Demand", "Demand.base")
     submit("First", {"Demand": demand, "First": first}, "First", "First.base", "first")
     submit("Ranged", {"Ranged": ranged}, "Ranged", "Ranged.base", "ranged")
