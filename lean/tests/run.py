@@ -171,6 +171,9 @@ def check_comparator(work, exact):
     changed("column Y objective", ((3, 1, 1, 1), "5"))
     changed("column X objective", ((1, 1), "Y"), ((2, 1), "X"))
     changed("missing row DEMAND", omit_row=True)
+    # -X - Y ≤ -3 is mathematically equivalent, but not the original G row.
+    changed("use .ge", ((4, 2), "L"), ((4, 3), "-3"), ((4, 4), [[0, "-1"], [1, "-1"]]))
+    changed("row DEMAND: MPS=G 3, Lean=G 4", ((4, 3), "4"))
     changed("row DEMAND, column Y", ((4, 4, 1, 1), "9007199254740993/9007199254740992"))
     changed("sense/offset", ((0, 2), "max"))
     changed("sense/offset", ((0, 3), "1/100000000000000000000000"))

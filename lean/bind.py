@@ -117,7 +117,12 @@ def compare(original, expanded):
         for key, (op, rhs, values) in submitted:
             require(key in rows, f"extra or duplicate row {key}")
             rel, value, entries = rows.pop(key)
-            require((op, rhs) == (rel, value), f"row {key}: MPS={rel} {value}, Lean={op} {rhs}")
+            if (op, rhs) != (rel, value):
+                detail = f"row {key}: MPS={rel} {value}, Lean={op} {rhs}"
+                if op != rel:
+                    constructor = {"G": ".ge", "L": ".le", "E": ".eq"}[rel]
+                    detail += f". To preserve the MPS row, use {constructor} with the original coefficients."
+                raise ValueError(detail)
             if entries != values:
                 for col in sorted(entries.keys() | values.keys()):
                     if entries.get(col) != values.get(col):

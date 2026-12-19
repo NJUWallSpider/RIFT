@@ -34,7 +34,7 @@ lean --run Transfer.lean cutoff  # 或排除 X + 2Y ≤ 2，证明下界 3
 | 约束 | `.ge a b`、`.le a b`、`.eq a b`、`.range lo expr hi`，均放入 `⟨行名, 约束⟩` |
 | 批量或单条 | `Family.on (.fin n) fun i => …`，`m.addConstraint ⟨"cap", .le expr 7⟩` |
 
-保留原始行列名和精确有理数。行列可重排，重复项会合并，区间拆成 `:lower`、`:upper`。SOL 别名只用于提交解。大型规则数据用索引函数生成，避免在证明中展开整张表。
+按原始 MPS 行方向写，`G` 用 `.ge`，`L` 用 `.le`，`E` 用 `.eq`。保留原名和精确系数，不要整行取负或缩放。行列可重排，重复项会合并，区间拆成 `:lower`、`:upper`。SOL 别名只用于提交解。大型规则数据用索引函数生成，避免在证明中展开整张表。
 
 在工作区根目录执行 `rift model bind --module BaseModel --decl baseModel`。`accepted` 表示排队，可继续求解和证明。`rift status` 简列当前界与绑定诊断。`rift status --json` 中的 `binding.revision` 应与提交时的 `binding_revision` 一致。`passed` 表示该快照与 MPS 一致，无需自行算哈希或另证等价。模型或数据改变后重新绑定。
 
