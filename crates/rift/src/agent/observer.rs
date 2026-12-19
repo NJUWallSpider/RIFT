@@ -149,7 +149,16 @@ impl Observer {
                 update_prompt
             };
             turn_index += 1;
-            previous_snapshot = Some(snapshot.clone());
+            previous_snapshot = Some(snapshot);
+            // A failed turn may have taken time, and a heartbeat may have no
+            // new solver event. Read the current bounds and clock at fallback.
+            let fallback = || {
+                let current = self.snapshots.borrow();
+                (
+                    summary(&current, &language, self.clock.elapsed()),
+                    "controller_summary",
+                )
+            };
             let (text, source) = if let Some(active) = &mut conversation {
                 match self.summarize(active, prompt).await {
                     Ok(Some(text)) => Some((text, "observer")),
@@ -159,11 +168,11 @@ impl Observer {
                         if let Some(active) = conversation.take() {
                             active.stop().await;
                         }
-                        Some((summary(&snapshot, &language), "controller_summary"))
+                        Some(fallback())
                     }
                 }
             } else {
-                Some((summary(&snapshot, &language), "controller_summary"))
+                Some(fallback())
             }
             .unzip();
             if !self.running() {
@@ -545,7 +554,7 @@ pub(crate) fn language(config: &str) -> String {
     }
 }
 
-fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
+fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String {
     let primal = snapshot
         .effective
         .primal
@@ -554,7 +563,7 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
         .effective
         .dual
         .map_or("—".into(), |d| d.value.get().to_string());
-    let seconds = snapshot.elapsed_ms / 1_000;
+    let seconds = elapsed_ms / 1_000;
     let zh = is_chinese(language);
     let pick = |en, cn| if zh { cn } else { en };
     let mut text = if zh {

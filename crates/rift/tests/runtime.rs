@@ -664,7 +664,7 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
     let fixture = Fixture::new();
     fs::write(
         fixture.temp.path().join("config.toml"),
-        "[observer]\nstart_delay_seconds=0\nmin_interval_seconds=1\n",
+        "[observer]\nstart_delay_seconds=0\nmin_interval_seconds=1\nmax_interval_seconds=1\n",
     )
     .unwrap();
     let output = fixture
@@ -688,15 +688,23 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    let summaries: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "observer_report" && e["source"] == "controller_summary")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
     assert!(
-        events.iter().any(|e| {
-            e["type"] == "observer_report"
-                && e["source"] == "controller_summary"
-                && e["text"]
-                    .as_str()
-                    .is_some_and(|t| t.contains("Effective dual 4") || t.contains("对偶界 4"))
-        }),
-        "{events:#?}"
+        summaries
+            .iter()
+            .any(|t| t.contains("Effective dual 4") || t.contains("对偶界 4")),
+        "{summaries:#?}"
+    );
+    // Even without new solver events, the next heartbeat is at least a second later.
+    assert!(
+        summaries
+            .get(1)
+            .is_some_and(|t| !t.starts_with("0 s elapsed") && !t.starts_with("已用时 0 秒")),
+        "{summaries:#?}"
     );
     assert_eq!(events.last().unwrap()["result"]["dual_bound"], 4.0);
     assert_eq!(events.last().unwrap()["status"], "time_limit");
