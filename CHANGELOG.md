@@ -7,7 +7,7 @@
 - Use one Adaptive agent for solving and Lean proofs. Keep the read-only Observer and native Baseline.
 - Add `RIFT.Model`, real-valued semantics, sparse expansion proofs, isolated `rift model bind` and exact rational comparison. Ship examples of global bounds, infeasibility and unboundedness.
 - Keep direct solver access for search and optional Lean calls to HiGHS and CP-SAT. Match explicit Lean theorem premises to host-managed session solves without expanding the model again or rerunning the solver. Record the dependencies in `proof.replay`.
-- Preserve immediate Baseline termination. Issue versioned Adaptive goals, accept compiled modules via `rift proof finish ./olean` and require independent Lean Replay for Adaptive termination. Record `lean_replayed` at the verified threshold and keep provisional reports separate.
+- Preserve immediate Baseline termination. Issue versioned Adaptive goals, accept compiled modules via `rift proof finish ./olean` and require independent Lean Replay on the same `baseModel` that passed exact MPS binding for Adaptive termination. Record `lean_replayed` at the verified threshold and keep provisional reports separate.
 - Move report and result schemas to version 3. Replace the proof session, workspace mirror, two-signal protocol and custom expansion files with immutable binding snapshots.
 - Report `optimal` when the relative gap meets the configured tolerance and preserve the measured gap.
 - Add `python-sat` to Adaptive's offline Python environment. Use the `pysat` backend for Boolean SAT solving.

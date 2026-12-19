@@ -192,7 +192,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         miplib::{SolutionQuality, VerificationResult, VerifiedSolution},
     };
     enum Step {
-        Event(Event),
+        Event(Box<Event>),
         Primal(Lane, f64),
         Dual(f64),
     }
@@ -213,6 +213,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
             revision: 2,
             status,
             snapshot: ArtifactId::of(b"source"),
+            base_model_hash: None,
             module: "Demand".into(),
             declaration: "Demand.base".into(),
             detail: if status == BindingStatus::Passed {
@@ -223,12 +224,13 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
             .into(),
         },
     };
+    let event = |e| Step::Event(Box::new(e));
     let steps = [
-        (0, Step::Event(Event::SessionStarted)),
-        (20, Step::Event(Event::LaneStarted { lane: Lane::Baseline })),
-        (800, Step::Event(Event::LaneStarted { lane: Lane::Adaptive })),
+        (0, event(Event::SessionStarted)),
+        (20, event(Event::LaneStarted { lane: Lane::Baseline })),
+        (800, event(Event::LaneStarted { lane: Lane::Adaptive })),
         (2_000, Step::Dual(3_120.0)),
-        (3_400, Step::Event(Event::AdaptiveModelSelected { model: "gpt-6.2-sol".into() })),
+        (3_400, event(Event::AdaptiveModelSelected { model: "gpt-6.2-sol".into() })),
         (9_000, Step::Primal(Lane::Baseline, 5_210.0)),
         (31_000, Step::Primal(Lane::Baseline, 4_660.0)),
         (40_000, Step::Dual(3_640.0)),
@@ -237,11 +239,11 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         (96_000, Step::Primal(Lane::Adaptive, 4_102.0)),
         (141_000, Step::Primal(Lane::Adaptive, 4_015.25)),
         (150_000, Step::Dual(4_002.6)),
-        (152_000, Step::Event(Event::BaselineStatusReported { native_status: "branch-and-bound · 3,812 nodes".into() })),
-        (153_000, Step::Event(binding(BindingStatus::Checking))),
-        (155_000, Step::Event(binding(BindingStatus::Passed))),
-        (158_000, Step::Event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage: TokenUsage { input: 24_000, ..TokenUsage::default() } })),
-        (160_000, Step::Event(Event::ObserverReport {
+        (152_000, event(Event::BaselineStatusReported { native_status: "branch-and-bound · 3,812 nodes".into() })),
+        (153_000, event(binding(BindingStatus::Checking))),
+        (155_000, event(binding(BindingStatus::Passed))),
+        (158_000, event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage: TokenUsage { input: 24_000, ..TokenUsage::default() } })),
+        (160_000, event(Event::ObserverReport {
             text: app.lang.pick("Adaptive improved the incumbent to 4,015.25. The second binding matched the MPS. Adaptive is proving a lower bound in Lean.", "自适应求解将目标值改进到 4,015.25。第二次模型绑定通过。自适应求解正在用 Lean 证明下界。").into(),
             source: "observer".into(),
         })),
@@ -266,7 +268,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     for (ms, step) in steps {
         match step {
             Step::Event(event) => {
-                apply(&mut controller, ms, event);
+                apply(&mut controller, ms, *event);
             }
             Step::Dual(value) => {
                 let claim = Claim::DualBound {

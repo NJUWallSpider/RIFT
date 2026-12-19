@@ -52,8 +52,29 @@ pub struct ModelBinding {
     pub module: String,
     pub declaration: String,
     pub snapshot: ArtifactId,
+    /// Host-compiled baseModel and its transitive declarations, scoped to the module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_model_hash: Option<ArtifactId>,
     pub status: BindingStatus,
     pub detail: String,
+}
+
+impl ModelBinding {
+    pub fn for_proof(binding: Option<&Self>) -> Result<&Self, &'static str> {
+        let b = binding
+            .ok_or("binding_required: run rift model bind --module BaseModel --decl baseModel")?;
+        if b.declaration != "baseModel" {
+            return Err("binding_required: bind the top-level baseModel used by solution");
+        }
+        match b.status {
+            BindingStatus::Checking => Err("binding_pending: wait for binding.status = passed"),
+            BindingStatus::Failed | BindingStatus::Interrupted => {
+                Err("binding_required: check binding.detail, correct the model and bind again")
+            }
+            BindingStatus::Passed if b.base_model_hash.is_some() => Ok(b),
+            BindingStatus::Passed => Err("binding_required: missing model identity, bind again"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +107,7 @@ pub enum Event {
     },
     ProofSubmitted {
         goal_id: u64,
+        binding_revision: u64,
         snapshot: ArtifactId,
     },
     ReplayCompleted {

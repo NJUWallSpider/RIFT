@@ -42,7 +42,7 @@ A single `Model V` can be submitted for exact comparison, passed to the fixed Hi
 
 The host compares the resulting exact rational records with the GMP reader's original projection. Row and column order may differ. Names, domains, direction, objective offset, right-hand sides and all nonzero terms must agree. A successful receipt includes the column permutation. `rift status --json` and the journal expose progress and differences. A subsequent submission supersedes the previous revision. A stopped run marks its unfinished binding as interrupted.
 
-The binding trust boundary includes the reader, compiler, isolated execution, exporter and comparator. The binding check concerns model data.
+The binding trust boundary includes the reader, compiler, isolated execution, exporter and comparator. For Adaptive to finish, the latest revision must pass for the top-level `baseModel`. After exact comparison the resident kernel checks the host-built modules listed in the receipt. The host hashes the declaring module name and the sorted transitive closure of custom declarations used by `baseModel`. This identifies the checked definitions and their data independently of any unrelated proof declarations. A new binding invalidates any pending or verified proof before commitment.
 
 ## Controller and Checker
 
@@ -58,9 +58,9 @@ A resident Lean process preloads trusted RIFT and Mathlib dependencies. Its impo
 
 At solve time the kernel checks the modules and the closed model application. RIFT derives a key from the checked expression and arguments, transitive declarations and data, backend, toolchain and fixed library sources. Calls in a loop can reuse a declaration fingerprint when the frozen module archive and the set of referenced custom declarations are identical. A separate sandboxed Lean process imports the same frozen modules without running initializers. It expands the checked application once using the corresponding fixed serializer. Only that stream goes to the backend. The host retains the module archive under `artifacts/solver-inputs/` and logs each expansion in `model-expansions.jsonl`.
 
-For a conditional proof the kernel verifies the implication. It extracts the application in each premise, checks scalar argument normalization by definitional equality and shares dependency fingerprints across instances. The host checks each key against this session’s records, verifies the archived input, backend model and native result, then compares the required conclusion. Replay never invokes an exporter or solver. Missing or changed applications produce a rejection. An independent proof skips the entire model identity check.
+For a conditional proof the kernel verifies the implication. It extracts the application in each premise, checks scalar argument normalization by definitional equality and shares dependency fingerprints across instances. The host checks each key against this session’s records, verifies the archived input, backend model and native result, then compares the required conclusion. Replay never invokes an exporter or solver. Missing or changed applications produce a rejection. Every proof, including one without solver premises, must match the bound `baseModel`. Replay derives its hash from the submitted declarations after kernel checking, without expanding the model again.
 
-The controller matches the goal ID, attempt and snapshot hash before using a verdict. Rejection leaves reports in place and sends the reason to Adaptive. Success commits only after pending candidates and queued reports have been considered. See [result semantics](result-semantics.md) for the exact threshold and trust boundary.
+The controller matches the goal ID, attempt, snapshot hash, binding revision and model hash before using a verdict. Rejection leaves reports in place and sends the reason to Adaptive. Success commits only after pending candidates and queued reports have been considered. See [result semantics](result-semantics.md) for the exact threshold and trust boundary.
 
 ## Observer and terminal UI
 

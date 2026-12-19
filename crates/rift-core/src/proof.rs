@@ -72,6 +72,8 @@ pub struct SolverDependency {
 #[serde(default)]
 pub struct ReplayOutcome {
     pub error: Option<String>,
+    pub binding_revision: Option<u64>,
+    pub base_model_hash: Option<ArtifactId>,
     pub read_ms: u64,
     pub kernel_ms: u64,
     pub audit_ms: u64,

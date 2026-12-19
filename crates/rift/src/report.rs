@@ -1,6 +1,7 @@
 use crate::{cli::Report, framing, ipc};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
+    event::ModelBinding,
     protocol::{
         MAX_MODEL_SOURCE, PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse,
     },
@@ -72,9 +73,13 @@ pub async fn finish(olean: PathBuf) -> Result<u8> {
         status.proof.status,
         status.proof.last_error.as_deref().unwrap_or("")
     );
+    let binding_revision = ModelBinding::for_proof(status.binding.as_ref())
+        .map_err(anyhow::Error::msg)?
+        .revision;
     let (file, archive_bytes) = crate::proof::archive::snapshot(&olean)?;
     let op = ReportOperation::ProofFinish {
         goal_id,
+        binding_revision,
         archive_bytes,
     };
     Ok(u8::from(

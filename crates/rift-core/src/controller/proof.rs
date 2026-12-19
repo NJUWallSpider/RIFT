@@ -2,6 +2,7 @@ use super::{Controller, Effect, FeedbackKind};
 use crate::{
     ArtifactId,
     claim::TrustLevel,
+    event::ModelBinding,
     proof::{self, GoalKind, ProofGoal, ProofState, ProofStatus, ReplayOutcome},
     state::{SessionPhase, Termination, TerminationReason},
 };
@@ -84,7 +85,7 @@ impl Controller {
         proof.source_ms = Some(source_ms);
         let module = &proof.goal.as_ref().unwrap().module;
         let msg = format!(
-            "Read goal {id} at \"$RIFT_API/../lean/RIFTGoal/G{id}.lean\" now. When proof.status is awaiting_proof, import {module} and submit theorem solution : RIFT.Goal baseModel.denote via rift proof finish ./olean."
+            "Read goal {id} at \"$RIFT_API/../lean/RIFTGoal/G{id}.lean\" now. When proof.status is awaiting_proof, import {module} and prove theorem solution : RIFT.Goal baseModel.denote. Confirm binding.status is passed for this baseModel before submitting via rift proof finish ./olean."
         );
         effects.push(self.feedback(FeedbackKind::ProofGoal, msg, vec![], vec![]));
     }
@@ -95,9 +96,13 @@ impl Controller {
         effects.push(self.feedback(FeedbackKind::ProofRejected, error, vec![], vec![]));
     }
 
-    pub(super) fn submit_proof(&mut self, id: u64, snapshot: ArtifactId) {
+    pub(super) fn submit_proof(&mut self, id: u64, revision: u64, snapshot: ArtifactId) {
         let proof = &mut self.snapshot.proof;
-        if proof.id() != Some(id) || !proof.accepts() {
+        if proof.id() != Some(id)
+            || !proof.accepts()
+            || !ModelBinding::for_proof(self.snapshot.binding.as_ref())
+                .is_ok_and(|b| b.revision == revision)
+        {
             return;
         }
         proof.status = ProofStatus::Replaying;
@@ -122,6 +127,14 @@ impl Controller {
             || proof.attempts != attempt
         {
             return;
+        }
+        if outcome.error.is_none()
+            && !ModelBinding::for_proof(self.snapshot.binding.as_ref()).is_ok_and(|b| {
+                Some(b.revision) == outcome.binding_revision
+                    && b.base_model_hash == outcome.base_model_hash
+            })
+        {
+            outcome.error = Some("binding_mismatch: the submitted baseModel, module or dependencies differ from the passed binding. Rebuild the matching modules or bind the updated model and resubmit.".into());
         }
         if outcome.error.is_none()
             && (outcome.solver_dependencies.len() != outcome.solver_premise_count
@@ -170,14 +183,15 @@ impl Controller {
         state.adaptive.status = crate::state::LaneStatus::Completed;
         termination.trust = Some(TrustLevel::LeanReplayed);
         let count = state.proof.replay.as_ref().unwrap().solver_premise_count;
+        let revision = state.binding.as_ref().expect("verified binding").revision;
         termination.detail = Some(if count == 0 {
             format!(
-                "independent Lean Replay of {} on the submitted model",
+                "independent Lean Replay of {} on bound baseModel revision {revision}",
                 goal.module
             )
         } else {
             format!(
-                "Lean Replay of {} on the submitted model with {count} premises verified against session solver records",
+                "Lean Replay of {} on bound baseModel revision {revision} with {count} premises verified against session solver records",
                 goal.module
             )
         });

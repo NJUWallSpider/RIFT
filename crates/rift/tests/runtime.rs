@@ -848,7 +848,7 @@ fn unfinished_run_preserves_twenty_percent_gap_with_or_without_observer() {
 
 #[test]
 #[ignore = "requires RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES"]
-fn real_lean_replay_rejects_then_accepts_via_steering_without_a_binding() {
+fn real_lean_replay_requires_binding_and_rejects_replaced_model_dependencies() {
     use rift_core::{claim::TrustLevel, proof::ProofStatus};
     let f = Fixture::new();
     fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
@@ -873,12 +873,18 @@ fn real_lean_replay_rejects_then_accepts_via_steering_without_a_binding() {
         "{events}\n{transcript}"
     );
     assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
-    assert!(result.binding.is_none());
+    let binding = result.binding.as_ref().unwrap();
+    assert_eq!(binding.status, rift_core::event::BindingStatus::Passed);
+    assert!(binding.base_model_hash.is_some());
+    assert_eq!(binding.revision, 1);
     assert_eq!(result.proof.status, ProofStatus::Verified);
-    assert_eq!(result.proof.attempts, 2);
+    assert_eq!(result.proof.attempts, 3);
+    assert!(events.contains("binding_mismatch"));
     assert!(result.proof.source_ms.unwrap() <= result.proof.goal_ms.unwrap());
     assert!(result.proof.preload_ms.is_some());
     let replay = result.proof.replay.as_ref().unwrap();
+    assert_eq!(replay.binding_revision, Some(binding.revision));
+    assert_eq!(replay.base_model_hash, binding.base_model_hash);
     assert_eq!(replay.native_axiom_count, 2);
     for tactic in ["decide", "bv_decide"] {
         assert!(
@@ -938,6 +944,10 @@ fn real_lean_binding_rebuilds_a_frozen_source_snapshot_and_retries() {
     let binding = result.binding.unwrap();
     assert_eq!(binding.status, BindingStatus::Passed);
     assert_eq!(binding.revision, 2);
+    let replay = result.proof.replay.unwrap();
+    assert_eq!(replay.binding_revision, Some(2));
+    assert_eq!(replay.base_model_hash, binding.base_model_hash);
+    assert!(!root.join("bindings/2/built/.base-model").exists());
     let receipt = |revision| -> serde_json::Value {
         serde_json::from_slice(
             &fs::read(root.join(format!("bindings/{revision}/receipt.json"))).unwrap(),

@@ -249,9 +249,13 @@ impl Controller {
                     self.reject_proof(error, &mut effects);
                 }
             }
-            Event::ProofSubmitted { goal_id, snapshot } => {
+            Event::ProofSubmitted {
+                goal_id,
+                binding_revision,
+                snapshot,
+            } => {
                 if self.accepts_proof_event() {
-                    self.submit_proof(goal_id, snapshot);
+                    self.submit_proof(goal_id, binding_revision, snapshot);
                 }
             }
             Event::ReplayCompleted {
@@ -276,6 +280,17 @@ impl Controller {
                     })
                 {
                     self.snapshot.binding = Some(binding);
+                    // A new revision supersedes the old binding immediately, even
+                    // between a successful Replay and the final decision.
+                    if matches!(
+                        self.snapshot.proof.status,
+                        crate::proof::ProofStatus::Replaying | crate::proof::ProofStatus::Verified
+                    ) {
+                        self.reject_proof(
+                            "binding_changed: wait for the new binding to pass, then resubmit the matching proof".into(),
+                            &mut effects,
+                        );
+                    }
                 }
             }
             Event::LaneStarted { lane } => {

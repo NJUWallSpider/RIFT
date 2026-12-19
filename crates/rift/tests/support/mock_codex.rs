@@ -259,7 +259,9 @@ fn serve(
                         && params["origin"] == "user"
                         && params["objective"]
                             .as_str()
-                            .is_some_and(|goal| goal.contains("rift proof finish"))
+                            .is_some_and(|goal| goal.contains("rift proof finish")
+                                && goal.contains("rift model bind")
+                                && goal.contains("Replay"))
                         && params.get("tokenBudget").is_none(),
                     "unexpected goal request: {params}"
                 );
@@ -272,6 +274,14 @@ fn serve(
                     environment["RIFT_AGENT"].as_str() == Some("adaptive")
                         && prompt.contains("rift proof finish ./olean")
                         && prompt.contains("RIFT.Goal")
+                        && prompt.contains("rift model bind --module BaseModel --decl baseModel")
+                        && prompt.contains("binding.status")
+                        && prompt.contains("passed")
+                        && ["solution", "bound", "infeasible", "unbounded", "retract"]
+                            .iter()
+                            .all(|cmd| prompt.matches(&format!("rift report {cmd}")).count() == 1)
+                        && !include_str!("../../../../lean/agent/README.md")
+                            .contains("rift report ")
                         && ["native_decide", "decide +native", "bv_decide"]
                             .iter()
                             .all(|s| prompt.contains(s))
@@ -322,30 +332,20 @@ fn serve(
                 } else if matches!(scenario.as_str(), "binding_progress" | "binding_real") {
                     let real = scenario == "binding_real";
                     std::fs::create_dir("Data")?;
-                    let source = format!(
-                        "import Data.Parameters\n{}",
-                        include_str!("../../../../lean/tests/Demand.lean")
-                    );
-                    std::fs::write("Demand.lean", &source)?;
-                    std::fs::write("Demand.olean", "untrusted object must be ignored")?;
+                    let source = model_source();
+                    std::fs::write("BaseModel.olean", "untrusted object must be ignored")?;
                     for revision in 1..=2 {
-                        std::fs::write("Data/Parameters.lean", format!("def tag := {revision}\n"))?;
+                        std::fs::write(
+                            "Data/Parameters.lean",
+                            format!("def xName := \"X\"\n-- revision {revision}\n"),
+                        )?;
                         let submitted = if revision == 1 {
                             source.replace(".finite 3", ".finite 2")
                         } else {
                             source.clone()
                         };
-                        std::fs::write("Demand.lean", submitted)?;
-                        let out = command(cli, &environment)
-                            .args([
-                                "model",
-                                "bind",
-                                "--module",
-                                "Demand",
-                                "--decl",
-                                "Demand.base",
-                            ])
-                            .output()?;
+                        std::fs::write("BaseModel.lean", submitted)?;
+                        let out = command(cli, &environment).args(BIND).output()?;
                         ensure!(
                             out.status.success(),
                             "model bind: {}",
@@ -356,7 +356,7 @@ fn serve(
                             reply["accepted"] == true && reply["binding_revision"] == revision,
                             "invalid binding reply {reply}"
                         );
-                        std::fs::write("Demand.lean", "this is no longer valid Lean")?;
+                        std::fs::write("BaseModel.lean", "this is no longer valid Lean")?;
                         let expected = if real && revision == 2 {
                             "passed"
                         } else {
@@ -404,13 +404,14 @@ fn serve(
                         .with_context(|| format!("read {}", context_path.display()))?;
                     let context = extract_fenced_json(&context_md)?;
                     ensure!(
-                        context["time_limit_ms"].as_u64().is_some_and(|ms| ms > 0)
-                            && context_md.contains("$RIFT_SOLVER_THREADS"),
-                        "missing solve budget in Adaptive context"
+                        context_md.contains("$RIFT_SOLVER_THREADS")
+                            && context["relative_gap"].is_number(),
+                        "missing solver thread allocation or relative gap in Adaptive context"
                     );
                     for forbidden in [
                         "schema_version",
                         "cpu_threads",
+                        "time_limit_ms",
                         "remaining_seconds",
                         "remaining_ms",
                     ] {
@@ -532,15 +533,32 @@ fn serve(
                                 .permissions()
                                 .readonly()
                         );
+                        prepare_proof(&environment, scenario == "binding_real")?;
                         "by sorry"
                     }
                     Some("proof_rejected") => {
-                        ensure!(
-                            proof["last_error"].as_str().is_some_and(|e| e
-                                .contains("forbidden_axiom")
-                                && e.contains("sorryAx")),
-                            "wrong diagnostic {proof}"
-                        );
+                        let error = proof["last_error"].as_str().unwrap_or_default();
+                        if proof["attempts"] == 1 {
+                            ensure!(
+                                error.contains("forbidden_axiom") && error.contains("sorryAx"),
+                                "{proof}"
+                            );
+                        } else {
+                            ensure!(
+                                proof["attempts"] == 2 && error.contains("binding_mismatch"),
+                                "{proof}"
+                            );
+                        }
+                        if scenario == "replay_real" {
+                            // Keep BaseModel.olean byte-identical. Change only a used
+                            // declaration in another module, then restore it on retry.
+                            let name = if proof["attempts"] == 1 { "OTHER" } else { "X" };
+                            std::fs::write(
+                                "Data/Parameters.lean",
+                                format!("def xName := {name:?}\n"),
+                            )?;
+                            compile(&environment, "Data/Parameters")?;
+                        }
                         "by
   have bits : ∀ x y : BitVec 8, x &&& (x ||| y) = x := by intro x y; bv_decide
   have n : 1 + 2 = (3 : Nat) := by decide +native
@@ -588,6 +606,8 @@ fn serve(
                 let feedback = extract_fenced_json(prompt)?;
                 ensure!(
                     feedback["kind"] == "bound_conflict"
+                        && feedback.get("time_limit_ms").is_none()
+                        && feedback["snapshot"].get("time_limit_ms").is_none()
                         && feedback.get("remaining_ms").is_none()
                         && feedback["snapshot"].get("remaining_ms").is_none()
                         && feedback["snapshot"].get("resources").is_none(),
@@ -728,21 +748,58 @@ fn compile(env: &toml::Table, name: &str) -> Result<()> {
     Ok(())
 }
 
+const BIND: [&str; 6] = [
+    "model",
+    "bind",
+    "--module",
+    "BaseModel",
+    "--decl",
+    "baseModel",
+];
+
+fn model_source() -> String {
+    let model = include_str!("../../../../lean/agent/BaseModel.lean").replace("\"X\"", "xName");
+    format!("import Data.Parameters\n{model}")
+}
+
 fn start_replay(cli: &Path, env: &toml::Table) -> Result<()> {
-    std::fs::create_dir("olean")?;
-    std::fs::write(
-        "BaseModel.lean",
-        include_str!("../../../../lean/agent/BaseModel.lean"),
-    )?;
+    std::fs::write("candidate.sol", "=obj= 3\nX 3\n")?;
+    run_report(cli, env, &["report", "solution", "candidate.sol"], true)?;
+    run_report(cli, env, &["report", "bound", "--value", "3"], true)
+}
+
+// Acknowledge the goal notification before waiting for binding or the compiler.
+fn prepare_proof(env: &toml::Table, bound: bool) -> Result<()> {
+    let cli = Path::new("rift");
+    std::fs::create_dir_all("olean/Data")?;
+    if !bound {
+        std::fs::create_dir("Data")?;
+        std::fs::write("Data/Parameters.lean", "def xName := \"X\"\n")?;
+    }
+    std::fs::write("BaseModel.lean", model_source())?;
     std::fs::write(
         "Proof.lean",
         include_str!("../../../../lean/agent/Proof.lean"),
     )?;
-    std::fs::write("candidate.sol", "=obj= 3\nX 3\n")?;
-    run_report(cli, env, &["report", "solution", "candidate.sol"], true)?;
-    run_report(cli, env, &["report", "bound", "--value", "3"], true)?;
+    if !bound {
+        let reply = command(cli, env)
+            .args(["proof", "finish", "./olean"])
+            .output()?;
+        ensure!(
+            !reply.status.success()
+                && String::from_utf8_lossy(&reply.stderr).contains("binding_required"),
+            "missing binding should prevent the submission"
+        );
+        run_report(cli, env, &BIND, true)?;
+    }
+    compile(env, "Data/Parameters")?;
     compile(env, "BaseModel")?;
-    compile(env, "Proof")
+    compile(env, "Proof")?;
+    wait_for_state(env, Duration::from_secs(120), |s| {
+        s["binding"]["status"] == "passed"
+            && s["binding"]["base_model_hash"].is_string()
+            && s["proof"]["attempts"] == 0
+    })
 }
 
 fn compile_sub(env: &toml::Table, data: u32) -> Result<()> {
@@ -773,6 +830,7 @@ fn submit_conditional(env: &toml::Table, proof: &Value) -> Result<()> {
             wait_for_state(env, Duration::from_secs(120), |s| {
                 s["proof"]["status"] == "awaiting_proof"
             })?;
+            prepare_proof(env, false)?;
             std::fs::create_dir_all(".rift-solves/forged")?;
             std::fs::write(
                 ".rift-solves/forged/receipt.json",

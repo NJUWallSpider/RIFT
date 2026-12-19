@@ -24,6 +24,7 @@ pub struct ReportRequest {
 pub enum ReportOperation {
     ProofFinish {
         goal_id: u64,
+        binding_revision: u64,
         archive_bytes: u64,
     },
     SolveModel {

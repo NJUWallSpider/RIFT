@@ -13,6 +13,7 @@ structure Request where
   goal : String
   directory : String
   modules : Array String
+  binding : Option String := none
   model : Option RIFT.Solver.Term := none
   cachedRoots : Option (Array (Array String)) := none
   deriving FromJson
@@ -167,6 +168,25 @@ partial def normalizeArg (env : Environment) (e : Expr) : Expr := Id.run do
   if Kernel.isDefEqGuarded env {} e v then return v
   return e
 
+-- Only the checked definitions reachable from the model matter. Proof edits
+-- and unrelated declarations in the same module do not change this identity.
+unsafe def saveClosure (base checked : Kernel.Environment) (roots : Array Name)
+    (dest : System.FilePath) : IO Unit := do
+  let mut seen : NameSet := {}
+  let mut todo := roots.toList
+  let mut decls := #[]
+  while !todo.isEmpty do
+    let n := todo.head!
+    todo := todo.tail!
+    if seen.contains n then continue
+    seen := seen.insert n
+    if (base.find? n).isSome then continue
+    let some ci := checked.find? n | fail "missing_declaration" s!"model dependency {n}"
+    decls := decls.push ci
+    for dep in ci.getUsedConstantsAsSet do todo := dep :: todo
+  let sorted := decls.qsort fun a b => Name.quickLt a.name b.name
+  discard <| CompactedRegion.save dest `RIFTModelKey sorted #[] none
+
 -- The application and its declaration closure are separate so a batch of
 -- instances of one constructor serializes large shared data only once.
 unsafe def identities (base checked : Kernel.Environment) (root : System.FilePath)
@@ -196,20 +216,7 @@ unsafe def identities (base checked : Kernel.Environment) (root : System.FilePat
       let names := roots.map (fun n => n.toString)
       IO.FS.writeFile (root / ".roots") (toJson names).compress
       if known.contains names then continue
-    let mut seen : NameSet := {}
-    let mut todo := roots.toList
-    let mut decls := #[]
-    while !todo.isEmpty do
-      let n := todo.head!
-      todo := todo.tail!
-      if seen.contains n then continue
-      seen := seen.insert n
-      if (base.find? n).isSome then continue
-      let some ci := checked.find? n | fail "missing_declaration" s!"model dependency {n}"
-      decls := decls.push ci
-      for dep in ci.getUsedConstantsAsSet do todo := dep :: todo
-    let sorted := decls.qsort fun a b => Name.quickLt a.name b.name
-    discard <| CompactedRegion.save (root / s!".deps-{i}") `RIFTModelKey sorted #[] none
+    saveClosure base checked roots (root / s!".deps-{i}")
   return ids
 
 def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
@@ -269,8 +276,9 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
         fail "missing_module" s!"include {m}.olean"
       -- The cache outlives all compacted regions belonging to this submission.
       extra := extra.push (String.ofList m.toString.toList).toName
+  let proofMode := req.model.isNone && req.binding.isNone
   let owner := (owners.find? `solution).getD .anonymous
-  if req.model.isNone then
+  if proofMode then
     if owner.isAnonymous then fail "missing_theorem" "expected theorem solution"
     unless constants.contains `baseModel do fail "missing_declaration" "expected def baseModel"
     let mut seen : NameSet := {}
@@ -287,7 +295,7 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     trusted ← load extra (some trusted)
     cache.set trusted
   let mut base := trusted.env.toKernelEnv
-  if req.model.isNone then
+  if proofMode then
     let goalData ← readObject (← findOLean goal) regions
     let mut goalDecls := {}
     for ci in goalData.constants do goalDecls := goalDecls.insert ci.name ci
@@ -313,9 +321,14 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     IO.FS.writeFile (root / ".native") (toJson native).compress
     return Json.mkObj <| [("native_axioms", toJson native), ("model_groups", toJson groups),
       ("kernel_ms", toJson (t2-t1)), ("audit_ms", toJson ((← IO.monoMsNow)-t2))] ++ details
+  let some baseModule := owners.find? `baseModel | fail "missing_declaration" "expected def baseModel"
+  if let some expected := req.binding then
+    unless baseModule == expected.toName do fail "binding_mismatch" s!"baseModel declared in {baseModule}, expected {expected}"
+  let details := ("base_module", toJson baseModule.toString) :: details
   let result ← try
-    let facts ← validate checked
-    let native ← audit checked
+    let facts ← if proofMode then validate checked else pure #[]
+    let native ← audit checked (if proofMode then [`solution, `baseModel] else [`baseModel])
+    saveClosure trusted.env.toKernelEnv checked #[`baseModel] (root / ".base-model")
     let groups ← identities trusted.env.toKernelEnv checked root (facts.map Prod.snd)
     pure [("model_groups", toJson groups), ("native_axioms", toJson native), ("solution_module", toJson owner.toString),
       ("premises", toJson (facts.map Prod.fst))]

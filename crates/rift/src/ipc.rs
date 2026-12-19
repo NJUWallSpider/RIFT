@@ -207,6 +207,7 @@ async fn handle(
     }
     if let ReportOperation::ProofFinish {
         goal_id,
+        binding_revision,
         archive_bytes,
     } = request.operation
     {
@@ -215,17 +216,25 @@ async fn handle(
             let snapshot = artifacts.receive(ArtifactKind::Proof, archive_bytes, &mut socket).await?;
             let _submission = bindings.proof.try_lock().context("replay_busy")?;
             let mut view = snapshots.clone();
-            let before = view.borrow().proof.clone();
-            ensure!(before.id().is_some(), "no_active_goal");
-            ensure!(before.id() == Some(goal_id), "stale_goal");
-            ensure!(before.accepts(), "replay_busy");
-            sink.event(Event::ProofSubmitted { goal_id, snapshot }).await?;
+            let attempts = {
+                let before = view.borrow();
+                ensure!(before.proof.id().is_some(), "no_active_goal");
+                ensure!(before.proof.id() == Some(goal_id), "stale_goal");
+                ensure!(before.proof.accepts(), "replay_busy");
+                let bound = ModelBinding::for_proof(before.binding.as_ref()).map_err(anyhow::Error::msg)?;
+                ensure!(bound.revision == binding_revision, "stale_binding: check rift status --json");
+                before.proof.attempts
+            };
+            sink.event(Event::ProofSubmitted { goal_id, binding_revision, snapshot }).await?;
             let current = view.wait_for(|s| {
-                s.proof.attempts > before.attempts || s.proof.id() != Some(goal_id)
+                s.proof.attempts > attempts || s.proof.id() != Some(goal_id)
+                    || s.binding.as_ref().map(|b| b.revision) != Some(binding_revision)
                     || s.phase != rift_core::state::SessionPhase::Running
             }).await?;
+            ensure!(current.binding.as_ref().map(|b| b.revision) == Some(binding_revision),
+                "stale_binding: check rift status --json");
             ensure!(
-                current.proof.id() == Some(goal_id) && current.proof.attempts > before.attempts
+                current.proof.id() == Some(goal_id) && current.proof.attempts > attempts
                     && current.proof.snapshot == Some(snapshot),
                 "stale_goal"
             );
@@ -265,6 +274,7 @@ async fn handle(
                 module,
                 declaration,
                 snapshot,
+                base_model_hash: None,
                 status: BindingStatus::Checking,
                 detail: "queued for exact comparison".into(),
             };

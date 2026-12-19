@@ -11,7 +11,7 @@
 
 ## What is RIFT?
 
-RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. A resident Lean process independently checks each submitted proof on its Lean model. A separate optional binding check compares a model snapshot with the original MPS using exact rational arithmetic. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
+RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. Adaptive must bind its Lean model to the original MPS by exact rational comparison. A resident Lean process independently checks the proof on that same model. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
 
 For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
 
@@ -75,7 +75,7 @@ flowchart TD
   R --> O["Read-only Observer"]
 ```
 
-Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. The controller issues a proof goal when a report can close the run. Adaptive submits its compiled modules with `rift proof finish ./olean` and can retry after rejection. [Architecture](docs/architecture.md)
+Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. The controller issues a proof goal when a report can close the run. Adaptive runs `rift model bind --module BaseModel --decl baseModel` as soon as the original model is ready. Once binding passes, it can submit the proof with `rift proof finish ./olean` and retry after rejection. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 
@@ -83,7 +83,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the kernel checked the theorem for the submitted model and RIFT matched any solver premises against host-managed solves in this session. See `proof.replay.solver_dependencies`. Replay does not establish agreement with the original MPS or recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
+The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the kernel checked the theorem for the model bound to the input MPS and RIFT matched any solver premises against host-managed solves in this session. See `proof.replay.solver_dependencies`. Replay does not recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

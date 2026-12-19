@@ -32,8 +32,10 @@ def check_replay(work, env, lean, run):
         assert ready.strip() == "ready", ready
         print(f"Replay preload {time.monotonic() - start:.3f}s", flush=True)
 
-        def replay(*modules, error=None, goal="G3", model=None, known=()):
+        def replay(*modules, error=None, goal="G3", model=None, known=(), binding=None):
             request = {"directory": str(folder), "modules": modules, "goal": "RIFTGoal." + goal}
+            if binding is not None:
+                request.update(goal="", binding=binding)
             if model is not None:
                 request.update(goal="", model=model, cachedRoots=known)
             print(json.dumps(request), file=worker.stdin, flush=True)
@@ -45,7 +47,9 @@ def check_replay(work, env, lean, run):
             else:
                 assert "error" not in reply and reply["declarations"] > 0, reply
                 assert reply["dependencies"] == list(modules)
-                if model is None:
+                if binding is not None:
+                    assert reply["base_module"] == binding
+                elif model is None:
                     assert reply["solution_module"] in modules and isinstance(reply["premises"], list)
                 else:
                     assert reply["model_groups"] == [0]
@@ -58,17 +62,34 @@ def check_replay(work, env, lean, run):
         model = (library / "agent/BaseModel.lean").read_text()
         proof = (library / "agent/Proof.lean").read_text()
         compile_module("BaseModel", model)
+        replay("BaseModel", binding="Other", error="binding_mismatch")
+        replay("BaseModel", binding="BaseModel")
+        identity = folder / ".base-model"
+        bound = identity.read_bytes()
+        identity.unlink()
         compile_module("Proof", proof)
         guide = (library / "agent/README.md").read_text()
         example = guide.split("```lean\nimport Proof\n", 1)[1].split("```", 1)[0]
         compile_module("Final", "import Proof\n" + example)
         multi = ("BaseModel", "Proof", "Final")
         print("Multi-module replay", replay(*multi), flush=True)
+        assert identity.read_bytes() == bound
+        # The enclosing module can change independently of the model.
+        compile_module("BaseModel", model + "\ntheorem unrelated : True := trivial\n")
+        replay(*multi)
+        assert identity.read_bytes() == bound
+        # The same proof still typechecks after changing a column name. The
+        # host must see a different identity even though the theorem is valid.
+        compile_module("BaseModel", model.replace('"X"', '"Z"'))
+        replay(*multi)
+        assert identity.read_bytes() != bound
+        compile_module("BaseModel", model)
         assert not list(folder.glob(".model-*")) and not list(folder.glob(".deps-*"))
         conditional = guide.split("```lean\nimport BaseModel\nimport RIFTGoal.G3\n", 1)[1].split("```", 1)[0]
         compile_module("Conditional", "import BaseModel\nimport RIFTGoal.G3\n" + conditional)
         assert replay("BaseModel", "Conditional")["premises"] == [
             {"kind": "lower_bound", "required": "3/1"}]
+        assert identity.read_bytes() == bound
         # A checked solve registration and the final theorem agree without
         # importing the proof into the exporter or evaluating the model.
         term = json.loads((folder / ".model-0").read_text())

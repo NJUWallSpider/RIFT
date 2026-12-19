@@ -32,6 +32,19 @@ fn artifact() -> ArtifactId {
     ArtifactId::of(b"test archive")
 }
 
+fn binding(revision: u64, status: BindingStatus) -> ModelBinding {
+    ModelBinding {
+        revision,
+        module: "BaseModel".into(),
+        declaration: "baseModel".into(),
+        status,
+        detail: String::new(),
+        snapshot: artifact(),
+        base_model_hash: (status == BindingStatus::Passed)
+            .then(|| ArtifactId::of(b"checked model")),
+    }
+}
+
 fn agent_bound(value: f64) -> Claim {
     Claim::DualBound {
         value: number(value),
@@ -123,7 +136,7 @@ impl Run {
         });
     }
 
-    fn submission(&mut self) -> Event {
+    fn ready_goal(&mut self) -> u64 {
         let goal_id = self.controller.snapshot().proof.id().unwrap();
         if self.controller.snapshot().proof.status == ProofStatus::Preparing {
             self.event(Event::ProofGoalPublished {
@@ -135,15 +148,34 @@ impl Run {
                 goal_ms: 2,
             });
         }
+        goal_id
+    }
+
+    fn submission(&mut self) -> Event {
+        let goal_id = self.ready_goal();
+        if self.controller.snapshot().binding.is_none() {
+            self.event(Event::BindingUpdated {
+                binding: binding(1, BindingStatus::Passed),
+            });
+        }
+        let bound = self.controller.snapshot().binding.clone().unwrap();
         let snapshot = artifact();
-        self.event(Event::ProofSubmitted { goal_id, snapshot });
+        self.event(Event::ProofSubmitted {
+            goal_id,
+            binding_revision: bound.revision,
+            snapshot,
+        });
         let proof = &self.controller.snapshot().proof;
         assert_eq!(proof.status, ProofStatus::Replaying);
         Event::ReplayCompleted {
             goal_id,
             attempt: proof.attempts,
             snapshot,
-            outcome: ReplayOutcome::default(),
+            outcome: ReplayOutcome {
+                binding_revision: Some(bound.revision),
+                base_model_hash: bound.base_model_hash,
+                ..Default::default()
+            },
         }
     }
 
@@ -672,6 +704,7 @@ fn no_submission_without_a_goal() {
     assert!(run.controller.snapshot().proof.goal.is_none());
     run.primal(Lane::Baseline, 100.0);
     run.event(Event::ProofSubmitted {
+        binding_revision: 1,
         goal_id: 1,
         snapshot: artifact(),
     });
@@ -795,6 +828,7 @@ fn publish_once_before_compilation_and_ignore_stale_objects() {
     assert!(notified(&run.event(published.clone())));
     assert!(!notified(&run.event(published.clone())));
     run.event(Event::ProofSubmitted {
+        binding_revision: 1,
         goal_id,
         snapshot: artifact(),
     });
@@ -975,48 +1009,151 @@ fn baseline_conclusion_cancels_pending_checks() {
 }
 
 #[test]
-fn latest_binding_wins_and_never_affects_replay() {
-    for status in [
-        BindingStatus::Checking,
-        BindingStatus::Failed,
-        BindingStatus::Passed,
+fn adaptive_submission_requires_the_latest_passed_base_model() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, Claim::Infeasible);
+    let goal_id = run.ready_goal();
+    let submit = |binding_revision| Event::ProofSubmitted {
+        goal_id,
+        binding_revision,
+        snapshot: artifact(),
+    };
+    run.event(submit(1));
+    for b in [
+        binding(1, BindingStatus::Checking),
+        ModelBinding {
+            declaration: "unrelated".into(),
+            ..binding(1, BindingStatus::Passed)
+        },
+        binding(1, BindingStatus::Failed),
+        binding(2, BindingStatus::Interrupted),
+        ModelBinding {
+            base_model_hash: None,
+            ..binding(3, BindingStatus::Passed)
+        },
+        ModelBinding {
+            declaration: "other".into(),
+            ..binding(4, BindingStatus::Passed)
+        },
+        binding(5, BindingStatus::Checking),
+        binding(2, BindingStatus::Passed),
     ] {
-        let mut run = Run::min();
-        let update = |revision, status| Event::BindingUpdated {
-            binding: ModelBinding {
-                revision,
-                status,
-                module: "BaseModel".into(),
-                declaration: "base".into(),
-                detail: "details".into(),
-                snapshot: artifact(),
-            },
-        };
-        run.event(update(2, BindingStatus::Checking));
-        let Event::BindingUpdated { mut binding } = update(2, BindingStatus::Passed) else {
+        run.event(Event::BindingUpdated { binding: b });
+        run.event(submit(
+            run.controller.snapshot().binding.as_ref().unwrap().revision,
+        ));
+        assert_eq!(run.controller.snapshot().proof.attempts, 0);
+        assert!(!run.controller.can_commit());
+    }
+    run.event(Event::BindingUpdated {
+        binding: binding(5, BindingStatus::Passed),
+    });
+    run.event(submit(4));
+    assert_eq!(run.controller.snapshot().proof.attempts, 0);
+    run.finish(TerminationReason::Infeasible);
+    assert_eq!(
+        run.controller
+            .result()
+            .unwrap()
+            .proof
+            .replay
+            .unwrap()
+            .binding_revision,
+        Some(5)
+    );
+}
+
+#[test]
+fn replay_must_return_the_bound_identity_and_revision() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, Claim::Unbounded);
+    for (revision, hash) in [
+        (Some(1), None),
+        (Some(1), Some(artifact())),
+        (Some(2), binding(1, BindingStatus::Passed).base_model_hash),
+    ] {
+        let mut event = run.submission();
+        let Event::ReplayCompleted { outcome, .. } = &mut event else {
             unreachable!()
         };
-        binding.declaration = "unrelated".into();
-        run.event(Event::BindingUpdated { binding });
-        assert_eq!(
-            run.controller.snapshot().binding.as_ref().unwrap().status,
-            BindingStatus::Checking
+        outcome.base_model_hash = hash;
+        outcome.binding_revision = revision;
+        run.event(event);
+        let proof = &run.controller.snapshot().proof;
+        assert_eq!(proof.status, ProofStatus::Rejected);
+        assert!(
+            proof
+                .last_error
+                .as_ref()
+                .unwrap()
+                .contains("binding_mismatch")
         );
-        run.event(update(2, status));
-        run.event(update(1, BindingStatus::Passed));
+        assert!(run.controller.snapshot().proof_finished_ms.is_none());
+        assert!(!run.controller.can_commit());
+    }
+    run.finish(TerminationReason::Unbounded);
+}
+
+#[test]
+fn rebinding_invalidates_running_and_verified_proofs_even_if_the_hash_is_unchanged() {
+    for verified in [false, true] {
+        let mut run = Run::min();
         run.claim(Lane::Adaptive, Claim::Infeasible);
-        run.finish(TerminationReason::Infeasible);
-        let result = run.controller.result().unwrap();
-        assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
-        let binding = result.binding.unwrap();
-        assert_eq!(binding.revision, 2);
+        let late = run.submission();
+        if verified {
+            run.event(late.clone());
+            assert!(run.controller.can_commit());
+        }
+        run.event(Event::BindingUpdated {
+            binding: binding(2, BindingStatus::Checking),
+        });
         assert_eq!(
-            binding.status,
-            if status == BindingStatus::Checking {
-                BindingStatus::Interrupted
-            } else {
-                status
-            }
+            run.controller.snapshot().proof.status,
+            ProofStatus::Rejected
         );
+        run.event(late.clone());
+        assert!(!run.controller.can_commit());
+        run.event(Event::BindingUpdated {
+            binding: binding(2, BindingStatus::Passed),
+        });
+        let current = run.submission();
+        run.event(late);
+        run.event(Event::BindingUpdated {
+            binding: binding(1, BindingStatus::Passed),
+        });
+        assert_eq!(
+            run.controller.snapshot().proof.status,
+            ProofStatus::Replaying
+        );
+        run.event(current);
+        run.finish(TerminationReason::Infeasible);
+        assert_eq!(
+            run.controller
+                .result()
+                .unwrap()
+                .proof
+                .replay
+                .unwrap()
+                .binding_revision,
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn baseline_can_finish_during_binding() {
+    for claim in [solved_bound(3.0), Claim::Infeasible, Claim::Unbounded] {
+        let mut run = Run::min();
+        run.event(Event::BindingUpdated {
+            binding: binding(1, BindingStatus::Checking),
+        });
+        if matches!(claim, Claim::DualBound { .. }) {
+            run.primal(Lane::Adaptive, 3.0);
+        }
+        run.claim(Lane::Baseline, claim);
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.termination.trust, Some(TrustLevel::SolverReported));
+        assert_eq!(result.binding.unwrap().status, BindingStatus::Interrupted);
+        assert!(result.proof_finished_ms.is_none());
     }
 }

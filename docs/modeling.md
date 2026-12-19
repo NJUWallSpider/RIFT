@@ -12,7 +12,7 @@ The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `
 
 Choose independently whether to parameterize the index space and the coefficients. Concrete values simplify direct computation, but unfolding large enumerations or tables can hit Lean’s recursion limit. Abstracting only the coefficients can still leave a large index enumeration to unfold. Parameters can reduce unfolding and make proofs reusable. Verify any hypotheses about the data when applying a general result to the instance.
 
-Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). The concrete instance must be a top-level `def baseModel`. You can request a separate binding check in parallel.
+Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). The concrete instance must be a top-level `def baseModel`. Bind this instance to the MPS as soon as it is ready. You can develop the proof while the check runs.
 
 ```lean
 import RIFT
@@ -49,7 +49,7 @@ rift model bind --module BaseModel --decl baseModel
 rift status --json
 ```
 
-The initial `accepted` response means queued. Compare `binding_revision` with `binding.revision`. Check `binding.status` and `binding.detail` for the eventual outcome. A change to a model or its inputs calls for a fresh submission. A later revision takes precedence over an older completion.
+The initial `accepted` response means queued. Compare `binding_revision` with `binding.revision`. Submit a proof only after `binding.status` reaches `passed` for that revision. On failure, inspect `binding.detail`, correct the model and bind again. Replay compares the module that declares `baseModel`, its checked definition and all custom declarations it uses, including data in other modules. If any change, rebuild the affected modules and bind again. A new revision immediately invalidates a pending proof. Proof-only edits reuse the binding.
 
 The CLI collects up to 1,024 Lean source files under the workspace, with a 256 MiB limit on the encoded archive. Use plain dotted identifiers and matching source paths such as `Data/Inputs.lean` for `Data.Inputs`. Hidden directories, `tmp`, symlinks and precompiled files are skipped. Encode parameters in the submitted Lean sources. The host recompiles the transitive imports in isolation and exports a closed definition of type `Model V`. A submitted `main` cannot replace the exporter. Keep the model executable and pure. For example, `IndexSpace.ofList keys (by native_decide)` can prove that sparse keys are distinct. Binding accepts the same native computation axioms as Replay and still checks their dependencies. The exporter rejects unsafe or partial dependencies, unapproved axioms, foreign implementations and opaque model dependencies.
 

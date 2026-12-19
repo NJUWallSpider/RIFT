@@ -26,13 +26,13 @@ rift solve examples/first.mps
 
 ## 证明验收与停机
 
-Adaptive 可在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 查看 `binding`。绑定通过只说明该版本与原始 MPS 一致。
+Adaptive 必须在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 确认当前版本的 `binding.status` 为 `passed` 后才能提交证明。
 
 Baseline 自己的对偶界与任一路径的最佳已核验解达到相对 Gap 要求，或 Baseline 给出一致的不可行、无界结论时，控制器直接结束，记为 `solver_reported`。即使 Replay 正在进行，也无需等待。
 
 Adaptive 随时报告进展，数学报告标为 `agent_reported`。条件满足后控制器自动派发目标。Adaptive 用 `rift proof finish ./olean` 提交编译产物，验收失败可修正重提。只有当前目标通过独立 Replay 后，Adaptive 才能以 `lean_replayed` 结束求解。`result.json` 的 `proof` 记录目标、快照、耗时和依赖，`proof_finished_ms` 记录通过时间。
 
-验收仅覆盖所提交的 Lean 模型。模型与原始 MPS 的一致性由绑定单独核对。若 `solution` 有求解器前提，RIFT 会用本次会话中由主机管理的 HiGHS 或 CP-SAT 求解记录逐一核对。请查看 `proof.replay.solver_dependencies`。Replay 记录并信任 `native_decide`、`decide +native` 和 `bv_decide` 生成的计算公理，不独立重算。
+Replay 核对证明中的 `baseModel`、所属模块和依赖定义是否与通过绑定的版本一致。改动原模型或数据后须重新绑定。只改证明可以复用绑定。若 `solution` 有求解器前提，RIFT 会用本次会话中由主机管理的 HiGHS 或 CP-SAT 求解记录逐一核对。请查看 `proof.replay.solver_dependencies`。Replay 记录并信任 `native_decide`、`decide +native` 和 `bv_decide` 生成的计算公理，不独立重算。
 
 ## 实验与结果
 

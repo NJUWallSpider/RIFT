@@ -180,12 +180,12 @@ impl Record {
 
 pub(crate) struct Service {
     exporter: Mutex<Option<register::Exporter>>,
-    session: SessionId,
+    pub(super) session: SessionId,
     python: PathBuf,
     root: PathBuf,
     backends: String,
     threads: u32,
-    library_hash: String,
+    pub(super) library_hash: String,
     records: Mutex<Vec<Arc<Record>>>,
 }
 

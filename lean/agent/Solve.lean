@@ -4,10 +4,9 @@ open RIFT
 
 -- lean --run Solve.lean highs    or    lean --run Solve.lean cp-sat
 def main (args : List String) : IO Unit := do
-  let opts : SolveOptions := { timeLimitMs := 30000, threads := 1 }
   let answer ← match args with
-    | ["highs"] => HiGHS.solve baseModel opts
-    | ["cp-sat"] => CPSAT.solve baseModel opts
+    | ["highs"] => HiGHS.solve baseModel
+    | ["cp-sat"] => CPSAT.solve baseModel
     | _ => throw (IO.userError "choose highs or cp-sat")
   match answer with
   | .error e => throw (IO.userError (toString e))

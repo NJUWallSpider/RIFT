@@ -70,7 +70,7 @@ impl Adaptive {
         // after a submission, still deliver its verdict to the controller.
         match prepared {
             Ok(Some(replay)) => {
-                let service = replay.serve(
+                let service = replay.clone().serve(
                     solves,
                     self.snapshots.clone(),
                     self.sink.clone(),
@@ -78,7 +78,7 @@ impl Adaptive {
                     &self.resources,
                 );
                 let client = async {
-                    let result = self.run_client(bindings, &artifacts).await;
+                    let result = self.run_client(bindings, &artifacts, Some(&replay)).await;
                     self.report_exit(result).await;
                 };
                 tokio::join!(client, async {
@@ -89,7 +89,7 @@ impl Adaptive {
                 });
             }
             Ok(None) => {
-                self.report_exit(self.run_client(bindings, &artifacts).await)
+                self.report_exit(self.run_client(bindings, &artifacts, None).await)
                     .await
             }
             Err(e) => self.report_exit(Err(e)).await,
@@ -126,6 +126,7 @@ impl Adaptive {
         &self,
         bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
+        replay: Option<&crate::proof::Replay>,
     ) -> Result<LaneExitKind> {
         tokio::select! {
             biased;
@@ -147,7 +148,7 @@ impl Adaptive {
             tokio::pin!(session);
             tokio::select! {
                 result = &mut session => result,
-                _ = self.check_models(bindings, artifacts) => session.await,
+                _ = self.check_models(bindings, artifacts, replay) => session.await,
             }
         };
         let cleanup = client.stop().await;
@@ -290,8 +291,10 @@ impl Adaptive {
         &self,
         mut bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
+        replay: Option<&crate::proof::Replay>,
     ) {
         let session_id = self.snapshots.borrow().session_id;
+        let model_id = self.snapshots.borrow().model_id;
         let prepare = || {
             self.environment
                 .prepare_binding(&self.paths, session_id, &self.stop, &self.resources)
@@ -305,10 +308,24 @@ impl Adaptive {
                 Some(worker) => worker,
                 None => prepare().await,
             };
-            let result = match worker {
-                Ok(worker) => worker.check(&binding, &archive).await,
-                Err(error) => Err(error),
-            };
+            let result: Result<_> = async {
+                let detail = worker?.check(&binding, &archive).await?;
+                if binding.declaration == "baseModel" {
+                    let replay = replay.context("binding requires Lean Replay")?;
+                    binding.base_model_hash = Some(
+                        replay
+                            .binding_identity(
+                                &self.paths.bindings,
+                                &binding,
+                                model_id,
+                                &self.resources,
+                            )
+                            .await?,
+                    );
+                }
+                Ok(detail)
+            }
+            .await;
             let retry = result.is_err();
             (binding.status, binding.detail) = match result {
                 Ok(detail) => (BindingStatus::Passed, detail),
@@ -425,14 +442,6 @@ impl Adaptive {
             "report": {
                 "command_prefix": ["rift", "report"],
                 "solution_format": "miplib_sol",
-                "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
-                "usage": {
-                    "solution": "solution <file>",
-                    "bound": "bound --value <value>",
-                    "infeasible": "infeasible",
-                    "unbounded": "unbounded",
-                    "retract": "retract <claim-id>",
-                },
             },
             "backend_policy": self.config.settings.adaptive.backends,
             "allowed_backends": allowed_backends,
@@ -440,7 +449,6 @@ impl Adaptive {
             "python_environment": self.environment.python_context(path),
             "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
-            "time_limit_ms": self.config.budget.time_limit.as_millis(),
             "relative_gap": self.config.gap_limit,
         });
         let context_path = self.paths.input.join("context.md");

@@ -1,5 +1,6 @@
 //! One resident Lean kernel per solve. No Agent directory enters its search path.
 pub(crate) mod archive;
+mod binding;
 pub(crate) mod solver;
 
 use crate::{
@@ -216,6 +217,7 @@ impl Replay {
                 "incomplete kernel response"
             );
             outcome.native_axiom_count = outcome.native_axioms.len();
+            outcome.base_model_hash = Some(binding::model_hash(dir.path(), &line, &modules).await?);
             self.discharge(&line, dir.path(), &mut outcome).await?;
         }
         Ok(outcome)
@@ -343,12 +345,12 @@ impl Replay {
         drop(worker);
         let mut dispatched = None;
         loop {
-            let proof = {
+            let (proof, revision) = {
                 let s = view.borrow_and_update();
                 if s.phase != SessionPhase::Running {
                     return;
                 }
-                s.proof.clone()
+                (s.proof.clone(), s.binding.as_ref().map(|b| b.revision))
             };
             if let (Some(goal), Some(snapshot)) = (&proof.goal, proof.snapshot)
                 && proof.status == ProofStatus::Replaying
@@ -356,13 +358,15 @@ impl Replay {
             {
                 dispatched = Some(proof.attempts);
                 let goal_id = goal.goal_id;
-                let outcome = tokio::select! {
+                let mut outcome = tokio::select! {
                     biased;
-                    _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(goal_id)) => {
+                    _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(goal_id)
+                        || s.proof.status != ProofStatus::Replaying || s.proof.attempts != proof.attempts) => {
                         continue;
                     }
                     outcome = self.replay(goal, snapshot, artifacts, resources) => outcome,
                 };
+                outcome.binding_revision = revision;
                 if sink
                     .event(Event::ReplayCompleted {
                         goal_id,

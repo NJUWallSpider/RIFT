@@ -9,6 +9,30 @@
     "primal_source", "dual_source", "primal_trust", "dual_trust",
     "solution_artifact", "solution_hash", "baseline", "adaptive", "proof", "proof_finished_ms", "binding", "statistics"
   ],
+  "if": { "properties": { "termination": { "properties": { "trust": { "const": "lean_replayed" } } } } },
+  "then": {
+    "properties": {
+      "binding": {
+        "type": "object",
+        "required": ["base_model_hash"],
+        "properties": { "status": { "const": "passed" }, "declaration": { "const": "baseModel" } }
+      },
+      "proof": {
+        "properties": {
+          "status": { "const": "verified" },
+          "replay": {
+            "type": "object",
+            "required": ["binding_revision", "base_model_hash"],
+            "properties": {
+              "error": { "type": "null" },
+              "binding_revision": { "type": "integer", "minimum": 1 },
+              "base_model_hash": { "$ref": "#/$defs/hash" }
+            }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "schema_version": { "const": 3 },
     "session_id": { "type": "string", "format": "uuid" },
@@ -72,6 +96,8 @@
           "required": ["error", "read_ms", "kernel_ms", "audit_ms", "total_ms", "declarations", "dependencies", "native_axiom_count", "native_axioms"],
           "properties": {
             "error": { "type": ["string", "null"] },
+            "binding_revision": { "type": ["integer", "null"], "minimum": 1 },
+            "base_model_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
             "read_ms": { "$ref": "#/$defs/unsigned" },
             "kernel_ms": { "$ref": "#/$defs/unsigned" },
             "audit_ms": { "$ref": "#/$defs/unsigned" },
@@ -98,6 +124,7 @@
         "module": { "type": "string" },
         "declaration": { "type": "string" },
         "snapshot": { "$ref": "#/$defs/hash" },
+        "base_model_hash": { "$ref": "#/$defs/hash" },
         "status": { "enum": ["checking", "passed", "failed", "interrupted"] },
         "detail": { "type": "string" }
       }

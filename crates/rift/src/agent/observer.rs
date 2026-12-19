@@ -609,8 +609,8 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
             )
         }
         ProofStatus::Verified => pick(
-            " Lean verified the goal on the submitted model.",
-            "已通过所提交模型的 Lean 验收。",
+            " Lean verified the goal on the model bound to the MPS.",
+            "已绑定原始 MPS 的模型通过了 Lean 证明验收。",
         ),
         ProofStatus::Interrupted => pick(" Proof check interrupted.", "证明验收已中断。"),
     });
