@@ -35,7 +35,7 @@ rift proof finish ./olean
 
 | 用途 | 常用写法 |
 | --- | --- |
-| 变量键 | `Fin n` 配 `.fin n`，笛卡尔积 `.prod s t`，分组 `.sum s t`，稀疏键 `IndexSpace.ofArray keys` |
+| 变量键 | `Fin n` 配 `.fin n`，笛卡尔积 `.prod s t`，分组 `.sum s t`，稀疏键 `IndexSpace.ofArray keys` 或 `IndexSpace.ofList keys (by native_decide)` |
 | 二维数组 | `(a[i]!)[j]!`，`Fin` 索引用 `(a[i.val]!)[j.val]!` |
 | 列 | `⟨"X", .binary⟩`、`⟨"Y", .integer (.finite 0) (.finite 3)⟩`、`⟨"Z", .real .negInf .posInf⟩` |
 | 仿射式 | `(2 : Rat) * Affine.var i - Affine.const (1/3)`。复合式用 `Affine.var` 全名，避免误推成 `Rat.var` |

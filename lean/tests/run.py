@@ -218,6 +218,15 @@ def check_bindings(work, env, exact):
     submit("ApiBinding", api, "BaseModel", "baseModel")
     submit("ApiBuilder", api, "BaseModel", "build", error="expected a closed")
     accepted = submit("Demand", {"Demand": demand}, "Demand", "Demand.base")
+    # Sparse index membership uses a native proof of Nodup, as in binpack.
+    sparse = """import Demand
+open RIFT
+def rows := IndexSpace.ofList [0] (by native_decide)
+def candidate : Model (Fin 2) := { Demand.base with
+  groups := #[Family.on rows fun _ => ⟨"DEMAND", .ge (.var 0 + .var 1) (.const 3)⟩] }
+"""
+    native = submit("NativeIndex", {"Demand": demand, "Sparse": sparse}, "Sparse", "candidate")
+    assert native["expanded_exact_hash"] == accepted["expanded_exact_hash"]
     submit("First", {"Demand": demand, "First": first}, "First", "First.base", "first")
     submit("Ranged", {"Ranged": ranged}, "Ranged", "Ranged.base", "ranged")
     submit("Cross", {"Demand": demand}, "Demand", "Demand.base", "first", "column X domain")
@@ -237,6 +246,11 @@ def check_bindings(work, env, exact):
            "@[implemented_by replacement] def candidate := Demand.base", "implemented_by")
     reject("Axiom", "axiom untrustedModel : RIFT.Model (Fin 2)\n"
            "noncomputable def candidate := untrustedModel", "unsupported axiom")
+    reject("FakeNative", "axiom bad._native.native_decide.ax_1 : False\n"
+           "noncomputable def candidate : RIFT.Model (Fin 2) := False.elim bad._native.native_decide.ax_1",
+           "unsupported axiom")
+    reject("NativeDependency", "def impl := 0\n@[implemented_by impl] def key := 0\n"
+           "def candidate := (fun (_ : key = 0) => Demand.base) (by native_decide)", "implemented_by")
     reject("Incomplete", "def candidate : RIFT.Model (Fin 2) := by sorry", "unsupported axiom")
     reject("Denied", f"#eval IO.FS.readFile {json.dumps(str(exact['demand']))}\n"
            "def candidate := Demand.base", "Lean exited")

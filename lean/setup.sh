@@ -18,7 +18,7 @@ if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ]; then
     lake exe cache get
 fi
 lake env lean --version
-lake build RIFT
+lake build RIFT RIFT.NativeChecks
 lake env lean --stdin <<'LEAN'
 import RIFT
 #check RIFT.expand_mip_correct

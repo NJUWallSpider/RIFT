@@ -110,6 +110,10 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("../../../../../lean/RIFT/Solver/CPSAT.lean"),
     ),
     ("RIFT", include_str!("../../../../../lean/RIFT.lean")),
+    (
+        "RIFT/NativeChecks",
+        include_str!("../../../../../lean/RIFT/NativeChecks.lean"),
+    ),
 ];
 
 fn library_hash() -> String {
