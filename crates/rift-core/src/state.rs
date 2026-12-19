@@ -106,7 +106,7 @@ pub struct EffectiveBounds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminationReason {
-    /// Within tolerance or declared complete by Adaptive. Inspect termination.trust and gap.
+    /// Within tolerance or reported optimal by the native solver. Inspect termination.trust and gap.
     Optimal,
     Infeasible,
     Unbounded,
@@ -169,6 +169,8 @@ pub struct SolveSnapshot {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
+    #[serde(default)]
+    pub proof: crate::proof::ProofState,
     pub proof_finished_ms: Option<u64>,
     pub binding: Option<ModelBinding>,
     pub adaptive_token_usage: TokenUsage,
@@ -196,6 +198,8 @@ pub struct AdaptiveStatus {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
+    #[serde(default)]
+    pub proof: crate::proof::ProofState,
     pub proof_finished_ms: Option<u64>,
     pub binding: Option<ModelBinding>,
     pub pending_verifications: usize,
@@ -205,6 +209,20 @@ pub struct AdaptiveStatus {
 
 impl SolveSnapshot {
     pub fn adaptive_status(&self) -> AdaptiveStatus {
+        // Keep control frames bounded. Complete dependency lists live in the journal and result.
+        let mut proof = self.proof.clone();
+        if let Some(outcome) = &mut proof.replay
+            && outcome
+                .dependencies
+                .iter()
+                .chain(&outcome.native_axioms)
+                .map(|name| name.len() + 3)
+                .sum::<usize>()
+                > crate::protocol::MAX_CONTROL_FRAME / 2
+        {
+            outcome.dependencies.clear();
+            outcome.native_axioms.clear();
+        }
         AdaptiveStatus {
             session_id: self.session_id,
             model_id: self.model_id,
@@ -213,6 +231,7 @@ impl SolveSnapshot {
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),
             effective: self.effective,
+            proof,
             proof_finished_ms: self.proof_finished_ms,
             binding: self.binding.clone(),
             pending_verifications: self.pending_verifications,

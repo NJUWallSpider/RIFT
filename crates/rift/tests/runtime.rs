@@ -367,38 +367,34 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
 }
 
 #[test]
-fn agent_report_cli_requires_nonempty_evidence_and_omits_optimal() {
+fn reports_omit_evidence_and_only_proof_directories_can_be_submitted() {
     let fixture = Fixture::new();
-    let empty = fixture.temp.path().join("empty.txt");
-    fs::write(&empty, b"").unwrap();
     for args in [
         &["bound", "--value", "4"][..],
         &["infeasible"],
         &["unbounded"],
     ] {
-        let missing = fixture.rift().arg("report").args(args).output().unwrap();
-        assert_eq!(missing.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("--evidence"));
-        let empty = fixture
+        let report = fixture.rift().arg("report").args(args).output().unwrap();
+        assert_eq!(report.status.code(), Some(1)); // parsed, outside a solve
+        let obsolete = fixture
             .rift()
             .arg("report")
             .args(args)
-            .arg("--evidence")
-            .arg(&empty)
+            .args(["--evidence", "file"])
             .output()
             .unwrap();
-        assert_eq!(empty.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&empty.stderr).contains("artifact file is empty"));
+        assert_eq!(obsolete.status.code(), Some(2));
     }
-    let removed = fixture.rift().args(["report", "optimal"]).output().unwrap();
-    assert_eq!(removed.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&removed.stderr).contains("unrecognized subcommand 'optimal'"));
+    for args in [["report", "optimal"], ["proof", "finish"]] {
+        assert_eq!(
+            fixture.rift().args(args).output().unwrap().status.code(),
+            Some(2)
+        );
+    }
 }
 
 #[test]
-fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
-    use rift_core::{ArtifactId, claim::TrustLevel};
-
+fn agent_unbounded_report_creates_a_goal_without_terminating() {
     let fixture = Fixture::new();
     fs::write(
         &fixture.model,
@@ -413,22 +409,13 @@ fn agent_unbounded_report_archives_evidence_and_supports_the_result() {
             .unwrap(),
         0,
     );
-    assert_eq!(result.status, TerminationReason::Unbounded);
-    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
-    let evidence = b"x = 4 + t, t >= 0; objective = -4 - t\n";
-    let id = ArtifactId::of(evidence).to_string();
-    let root = fixture.root();
+    assert_eq!(result.status, TerminationReason::TimeLimit);
+    assert!(result.proof_finished_ms.is_none());
     assert_eq!(
-        fs::read(root.join("artifacts/evidence").join(&id)).unwrap(),
-        evidence
+        result.proof.goal.unwrap().kind,
+        rift_core::proof::GoalKind::Unbounded
     );
-    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
-    assert!(events.lines().any(|line| {
-        let event: serde_json::Value = serde_json::from_str(line).unwrap();
-        event["type"] == "claim_received"
-            && event["claim"]["type"] == "unbounded"
-            && event["claim"]["evidence"] == id
-    }));
+    assert!(!fixture.root().join("artifacts/evidence").exists());
 }
 
 #[test]
@@ -444,7 +431,12 @@ fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
             .unwrap(),
         0,
     );
-    assert_eq!(result.status, TerminationReason::Optimal);
+    assert_eq!(result.status, TerminationReason::TimeLimit);
+    assert_eq!(
+        result.dual_bound.map(|bound| bound.get()),
+        Some(4.0),
+        "{result:?}"
+    );
     assert_eq!(result.statistics.conflicts, 1);
     assert_eq!(result.statistics.revoked_claims, 1);
     assert!(fs::read_to_string(trace).unwrap().contains("turn/steer"));
@@ -789,56 +781,27 @@ fn observer_skips_silent_turns_without_falling_back_to_controller_summary() {
 }
 
 #[test]
-fn text_output_identifies_agent_completion_without_a_closed_gap() {
+fn no_goal_cannot_terminate_a_live_worker() {
     let f = Fixture::new();
-    let output = f
-        .solve("limit", 12., true, "text")
-        .env("RIFT_TEST_CODEX_SCENARIO", "finish")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        text.contains("agent_reported | rift proof finish | gap unknown"),
-        "{text}"
+    let result = checked(
+        f.solve("limit", 8., true, "json")
+            .env("RIFT_TEST_CODEX_SCENARIO", "no_goal")
+            .output()
+            .unwrap(),
+        0,
     );
-    assert!(text.trim_end().ends_with("/result.json"));
+    assert!(
+        f.root()
+            .join("adaptive/workspace/no-goal-rejected")
+            .is_file()
+    );
+    assert_eq!(result.status, TerminationReason::TimeLimit);
+    assert_eq!(result.proof_finished_ms, None);
+    assert_eq!(result.proof.status, rift_core::proof::ProofStatus::Idle);
 }
 
 #[test]
-fn single_finish_stops_a_live_worker_even_without_math_or_a_passing_binding() {
-    use rift_core::{bounds::Gap, claim::TrustLevel};
-    for scenario in ["finish", "binding_finish"] {
-        let f = Fixture::new();
-        let result = checked(
-            f.solve("limit", 12., true, "json")
-                .env("RIFT_TEST_CODEX_SCENARIO", scenario)
-                .output()
-                .unwrap(),
-            0,
-        );
-        assert_eq!(result.status, TerminationReason::Optimal);
-        assert_eq!(
-            result.proof_finished_ms,
-            Some(result.termination.elapsed_ms)
-        );
-        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
-        assert!(result.primal_bound.is_none() && result.dual_bound.is_none());
-        assert_eq!(result.gap, Gap::Unknown);
-        assert_eq!(result.binding.is_some(), scenario == "binding_finish");
-        assert!(result.elapsed_seconds < 8.);
-        let root = f.root();
-        let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
-        assert_eq!(events.matches("\"type\":\"proof_finished\"").count(), 1);
-        assert!(root.join("adaptive/adaptive.md").is_file());
-        assert!(root.join("adaptive/transcript.jsonl").is_file());
-        assert!(!root.join("proof").exists());
-        assert!(!root.join("adaptive/workspace/peer").exists());
-    }
-}
-
-#[test]
-fn proof_finish_preserves_twenty_percent_gap_with_or_without_observer() {
+fn unfinished_run_preserves_twenty_percent_gap_with_or_without_observer() {
     use rift_core::{claim::TrustLevel, event::Lane};
     for observe in [true, false] {
         let f = Fixture::new();
@@ -850,24 +813,25 @@ fn proof_finish_preserves_twenty_percent_gap_with_or_without_observer() {
         let mut command = f.rift();
         command
             .arg(&f.model)
-            .args(["--no-tui", "--format", "json", "--time-limit", "10"]);
+            .args(["--no-tui", "--format", "json", "--time-limit", "8"]);
         if !observe {
             command.arg("--no-observer");
         }
         let result = checked(
             command
                 .env("RIFT_TEST_SCENARIO", "incumbent_hold")
-                .env("RIFT_TEST_CODEX_SCENARIO", "gap_finish")
+                .env("RIFT_TEST_CODEX_SCENARIO", "open_gap")
                 .output()
                 .unwrap(),
             0,
         );
-        assert_eq!(result.status, TerminationReason::Optimal);
-        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
-        assert_eq!(
-            result.termination.detail.as_deref(),
-            Some("rift proof finish")
+        assert_eq!(result.status, TerminationReason::TimeLimit);
+        assert!(
+            f.root()
+                .join("adaptive/workspace/no-goal-rejected")
+                .is_file()
         );
+        assert!(result.proof_finished_ms.is_none());
         assert_eq!(result.primal_bound.unwrap().get(), 4.0);
         assert_eq!(result.dual_bound.unwrap().get(), 3.2);
         assert!((result.relative_gap.unwrap().get() - 0.2).abs() < 1e-12);
@@ -880,6 +844,53 @@ fn proof_finish_preserves_twenty_percent_gap_with_or_without_observer() {
         assert_eq!(manifest["observer"].is_object(), observe);
         assert!(manifest.get("proof").is_none());
     }
+}
+
+#[test]
+#[ignore = "requires RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES"]
+fn real_lean_replay_rejects_then_accepts_via_steering_without_a_binding() {
+    use rift_core::{claim::TrustLevel, proof::ProofStatus};
+    let f = Fixture::new();
+    fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
+    let result = checked(
+        f.solve("limit", 160., true, "json")
+            .env(
+                "RIFT_LEAN_PREFIX",
+                std::env::var_os("RIFT_LEAN_PREFIX").unwrap(),
+            )
+            .args(["--relative-gap", "0.01"])
+            .env("RIFT_TEST_CODEX_SCENARIO", "replay_real")
+            .output()
+            .unwrap(),
+        0,
+    );
+    let root = f.root();
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let transcript = fs::read_to_string(root.join("adaptive/stderr.log")).unwrap_or_default();
+    assert_eq!(
+        result.status,
+        TerminationReason::Optimal,
+        "{events}\n{transcript}"
+    );
+    assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
+    assert!(result.binding.is_none());
+    assert_eq!(result.proof.status, ProofStatus::Verified);
+    assert_eq!(result.proof.attempts, 2);
+    assert_eq!(result.dual_bound.unwrap().get(), 2.97);
+    assert_eq!(result.adaptive.dual_bound.unwrap().get(), 3.);
+    assert_eq!(result.relative_gap.unwrap().get(), 0.01);
+    assert!(result.proof_finished_ms.is_some());
+    assert!(events.contains("forbidden_axiom"));
+    let path = root.join(format!(
+        "artifacts/proofs/{}.bin",
+        result.proof.snapshot.unwrap()
+    ));
+    assert!(path.metadata().unwrap().permissions().readonly());
+    assert_eq!(
+        rift_core::ArtifactId::of(&fs::read(path).unwrap()),
+        result.proof.snapshot.unwrap()
+    );
+    eprintln!("Replay result {:?}", result.proof);
 }
 
 #[test]
@@ -907,7 +918,7 @@ fn real_lean_binding_rebuilds_a_frozen_source_snapshot_and_retries() {
         TerminationReason::Optimal,
         "{events}\n{transcript}"
     );
-    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
     let binding = result.binding.unwrap();
     assert_eq!(binding.status, BindingStatus::Passed);
     assert_eq!(binding.revision, 2);
@@ -961,7 +972,11 @@ fn highs_receives_only_improving_checked_artifacts_unless_disabled() {
             .unwrap();
         }
         let solved = checked(command.output().unwrap(), 0);
-        assert!(solved.proof_finished_ms.is_some(), "{mode}");
+        assert_eq!(
+            solved.termination.trust,
+            Some(rift_core::claim::TrustLevel::SolverReported),
+            "{mode}"
+        );
         assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
         assert_eq!(solved.baseline.primal_bound.unwrap().get(), 8.0);
         let root = f.root();

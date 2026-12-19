@@ -6,6 +6,7 @@ use rift_core::{
     controller::{Controller, Effect, FeedbackKind},
     event::{BindingStatus, Event, EventEnvelope, Lane, LaneExit, LaneExitKind, ModelBinding},
     miplib::{SolutionQuality, VerificationResult, VerifiedSolution},
+    proof::{ProofStatus, ReplayOutcome},
     state::{ControllerConfig, SessionPhase, TerminationReason},
 };
 
@@ -24,18 +25,16 @@ fn number(value: f64) -> Finite {
 fn solved_bound(value: f64) -> Claim {
     Claim::DualBound {
         value: number(value),
-        evidence: None,
     }
 }
 
-fn evidence() -> ArtifactId {
-    ArtifactId::of(b"test evidence")
+fn artifact() -> ArtifactId {
+    ArtifactId::of(b"test archive")
 }
 
 fn agent_bound(value: f64) -> Claim {
     Claim::DualBound {
         value: number(value),
-        evidence: Some(evidence()),
     }
 }
 
@@ -124,6 +123,27 @@ impl Run {
         });
     }
 
+    fn submission(&mut self) -> Event {
+        let goal_id = self.controller.snapshot().proof.id().unwrap();
+        if self.controller.snapshot().proof.status == ProofStatus::Preparing {
+            self.event(Event::ProofGoalReady {
+                goal_id,
+                preload_ms: 7,
+                goal_ms: 2,
+            });
+        }
+        let snapshot = artifact();
+        self.event(Event::ProofSubmitted { goal_id, snapshot });
+        let proof = &self.controller.snapshot().proof;
+        assert_eq!(proof.status, ProofStatus::Replaying);
+        Event::ReplayCompleted {
+            goal_id,
+            attempt: proof.attempts,
+            snapshot,
+            outcome: ReplayOutcome::default(),
+        }
+    }
+
     fn finish(&mut self, reason: TerminationReason) {
         let effects = if self.controller.snapshot().phase == SessionPhase::Finalizing {
             self.journal.last().unwrap().1.clone()
@@ -139,7 +159,9 @@ impl Run {
                     .reason,
                 reason
             );
-            self.event(Event::ProofFinished)
+            let event = self.submission();
+            self.event(event);
+            self.event(Event::CommitDecision)
         };
         assert!(effects.iter().any(|effect| matches!(
             effect, Effect::BeginFinalization { termination } if termination.reason == reason
@@ -180,7 +202,7 @@ fn gap_handles_unknown_zero_and_opposite_signs() {
 fn either_lane_can_complete_first_with_correct_provenance() {
     for (lane, trust) in [
         (Lane::Baseline, TrustLevel::SolverReported),
-        (Lane::Adaptive, TrustLevel::AgentReported),
+        (Lane::Adaptive, TrustLevel::LeanReplayed),
     ] {
         let mut run = Run::min();
         let primal = run.primal(lane, 8.0);
@@ -188,7 +210,6 @@ fn either_lane_can_complete_first_with_correct_provenance() {
             Lane::Baseline => Claim::Optimal {
                 solution: primal,
                 bound: number(8.0),
-                evidence: None,
             },
             Lane::Adaptive => agent_bound(8.0),
         };
@@ -217,7 +238,7 @@ fn combines_claims_in_both_directions() {
     run.finish(TerminationReason::Optimal);
     assert_eq!(
         run.controller.result().unwrap().termination.trust,
-        Some(TrustLevel::AgentReported)
+        Some(TrustLevel::LeanReplayed)
     );
 }
 
@@ -236,7 +257,7 @@ fn maximization_at_the_gap_tolerance_is_optimal_and_preserves_the_gap() {
     assert_eq!(result.primal_bound, Some(number(100.0)));
     assert_eq!(result.dual_bound, Some(number(102.0)));
     assert_eq!(result.relative_gap, Some(number(0.02)));
-    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
     assert_eq!(result.termination.supporting_claims, [primal, dual]);
     let json = serde_json::to_value(result).unwrap();
     assert_eq!(json["status"], "optimal");
@@ -250,7 +271,6 @@ fn baseline_optimal_claims_use_the_configured_gap_tolerance() {
     let optimal = |bound| Claim::Optimal {
         solution,
         bound: number(bound),
-        evidence: None,
     };
     let wide = run.claim(Lane::Baseline, optimal(97.99));
     assert_eq!(
@@ -267,26 +287,21 @@ fn baseline_optimal_claims_use_the_configured_gap_tolerance() {
 }
 
 #[test]
-fn adaptive_mathematical_claims_require_evidence_and_leave_optimality_to_the_controller() {
+fn only_the_controller_can_conclude_adaptive_optimality() {
     let mut run = Run::min();
     let solution = run.primal(Lane::Adaptive, 8.0);
-    for claim in [
-        solved_bound(8.0),
-        Claim::Infeasible { evidence: None },
-        Claim::Unbounded { evidence: None },
+    let id = run.claim(
+        Lane::Adaptive,
         Claim::Optimal {
             solution,
             bound: number(8.0),
-            evidence: Some(evidence()),
         },
-    ] {
-        let id = run.claim(Lane::Adaptive, claim);
-        assert_eq!(
-            run.controller.claim(id).unwrap().disposition,
-            ClaimDisposition::Rejected
-        );
-        assert!(run.controller.snapshot().provisional.is_none());
-    }
+    );
+    assert_eq!(
+        run.controller.claim(id).unwrap().disposition,
+        ClaimDisposition::Rejected
+    );
+    assert!(run.controller.snapshot().provisional.is_none());
     run.claim(Lane::Adaptive, agent_bound(8.0));
     run.finish(TerminationReason::Optimal);
 }
@@ -294,26 +309,19 @@ fn adaptive_mathematical_claims_require_evidence_and_leave_optimality_to_the_con
 #[test]
 fn an_agent_report_can_support_unbounded_termination() {
     let mut run = Run::min();
-    let claim = run.claim(
-        Lane::Adaptive,
-        Claim::Unbounded {
-            evidence: Some(evidence()),
-        },
-    );
+    let claim = run.claim(Lane::Adaptive, Claim::Unbounded);
     run.finish(TerminationReason::Unbounded);
     let termination = run.controller.result().unwrap().termination;
-    assert_eq!(termination.trust, Some(TrustLevel::AgentReported));
+    assert_eq!(termination.trust, Some(TrustLevel::LeanReplayed));
     assert_eq!(termination.supporting_claims, [claim]);
 }
 
 #[test]
 fn baseline_claims_refute_agent_unboundedness_in_either_arrival_order() {
-    for baseline in [solved_bound(8.0), Claim::Infeasible { evidence: None }] {
+    for baseline in [solved_bound(8.0), Claim::Infeasible] {
         for baseline_first in [true, false] {
             let mut run = Run::min();
-            let unbounded = Claim::Unbounded {
-                evidence: Some(evidence()),
-            };
+            let unbounded = Claim::Unbounded;
             let (agent_id, baseline_id) = if baseline_first {
                 let id = run.claim(Lane::Baseline, baseline.clone());
                 (run.claim(Lane::Adaptive, unbounded), id)
@@ -323,7 +331,7 @@ fn baseline_claims_refute_agent_unboundedness_in_either_arrival_order() {
             };
             assert_eq!(
                 run.controller.claim(agent_id).unwrap().disposition,
-                if baseline_first && matches!(baseline, Claim::Infeasible { .. }) {
+                if baseline_first && matches!(baseline, Claim::Infeasible) {
                     ClaimDisposition::Rejected
                 } else {
                     ClaimDisposition::Revoked
@@ -383,12 +391,7 @@ fn conflicting_agent_bounds_are_revoked_and_verified_solutions_remain() {
 fn pending_solution_can_refute_infeasible_before_commit() {
     let mut run = Run::min();
     let (_, verification) = run.pending_primal(Lane::Baseline, 100.0);
-    let infeasible = run.claim(
-        Lane::Adaptive,
-        Claim::Infeasible {
-            evidence: Some(evidence()),
-        },
-    );
+    let infeasible = run.claim(Lane::Adaptive, Claim::Infeasible);
     assert_eq!(
         run.controller
             .snapshot()
@@ -418,7 +421,6 @@ fn pending_optimal_only_becomes_accepted_after_its_solution() {
         Claim::Optimal {
             solution,
             bound: number(7.0),
-            evidence: None,
         },
     );
     assert_eq!(
@@ -457,7 +459,7 @@ fn better_queued_solution_refutes_the_bound_underlying_adaptive_optimality() {
 
 #[test]
 fn conflicts_with_verified_solutions_are_explicit_even_for_baseline() {
-    for contradiction in [solved_bound(101.0), Claim::Infeasible { evidence: None }] {
+    for contradiction in [solved_bound(101.0), Claim::Infeasible] {
         let mut run = Run::min();
         let solution = run.primal(Lane::Adaptive, 100.0);
         let conflict = run.claim(Lane::Baseline, contradiction);
@@ -515,7 +517,6 @@ fn baseline_channel_cannot_use_adaptive_solution_or_be_retracted_by_agent() {
         Claim::Optimal {
             solution: primal,
             bound: number(100.0),
-            evidence: None,
         },
     );
     let dual = run.claim(Lane::Baseline, solved_bound(80.0));
@@ -541,12 +542,7 @@ fn crash_of_one_lane_allows_the_other_to_solve_or_both_to_exhaust() {
         let mut run = Run::min();
         run.exit(loser, LaneExitKind::Failed);
         assert!(!run.controller.can_commit());
-        run.claim(
-            winner,
-            Claim::Infeasible {
-                evidence: (winner == Lane::Adaptive).then(evidence),
-            },
-        );
+        run.claim(winner, Claim::Infeasible);
         run.finish(TerminationReason::Infeasible);
     }
     let mut run = Run::min();
@@ -562,12 +558,7 @@ fn deadline_discards_unfinished_verifications_and_late_claims() {
     run.claim(Lane::Baseline, solved_bound(100.0));
     run.elapsed = run.config.time_limit_ms;
     run.event(verification);
-    let late = run.claim(
-        Lane::Adaptive,
-        Claim::Infeasible {
-            evidence: Some(evidence()),
-        },
-    );
+    let late = run.claim(Lane::Adaptive, Claim::Infeasible);
     for id in [primal, late] {
         assert_eq!(
             run.controller.claim(id).unwrap().disposition,
@@ -612,8 +603,8 @@ proptest! {
             let lane = if baseline { Lane::Baseline } else { Lane::Adaptive };
             match kind {
                 0 => { run.primal(lane, f64::from(value)); }
-                1 | 2 => { run.claim(lane, Claim::DualBound { value: number(f64::from(value)), evidence: (lane == Lane::Adaptive).then(evidence) }); }
-                3 => { run.claim(lane, Claim::Infeasible { evidence: (lane == Lane::Adaptive).then(evidence) }); }
+                1 | 2 => { run.claim(lane, Claim::DualBound { value: number(f64::from(value)) }); }
+                3 => { run.claim(lane, Claim::Infeasible); }
                 4 => {
                     let target = run.controller.claims().filter(|c| c.source == Lane::Adaptive)
                         .map(|c| c.id).last();
@@ -623,7 +614,7 @@ proptest! {
                 }
                 5 => {
                     let (id, verification) = run.pending_primal(lane, f64::from(value));
-                    run.claim(lane, Claim::Optimal { solution: id, bound: number(f64::from(value)), evidence: None });
+                    run.claim(lane, Claim::Optimal { solution: id, bound: number(f64::from(value)) });
                     run.event(verification);
                 }
                 6 if run.controller.can_commit() => {
@@ -672,33 +663,167 @@ proptest! {
 }
 
 #[test]
-fn proof_finish_is_immediate_idempotent_and_does_not_invent_bounds() {
-    for submitted in [false, true] {
-        let mut run = Run::min();
-        if submitted {
-            run.primal(Lane::Baseline, 100.0);
-            run.claim(Lane::Adaptive, agent_bound(80.0));
-        }
-        let before = run.controller.snapshot().effective;
-        let time = run.elapsed;
-        let effects = run.event(Event::ProofFinished);
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::BeginFinalization { .. }))
-        );
-        assert!(
-            !run.event(Event::ProofFinished)
-                .iter()
-                .any(|e| matches!(e, Effect::BeginFinalization { .. }))
-        );
-        assert_eq!(run.controller.snapshot().effective, before);
+fn no_submission_without_a_goal() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, agent_bound(80.0));
+    assert!(run.controller.snapshot().proof.goal.is_none());
+    run.primal(Lane::Baseline, 100.0);
+    run.event(Event::ProofSubmitted {
+        goal_id: 1,
+        snapshot: artifact(),
+    });
+    run.event(Event::CommitDecision);
+    assert_eq!(run.controller.snapshot().proof.status, ProofStatus::Idle);
+    assert!(!run.controller.can_commit());
+    assert!(run.controller.result().is_none());
+}
+
+#[test]
+fn exact_goals_certify_only_the_threshold_in_original_units() {
+    use ObjectiveSense::*;
+    for (sense, p, d, target) in [
+        (Minimize, 100.0, 99.99, "9999/100"),
+        (Minimize, -100.0, -100.01, "-10001/100"),
+        (Maximize, 100.0, 100.01, "-10001/100"),
+        (Maximize, -100.0, -99.99, "9999/100"),
+        (Maximize, 0.0, 0.0, "0"),
+        (Minimize, 0.0, 0.0, "0"),
+    ] {
+        let mut run = Run::new(sense, 0.0001);
+        run.primal(Lane::Baseline, p);
+        run.claim(Lane::Adaptive, agent_bound(d - sense.normalize(0.000001)));
+        assert!(run.controller.snapshot().proof.goal.is_none());
+        run.claim(Lane::Adaptive, agent_bound(d));
+        let goal = run.controller.snapshot().proof.goal.clone().unwrap();
+        assert_eq!(goal.target.as_deref(), Some(target));
+        let reported = run.claim(Lane::Adaptive, agent_bound(p));
+        assert_eq!(run.controller.snapshot().proof.id(), Some(goal.goal_id));
+        assert!(!run.controller.can_commit());
+        run.finish(TerminationReason::Optimal);
         let result = run.controller.result().unwrap();
-        assert_eq!(result.proof_finished_ms, Some(time));
-        assert_eq!(result.status, TerminationReason::Optimal);
-        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
-        assert!(result.termination.supporting_claims.is_empty());
-        assert_eq!(result.relative_gap, submitted.then(|| number(0.2)));
+        assert_eq!(result.dual_bound, Some(number(d)));
+        assert_eq!(result.dual_trust, Some(TrustLevel::LeanReplayed));
+        assert_eq!(
+            result.relative_gap,
+            Some(number(if p == 0.0 { 0.0 } else { 0.0001 }))
+        );
+        assert_eq!(result.adaptive.dual_bound, Some(number(p)));
+        assert_eq!(
+            run.controller.claim(reported).unwrap().trust,
+            TrustLevel::AgentReported
+        );
+        assert_eq!(result.proof.status, ProofStatus::Verified);
+        assert!(result.proof_finished_ms.is_some());
+    }
+}
+
+#[test]
+fn failed_replay_allows_retry_but_ignores_late_results() {
+    let mut run = Run::min();
+    let claim = run.claim(Lane::Adaptive, Claim::Infeasible);
+    let mut reply = run.submission();
+    let stale = reply.clone();
+    if let Event::ReplayCompleted { outcome, .. } = &mut reply {
+        outcome.error = Some("forbidden_axiom: sorryAx".into());
+    }
+    let effects = run.event(reply);
+    assert!(effects.iter().any(|e| matches!(e, Effect::NotifyAdaptive { feedback } if feedback.kind == FeedbackKind::ProofRejected)));
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Rejected
+    );
+    assert_eq!(
+        run.controller.claim(claim).unwrap().disposition,
+        ClaimDisposition::Accepted
+    );
+    assert!(run.controller.snapshot().proof_finished_ms.is_none());
+    let success = run.submission();
+    run.event(stale);
+    let mut wrong = success.clone();
+    if let Event::ReplayCompleted { snapshot, .. } = &mut wrong {
+        *snapshot = ArtifactId::of(b"another");
+    }
+    run.event(wrong);
+    assert!(!run.controller.can_commit());
+    run.event(success);
+    run.finish(TerminationReason::Infeasible);
+    assert_eq!(run.controller.snapshot().proof.attempts, 2);
+}
+
+#[test]
+fn retraction_conflict_and_changed_threshold_invalidate_replay() {
+    let mut run = Run::new(ObjectiveSense::Minimize, 0.02);
+    run.primal(Lane::Baseline, 100.0);
+    let claim = run.claim(Lane::Adaptive, agent_bound(98.0));
+    let late = run.submission();
+    let old = run.controller.snapshot().proof.id();
+    run.primal(Lane::Adaptive, 99.0);
+    assert_ne!(old, run.controller.snapshot().proof.id());
+    run.event(late);
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Preparing
+    );
+    let late = run.submission();
+    run.claim(Lane::Adaptive, Claim::Retract { claim_id: claim });
+    run.claim(Lane::Adaptive, agent_bound(98.0));
+    run.event(late);
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Preparing
+    );
+    let verified = run.submission();
+    let (_, pending) = run.pending_primal(Lane::Adaptive, 90.0);
+    run.event(verified);
+    assert!(!run.controller.can_commit());
+    run.event(pending);
+    assert!(run.controller.snapshot().proof.id().is_none());
+    assert!(!run.controller.can_review());
+}
+
+#[test]
+fn replay_does_not_hold_up_baseline_or_override_stops() {
+    for reason in [
+        TerminationReason::Optimal,
+        TerminationReason::Unbounded,
+        TerminationReason::Infeasible,
+        TerminationReason::Cancelled,
+        TerminationReason::TimeLimit,
+    ] {
+        let mut run = Run::min();
+        let claim = match reason {
+            TerminationReason::Optimal => {
+                run.primal(Lane::Adaptive, 3.0);
+                agent_bound(3.0)
+            }
+            TerminationReason::Unbounded => Claim::Unbounded,
+            _ => Claim::Infeasible,
+        };
+        run.claim(Lane::Adaptive, claim.clone());
+        let late = run.submission();
+        match reason {
+            TerminationReason::Cancelled => {
+                run.event(Event::CancellationRequested);
+            }
+            TerminationReason::TimeLimit => {
+                run.elapsed = run.config.time_limit_ms;
+            }
+            _ => {
+                run.claim(Lane::Baseline, claim);
+                assert_eq!(
+                    run.controller.result().unwrap().termination.trust,
+                    Some(TrustLevel::SolverReported)
+                );
+            }
+        }
+        run.event(late);
+        if run.controller.result().is_none() {
+            run.finish(reason);
+        }
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.status, reason);
+        assert_eq!(result.proof.status, ProofStatus::Interrupted);
+        assert!(result.proof_finished_ms.is_none());
     }
 }
 
@@ -717,21 +842,18 @@ fn only_baselines_own_dual_can_close_the_run_before_finish() {
         assert_eq!(result.proof_finished_ms, None);
         assert_eq!(result.termination.trust, Some(TrustLevel::SolverReported));
         assert_eq!(result.termination.supporting_claims, [primal, dual]);
-        assert_eq!(result.dual_source, Some(Lane::Adaptive));
+        assert_eq!(result.dual_source, Some(Lane::Baseline));
+        assert_eq!(result.dual_trust, Some(TrustLevel::SolverReported));
+        assert_eq!(result.adaptive.dual_bound, Some(number(100.0)));
+        assert_eq!(result.relative_gap, Some(number(0.01)));
     }
 }
 
 #[test]
 fn baseline_conclusion_cancels_pending_checks() {
     for (claim, reason) in [
-        (
-            Claim::Infeasible { evidence: None },
-            TerminationReason::Infeasible,
-        ),
-        (
-            Claim::Unbounded { evidence: None },
-            TerminationReason::Unbounded,
-        ),
+        (Claim::Infeasible, TerminationReason::Infeasible),
+        (Claim::Unbounded, TerminationReason::Unbounded),
     ] {
         let mut run = Run::min();
         let (pending, verified) = run.pending_primal(Lane::Adaptive, 2.0);
@@ -748,7 +870,7 @@ fn baseline_conclusion_cancels_pending_checks() {
 }
 
 #[test]
-fn latest_binding_wins_and_never_blocks_or_upgrades_finish() {
+fn latest_binding_wins_and_never_affects_replay() {
     for status in [
         BindingStatus::Checking,
         BindingStatus::Failed,
@@ -762,7 +884,7 @@ fn latest_binding_wins_and_never_blocks_or_upgrades_finish() {
                 module: "BaseModel".into(),
                 declaration: "base".into(),
                 detail: "details".into(),
-                snapshot: evidence(),
+                snapshot: artifact(),
             },
         };
         run.event(update(2, BindingStatus::Checking));
@@ -777,9 +899,10 @@ fn latest_binding_wins_and_never_blocks_or_upgrades_finish() {
         );
         run.event(update(2, status));
         run.event(update(1, BindingStatus::Passed));
-        run.event(Event::ProofFinished);
+        run.claim(Lane::Adaptive, Claim::Infeasible);
+        run.finish(TerminationReason::Infeasible);
         let result = run.controller.result().unwrap();
-        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+        assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
         let binding = result.binding.unwrap();
         assert_eq!(binding.revision, 2);
         assert_eq!(

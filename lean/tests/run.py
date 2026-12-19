@@ -11,6 +11,8 @@ import sys
 import tempfile
 from fractions import Fraction
 
+from replay import check_replay
+
 HERE = Path(__file__).resolve().parent
 LIBRARY = HERE.parent
 API = LIBRARY / "agent"
@@ -73,11 +75,13 @@ def check_quickstart(work, env, lean):
         (folder / name).write_bytes((API / name).read_bytes())
     run([lean, "-o", "BaseModel.olean", "BaseModel.lean"], folder, env)
     proof = run([lean, "Proof.lean"], folder, env)
-    assert "sorryAx" not in proof and "fromSolver (h : IsLowerBound baseModel.denote 3)" in proof
+    assert "sorryAx" not in proof and "depends on axioms" in proof
     guide = (API / "README.md").read_text()
     snippets = re.findall(r"^```lean\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
     assert snippets, "missing Lean examples in the Adaptive quick reference"
     for i, snippet in enumerate(snippets):
+        if "import RIFTGoal." in snippet:
+            continue  # compiled against a host goal by check_replay
         source = folder / f"Example{i}.lean"
         source.write_text(snippet)
         example = run([lean, source.name], folder, env)
@@ -258,6 +262,7 @@ def main():
         check_comparator(work, exact)
         compile_examples(work, env, lean)
         check_quickstart(work, env, lean)
+        check_replay(work, env, lean, run)
         check_solutions(work, env, lean, checker)
         if not args.no_bind:
             check_bindings(work, env, exact)

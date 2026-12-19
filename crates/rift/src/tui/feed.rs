@@ -249,13 +249,27 @@ impl Timeline {
                     None,
                 ));
             }
-            "proof_finished" => out.push(entry(
-                Who::Adaptive,
-                Mark::Status,
-                Severity::Info,
-                self.t("Proof finish received", "已收到证明完成信号").into(),
-                None,
-            )),
+            "proof_goal_ready" | "proof_submitted" | "replay_completed" | "proof_goal_failed" => {
+                let (severity, label) = match event["type"].as_str() {
+                    Some("proof_goal_ready") => {
+                        (Severity::Info, self.t("Proof goal ready", "证明目标就绪"))
+                    }
+                    Some("proof_submitted") => {
+                        (Severity::Info, self.t("Proof submitted", "已提交证明"))
+                    }
+                    Some("replay_completed") if event["outcome"]["error"].is_null() => {
+                        (Severity::Info, self.t("Replay completed", "重放结束"))
+                    }
+                    _ => (Severity::Warn, self.t("Proof check failed", "证明验收失败")),
+                };
+                out.push(entry(
+                    Who::Adaptive,
+                    Mark::Status,
+                    severity,
+                    format!("{label} G{}", event["goal_id"]),
+                    None,
+                ));
+            }
             "claim_received" => {
                 let claim = &event["claim"];
                 let (kind, text) = match claim["type"].as_str().unwrap_or_default() {
@@ -644,7 +658,7 @@ mod tests {
         let entries = timeline(&[
             r#"{"id":1,"elapsed_ms":0,"type":"session_started"}"#,
             r#"{"id":2,"elapsed_ms":20,"type":"resource_sample","usage":{}}"#,
-            r#"{"id":3,"elapsed_ms":25,"type":"claim_received","lane":"baseline","claim":{"type":"dual_bound","value":4.0,"evidence":null},"effects":[{"type":"claim_changed","claim_id":3,"disposition":"accepted","verification_error":null}]}"#,
+            r#"{"id":3,"elapsed_ms":25,"type":"claim_received","lane":"baseline","claim":{"type":"dual_bound","value":4.0},"effects":[{"type":"claim_changed","claim_id":3,"disposition":"accepted","verification_error":null}]}"#,
             r#"{"id":4,"elapsed_ms":29,"type":"claim_received","lane":"adaptive","claim":{"type":"primal_solution","solution":"ab"},"effects":[{"type":"verify_solution","claim_id":4,"solution":"ab"}]}"#,
             r#"{"id":5,"elapsed_ms":33,"type":"solution_verified","claim_id":4,"submitted_artifact":"ab","result":{"status":"accepted","solution":{"objective":4.5}}}"#,
             r#"{"id":6,"elapsed_ms":40,"type":"claim_received","lane":"adaptive","claim":{"type":"primal_solution","solution":"cd"},"effects":[]}"#,

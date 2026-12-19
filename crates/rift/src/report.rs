@@ -27,30 +27,14 @@ pub async fn submit(command: Report) -> Result<bool> {
                 Some((file, solution_bytes)),
             )
         }
-        Report::Bound { value, evidence } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::DualBound {
-                    value: value.try_into()?,
-                    evidence_bytes,
-                },
-                Some((file, evidence_bytes)),
-            )
-        }
-        Report::Infeasible { evidence } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::Infeasible { evidence_bytes },
-                Some((file, evidence_bytes)),
-            )
-        }
-        Report::Unbounded { evidence } => {
-            let (file, evidence_bytes) = open(&evidence).await?;
-            (
-                ReportOperation::Unbounded { evidence_bytes },
-                Some((file, evidence_bytes)),
-            )
-        }
+        Report::Bound { value } => (
+            ReportOperation::DualBound {
+                value: value.try_into()?,
+            },
+            None,
+        ),
+        Report::Infeasible => (ReportOperation::Infeasible, None),
+        Report::Unbounded => (ReportOperation::Unbounded, None),
         Report::Retract { claim_id } => (ReportOperation::Retract { claim_id }, None),
     };
     send(operation, artifact).await
@@ -75,9 +59,27 @@ fn require_adaptive() -> Result<()> {
     Ok(())
 }
 
-pub async fn finish() -> Result<u8> {
+pub async fn finish(olean: PathBuf) -> Result<u8> {
     require_adaptive()?;
-    Ok(u8::from(!send(ReportOperation::ProofFinish, None).await?))
+    let status: AdaptiveStatus = exchange(&request(ReportOperation::Status)?, None).await?;
+    let goal_id = status
+        .proof
+        .id()
+        .context("no_active_goal: check rift status --json")?;
+    ensure!(
+        status.proof.accepts(),
+        "proof not ready: {:?} {}",
+        status.proof.status,
+        status.proof.last_error.as_deref().unwrap_or("")
+    );
+    let (file, archive_bytes) = crate::proof::archive::snapshot(&olean)?;
+    let op = ReportOperation::ProofFinish {
+        goal_id,
+        archive_bytes,
+    };
+    Ok(u8::from(
+        !send(op, Some((File::from_std(file), archive_bytes))).await?,
+    ))
 }
 
 pub async fn bind(module: String, declaration: String) -> Result<u8> {
@@ -178,6 +180,7 @@ pub async fn status(json: bool) -> Result<()> {
                 .dual
                 .map_or("—".into(), |d| d.value.get().to_string()),
         );
+        println!("proof {}", serde_json::to_string(&status.proof)?);
         if let Some(binding) = status.binding {
             println!(
                 "binding #{} {:?} | {} | {} | {}",

@@ -7,7 +7,7 @@
     "schema_version", "session_id", "model_id", "status", "termination", "elapsed_seconds",
     "cleanup_seconds", "objective_sense", "primal_bound", "dual_bound", "relative_gap", "gap",
     "primal_source", "dual_source", "primal_trust", "dual_trust",
-    "solution_artifact", "solution_hash", "baseline", "adaptive", "proof_finished_ms", "binding", "statistics"
+    "solution_artifact", "solution_hash", "baseline", "adaptive", "proof", "proof_finished_ms", "binding", "statistics"
   ],
   "properties": {
     "schema_version": { "const": 3 },
@@ -49,6 +49,42 @@
     "solution_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
     "baseline": { "$ref": "#/$defs/lane" },
     "adaptive": { "$ref": "#/$defs/lane" },
+    "proof": {
+      "type": "object",
+      "required": ["status", "attempts", "snapshot", "last_error", "preload_ms", "goal_ms", "replay", "native_decide_recomputed"],
+      "properties": {
+        "status": { "enum": ["idle", "preparing", "awaiting_proof", "replaying", "rejected", "verified", "interrupted"] },
+        "goal_id": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+        "module": { "type": "string", "pattern": "^RIFTGoal[.]G[1-9][0-9]*$" },
+        "theorem": { "const": "solution" },
+        "kind": { "enum": ["lower_bound", "infeasible", "unbounded"] },
+        "target": { "type": ["string", "null"], "pattern": "^-?[0-9]+(/[1-9][0-9]*)?$" },
+        "dual": { "type": ["number", "null"] },
+        "attempts": { "$ref": "#/$defs/unsigned" },
+        "snapshot": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
+        "last_error": { "type": ["string", "null"] },
+        "preload_ms": { "$ref": "#/$defs/optionalTime" },
+        "goal_ms": { "$ref": "#/$defs/optionalTime" },
+        "native_decide_recomputed": { "const": false },
+        "replay": {
+          "type": ["object", "null"],
+          "required": ["error", "read_ms", "kernel_ms", "audit_ms", "total_ms", "declarations", "dependencies", "native_axiom_count", "native_axioms"],
+          "properties": {
+            "error": { "type": ["string", "null"] },
+            "read_ms": { "$ref": "#/$defs/unsigned" },
+            "kernel_ms": { "$ref": "#/$defs/unsigned" },
+            "audit_ms": { "$ref": "#/$defs/unsigned" },
+            "total_ms": { "$ref": "#/$defs/unsigned" },
+            "declarations": { "$ref": "#/$defs/unsigned" },
+            "dependencies": { "type": "array", "items": { "type": "string" } },
+            "native_axiom_count": { "$ref": "#/$defs/unsigned" },
+            "native_axioms": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      "if": { "properties": { "status": { "const": "idle" } } },
+      "else": { "required": ["goal_id", "module", "theorem", "kind", "target", "dual"] }
+    },
     "proof_finished_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
     "binding": {
       "type": ["object", "null"],
@@ -69,10 +105,11 @@
     }
   },
   "$defs": {
+    "optionalTime": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
     "unsigned": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
     "hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
     "source": { "enum": ["adaptive", "baseline", null] },
-    "trust": { "enum": ["miplib_verified", "solver_reported", "agent_reported", null] },
+    "trust": { "enum": ["miplib_verified", "solver_reported", "agent_reported", "lean_replayed", null] },
     "status": { "enum": ["optimal", "infeasible", "unbounded", "time_limit", "resource_limit", "inconsistent", "cancelled", "exhausted", "error"] },
     "lane": {
       "type": "object",

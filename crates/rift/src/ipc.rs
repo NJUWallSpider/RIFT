@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
-    ArtifactId, ModelId,
+    ModelId,
     claim::{Claim, ClaimDisposition},
     event::{BindingStatus, Event, Lane, ModelBinding},
     protocol::{
@@ -35,13 +35,14 @@ pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Clone)]
-struct BindingQueue {
+struct SubmissionQueue {
     next: Arc<AtomicU64>,
+    proof: Arc<tokio::sync::Mutex<()>>,
     sender: mpsc::Sender<ModelBinding>,
 }
 
 pub struct ReportSocket {
-    bindings: BindingQueue,
+    bindings: SubmissionQueue,
     listener: UnixListener,
     path: PathBuf,
     _directory: TempDir,
@@ -58,8 +59,9 @@ impl ReportSocket {
         let (sender, receiver) = mpsc::channel(4);
         Ok((
             Self {
-                bindings: BindingQueue {
+                bindings: SubmissionQueue {
                     next: Arc::new(AtomicU64::new(1)),
+                    proof: Default::default(),
                     sender,
                 },
                 listener,
@@ -133,7 +135,7 @@ async fn handle(
     artifacts: Arc<ArtifactStore>,
     sink: EventSink,
     snapshots: watch::Receiver<SolveSnapshot>,
-    bindings: BindingQueue,
+    bindings: SubmissionQueue,
 ) -> Result<()> {
     let Some(request) = framing::read::<ReportRequest>(&mut socket).await? else {
         return Ok(());
@@ -159,9 +161,36 @@ async fn handle(
         detail: None,
         verification_error: None,
     };
-    if matches!(request.operation, ReportOperation::ProofFinish) {
-        sink.event(Event::ProofFinished).await?;
-        response.accepted = true;
+    if let ReportOperation::ProofFinish {
+        goal_id,
+        archive_bytes,
+    } = request.operation
+    {
+        let queued = async {
+            ensure!((1..=rift_core::protocol::MAX_PROOF_BYTES).contains(&archive_bytes), "invalid proof size");
+            let snapshot = artifacts.receive(ArtifactKind::Proof, archive_bytes, &mut socket).await?;
+            let _submission = bindings.proof.try_lock().context("replay_busy")?;
+            let mut view = snapshots.clone();
+            let before = view.borrow().proof.clone();
+            ensure!(before.id().is_some(), "no_active_goal");
+            ensure!(before.id() == Some(goal_id), "stale_goal");
+            ensure!(before.accepts(), "replay_busy");
+            sink.event(Event::ProofSubmitted { goal_id, snapshot }).await?;
+            let current = view.wait_for(|s| {
+                s.proof.attempts > before.attempts || s.proof.id() != Some(goal_id)
+                    || s.phase != rift_core::state::SessionPhase::Running
+            }).await?;
+            ensure!(
+                current.proof.id() == Some(goal_id) && current.proof.attempts > before.attempts
+                    && current.proof.snapshot == Some(snapshot),
+                "stale_goal"
+            );
+            Ok::<_, anyhow::Error>(format!(
+                "Received snapshot {snapshot} for goal {goal_id}. Check rift status --json for the Replay verdict."
+            ))
+        }.await;
+        response.accepted = queued.is_ok();
+        response.detail = Some(queued.unwrap_or_else(|err| format!("{err:#}")));
         return Ok(framing::write(&mut socket, &response).await?);
     }
     if let ReportOperation::ModelBind {
@@ -249,35 +278,14 @@ async fn read_claim(
                     .await?,
             }
         }
-        ReportOperation::DualBound {
-            value,
-            evidence_bytes,
-        } => Claim::DualBound {
-            value,
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
-        },
-        ReportOperation::Infeasible { evidence_bytes } => Claim::Infeasible {
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
-        },
-        ReportOperation::Unbounded { evidence_bytes } => Claim::Unbounded {
-            evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
-        },
+        ReportOperation::DualBound { value } => Claim::DualBound { value },
+        ReportOperation::Infeasible => Claim::Infeasible,
+        ReportOperation::Unbounded => Claim::Unbounded,
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
         ReportOperation::Status
-        | ReportOperation::ProofFinish
+        | ReportOperation::ProofFinish { .. }
         | ReportOperation::ModelBind { .. } => unreachable!(),
     })
-}
-
-async fn receive_evidence(
-    artifacts: &ArtifactStore,
-    bytes: u64,
-    socket: &mut UnixStream,
-) -> Result<ArtifactId> {
-    ensure!(bytes > 0, "evidence file is empty");
-    artifacts
-        .receive(ArtifactKind::Evidence, bytes, socket)
-        .await
 }
 
 pub async fn connect() -> Result<UnixStream> {

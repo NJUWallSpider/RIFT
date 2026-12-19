@@ -111,7 +111,7 @@ pub enum ModelCommand {
 #[derive(Subcommand)]
 pub enum FinishCommand {
     #[command(hide = true)]
-    Finish,
+    Finish { olean: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -184,23 +184,17 @@ pub struct SolveArgs {
 #[derive(Subcommand)]
 pub enum Report {
     /// Submit a MIPLIB SOL file for independent verification.
-    Solution { path: PathBuf },
+    Solution {
+        path: PathBuf,
+    },
     Bound {
         #[arg(long, allow_hyphen_values = true)]
         value: f64,
-        #[arg(long)]
-        evidence: PathBuf,
     },
-    Infeasible {
-        #[arg(long)]
-        evidence: PathBuf,
-    },
-    Unbounded {
-        #[arg(long)]
-        evidence: PathBuf,
-    },
+    Infeasible,
+    Unbounded,
     Retract {
-        #[arg(long, value_parser = |s: &str| s.parse::<u64>().map(ClaimId))]
+        #[arg(value_parser = |s: &str| s.parse::<u64>().map(ClaimId))]
         claim_id: ClaimId,
     },
 }
@@ -262,15 +256,23 @@ mod tests {
             })
         ));
         assert!(matches!(
-            Cli::try_parse_from(["rift", "proof", "finish"])?.command,
+            Cli::try_parse_from(["rift", "proof", "finish", "./olean"])?.command,
             Some(Command::Proof {
-                command: FinishCommand::Finish
+                command: FinishCommand::Finish { .. }
             })
         ));
         assert!(matches!(
             Cli::try_parse_from(["rift", "report", "solution", "candidate.sol"])?.command,
             Some(Command::Report {
                 claim: Report::Solution { .. }
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["rift", "report", "retract", "8"])?.command,
+            Some(Command::Report {
+                claim: Report::Retract {
+                    claim_id: ClaimId(8)
+                }
             })
         ));
         assert!(matches!(

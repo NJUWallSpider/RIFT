@@ -1,0 +1,119 @@
+//! Host-owned objectives and immutable submission identities.
+use crate::{
+    ArtifactId,
+    bounds::{Finite, Gap},
+};
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{Signed, ToPrimitive, Zero};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofStatus {
+    #[default]
+    Idle,
+    Preparing,
+    AwaitingProof,
+    Replaying,
+    Rejected,
+    Verified,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalKind {
+    LowerBound,
+    Infeasible,
+    Unbounded,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProofGoal {
+    pub goal_id: u64,
+    pub module: String,
+    pub theorem: String,
+    pub kind: GoalKind,
+    /// Exact rational in minimization units. None for qualitative goals.
+    pub target: Option<String>,
+    /// Rounded display value in original units.
+    pub dual: Option<Finite>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayOutcome {
+    pub error: Option<String>,
+    pub read_ms: u64,
+    pub kernel_ms: u64,
+    pub audit_ms: u64,
+    pub total_ms: u64,
+    pub declarations: u64,
+    pub dependencies: Vec<String>,
+    pub native_axiom_count: usize,
+    pub native_axioms: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProofState {
+    pub status: ProofStatus,
+    #[serde(flatten)]
+    pub goal: Option<ProofGoal>,
+    pub attempts: u64,
+    pub snapshot: Option<ArtifactId>,
+    pub last_error: Option<String>,
+    pub preload_ms: Option<u64>,
+    pub goal_ms: Option<u64>,
+    pub replay: Option<ReplayOutcome>,
+    pub native_decide_recomputed: bool,
+}
+
+impl ProofState {
+    pub fn id(&self) -> Option<u64> {
+        self.goal.as_ref().map(|g| g.goal_id)
+    }
+
+    pub fn accepts(&self) -> bool {
+        self.goal_ms.is_some()
+            && matches!(
+                self.status,
+                ProofStatus::AwaitingProof | ProofStatus::Rejected
+            )
+    }
+}
+
+// Display for finite f64 is its shortest round-tripping decimal, without exponents.
+// Compare the same rational used to print the Lean goal, including at the boundary.
+fn decimal(n: Finite) -> BigRational {
+    let value = n.get().to_string();
+    let scale = value.split_once('.').map_or(0, |(_, frac)| frac.len());
+    let mantissa: BigInt = value.replace('.', "").parse().expect("finite decimal");
+    BigRational::new(mantissa, BigInt::from(10).pow(scale as u32))
+}
+
+pub(crate) fn threshold(primal: Finite, tolerance: Finite) -> BigRational {
+    let p = decimal(primal);
+    &p - p.abs() * decimal(tolerance)
+}
+
+pub(crate) fn closes(primal: Finite, dual: Finite, tolerance: Finite) -> bool {
+    decimal(dual) >= threshold(primal, tolerance)
+}
+
+pub(crate) fn display(target: &BigRational) -> Option<Finite> {
+    target.to_f64().and_then(|v| v.try_into().ok())
+}
+
+// Compute the certified gap before rounding the rational threshold for display.
+pub(crate) fn certified_gap(primal: Finite, target: &str) -> Gap {
+    let p = decimal(primal);
+    let d: BigRational = target.parse().expect("controller-generated rational");
+    if p == d {
+        return Gap::Finite(Finite::ZERO);
+    }
+    if p.is_zero() {
+        return Gap::Infinite;
+    }
+    display(&((&p - d).abs() / p.abs())).map_or(Gap::Infinite, Gap::Finite)
+}

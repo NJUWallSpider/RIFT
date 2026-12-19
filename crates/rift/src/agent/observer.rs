@@ -435,7 +435,7 @@ struct Signature {
     baseline: LaneStatus,
     adaptive: LaneStatus,
     binding: Option<(u64, BindingStatus)>,
-    proof_finished_ms: Option<u64>,
+    proof: (Option<u64>, rift_core::proof::ProofStatus, u64),
 }
 
 impl From<&SolveSnapshot> for Signature {
@@ -445,7 +445,7 @@ impl From<&SolveSnapshot> for Signature {
             baseline: state.baseline.status,
             adaptive: state.adaptive.status,
             binding: state.binding.as_ref().map(|b| (b.revision, b.status)),
-            proof_finished_ms: state.proof_finished_ms,
+            proof: (state.proof.id(), state.proof.status, state.proof.attempts),
         }
     }
 }
@@ -524,8 +524,13 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
     {
         events.push(format!("binding:{}:{:?}", binding.revision, binding.status));
     }
-    if current.proof_finished_ms != previous.proof_finished_ms {
-        events.push("proof_finish".into());
+    if current.proof != previous.proof {
+        events.push(format!(
+            "proof:{:?}:{}:{:?}",
+            current.proof.id(),
+            current.proof.attempts,
+            current.proof.status
+        ));
     }
     events
 }
@@ -584,12 +589,19 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
             text.push_str(&format!(" Model binding #{} {status}.", binding.revision));
         }
     }
-    if snapshot.proof_finished_ms.is_some() {
-        text.push_str(pick(
-            " Adaptive reported proof completion.",
-            "自适应求解已报告证明完成。",
-        ));
-    }
+    use rift_core::proof::ProofStatus;
+    text.push_str(match snapshot.proof.status {
+        ProofStatus::Idle => "",
+        ProofStatus::Preparing => pick(" Preparing proof goal.", "正在生成证明目标。"),
+        ProofStatus::AwaitingProof => pick(" Awaiting a proof.", "已派发证明目标。"),
+        ProofStatus::Replaying => pick(" Lean Replay in progress.", "正在独立重放证明。"),
+        ProofStatus::Rejected => pick(" Proof check failed.", "证明未通过验收。"),
+        ProofStatus::Verified => pick(
+            " Lean verified the goal on the submitted model.",
+            "已通过所提交模型的 Lean 验收。",
+        ),
+        ProofStatus::Interrupted => pick(" Proof check interrupted.", "证明验收已中断。"),
+    });
     text
 }
 

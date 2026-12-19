@@ -47,6 +47,10 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
     ),
 ];
 const TOOLS: &[(&str, &str)] = &[
+    (
+        "Replay.lean",
+        include_str!("../../../../../lean/Replay.lean"),
+    ),
     ("solver.py", include_str!("../../../../../lean/solver.py")),
     ("bind.py", include_str!("../../../../../lean/bind.py")),
     (
@@ -267,6 +271,18 @@ impl Environment {
             ("MATHLIB_SRC".into(), string(&packages.join("mathlib"))?),
         ]);
         Ok(())
+    }
+
+    pub(crate) fn replay(&self) -> Result<Option<crate::proof::Replay>> {
+        let Some(prefix) = self.environment.get("RIFT_LEAN_PREFIX") else {
+            return Ok(None);
+        };
+        crate::proof::Replay::new(
+            Path::new(prefix),
+            self.tools_root.clone(),
+            &self.environment["LEAN_PATH"],
+        )
+        .map(Some)
     }
 
     pub(crate) async fn check_binding(

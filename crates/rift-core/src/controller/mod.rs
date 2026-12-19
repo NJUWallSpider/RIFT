@@ -1,5 +1,6 @@
 mod claims;
 mod decision;
+mod proof;
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -21,6 +22,9 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    ProofGoalChanged {
+        goal: Option<crate::proof::ProofGoal>,
+    },
     VerifySolution {
         claim_id: ClaimId,
         solution: ArtifactId,
@@ -61,6 +65,9 @@ pub enum FeedbackKind {
     InfeasibilityConflict,
     UnboundednessConflict,
     RejectedClaim,
+    ProofGoal,
+    GoalWithdrawn,
+    ProofRejected,
 }
 
 #[derive(Debug, Error)]
@@ -104,6 +111,7 @@ impl Controller {
             baseline: LaneState::default(),
             adaptive: LaneState::default(),
             effective: EffectiveBounds::default(),
+            proof: Default::default(),
             proof_finished_ms: None,
             binding: None,
             adaptive_token_usage: Default::default(),
@@ -156,11 +164,12 @@ impl Controller {
         }
     }
 
-    /// Adaptive reports stay provisional until proof finish. Baseline closure is immediate.
+    /// Adaptive reports stay provisional until Replay verifies the current goal. Baseline closure is immediate.
     pub fn can_review(&self) -> bool {
         self.snapshot.phase == SessionPhase::Running
             && self.snapshot.provisional.as_ref().is_some_and(|decision| {
                 self.stop.is_some()
+                    || self.snapshot.proof.status == crate::proof::ProofStatus::Verified
                     || matches!(
                         decision.reason,
                         TerminationReason::Inconsistent
@@ -174,30 +183,15 @@ impl Controller {
         self.can_review() && self.pending.is_empty()
     }
 
-    fn finish_proof(&mut self, ms: u64, effects: &mut Vec<Effect>) {
-        if self.snapshot.phase != SessionPhase::Running || self.stop.is_some() {
-            return;
-        }
-        self.snapshot.proof_finished_ms = Some(ms);
-        // A finish is a declaration of completion. Never manufacture a bound,
-        // a checked solution, or a passing binding from the signal.
-        let mut termination = self.snapshot.provisional.take().unwrap_or_else(|| {
-            Termination::new(TerminationReason::Optimal, ms)
-                .supported_by(TrustLevel::AgentReported, [])
-        });
-        termination.elapsed_ms = ms;
-        termination.detail = Some("rift proof finish".into());
-        self.stop(termination.reason, ms, None, effects);
-        self.snapshot.adaptive.status = LaneStatus::Completed;
-        self.begin_finalization(termination, effects);
-    }
-
     fn begin_finalization(&mut self, termination: Termination, effects: &mut Vec<Effect>) {
         if let Some(binding) = &mut self.snapshot.binding
             && binding.status == BindingStatus::Checking
         {
             binding.status = BindingStatus::Interrupted;
             binding.detail = "solve ended before binding finished".into();
+        }
+        if self.snapshot.proof.goal.is_some() && self.snapshot.proof_finished_ms.is_none() {
+            self.snapshot.proof.status = crate::proof::ProofStatus::Interrupted;
         }
         self.snapshot.phase = SessionPhase::Finalizing;
         self.snapshot.termination = Some(termination.clone());
@@ -225,7 +219,38 @@ impl Controller {
 
         match envelope.event {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
-            Event::ProofFinished => self.finish_proof(elapsed_ms, &mut effects),
+            Event::ProofGoalReady {
+                goal_id,
+                preload_ms,
+                goal_ms,
+            } => {
+                if self.accepts_proof_event() {
+                    self.goal_ready(goal_id, preload_ms, goal_ms, &mut effects);
+                }
+            }
+            Event::ProofGoalFailed { goal_id, error } => {
+                if self.accepts_proof_event()
+                    && self.snapshot.proof.id() == Some(goal_id)
+                    && self.snapshot.proof.status == crate::proof::ProofStatus::Preparing
+                {
+                    self.reject_proof(error, &mut effects);
+                }
+            }
+            Event::ProofSubmitted { goal_id, snapshot } => {
+                if self.accepts_proof_event() {
+                    self.submit_proof(goal_id, snapshot);
+                }
+            }
+            Event::ReplayCompleted {
+                goal_id,
+                attempt,
+                snapshot,
+                outcome,
+            } => {
+                if self.accepts_proof_event() {
+                    self.replay_completed(goal_id, attempt, snapshot, outcome, &mut effects);
+                }
+            }
             Event::BindingUpdated { binding } => {
                 if self.snapshot.phase == SessionPhase::Running
                     && self.snapshot.binding.as_ref().is_none_or(|old| {
@@ -312,6 +337,11 @@ impl Controller {
                             | TerminationReason::Inconsistent
                     ) {
                         termination.elapsed_ms = elapsed_ms.min(self.config.time_limit_ms);
+                    }
+                    if termination.trust == Some(TrustLevel::AgentReported)
+                        && self.snapshot.proof.status == crate::proof::ProofStatus::Verified
+                    {
+                        self.accept_proof(&mut termination);
                     }
                     self.begin_finalization(termination, &mut effects);
                 }

@@ -59,7 +59,43 @@ impl Adaptive {
         if self.sink.event(Event::LaneStarted { lane }).await.is_err() {
             return;
         }
-        let result = self.run_session(bindings, &artifacts).await;
+        let prepared = tokio::select! {
+            biased;
+            _ = self.stop.cancelled() => Ok(None),
+            result = self.environment.prepare_lean(&self.paths, &self.config) =>
+                result.and_then(|()| self.environment.replay()),
+        };
+        // Warm the kernel while Python and Codex start. If the client disconnects
+        // after a submission, still deliver its verdict to the controller.
+        match prepared {
+            Ok(Some(replay)) => {
+                let service = replay.serve(
+                    self.snapshots.clone(),
+                    self.sink.clone(),
+                    &artifacts,
+                    &self.resources,
+                );
+                let client = async {
+                    let result = self.run_client(bindings, &artifacts).await;
+                    self.report_exit(result).await;
+                };
+                tokio::join!(client, async {
+                    tokio::select! {
+                        _ = self.stop.cancelled() => {}
+                        _ = service => {}
+                    }
+                });
+            }
+            Ok(None) => {
+                self.report_exit(self.run_client(bindings, &artifacts).await)
+                    .await
+            }
+            Err(e) => self.report_exit(Err(e)).await,
+        }
+    }
+
+    async fn report_exit(&self, result: Result<LaneExitKind>) {
+        let lane = Lane::Adaptive;
         let result = if self.snapshots.borrow().proof_finished_ms.is_some() {
             Ok(LaneExitKind::Completed)
         } else {
@@ -84,21 +120,15 @@ impl Adaptive {
         let _ = self.sink.event(Event::LaneExited { lane, exit }).await;
     }
 
-    async fn run_session(
-        &mut self,
+    async fn run_client(
+        &self,
         bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
     ) -> Result<LaneExitKind> {
-        let prepare = async {
-            self.environment
-                .prepare_lean(&self.paths, &self.config)
-                .await?;
-            self.environment.prepare_python().await
-        };
         tokio::select! {
             biased;
             _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
-            result = prepare => result?,
+            result = self.environment.prepare_python() => result?,
         }
         let command = self.environment.command(&self.install)?;
         let mut client = Client::start(
@@ -365,7 +395,7 @@ impl Adaptive {
                 "library": path(&self.environment.tools_root.join("lean")),
                 "status": "rift status --json",
             },
-            "finish": "rift proof finish",
+            "finish": "rift proof finish ./olean",
             "model": {
                 "id": snapshot.model_id,
                 "path": path(&self.paths.model()),
@@ -386,13 +416,12 @@ impl Adaptive {
                 "command_prefix": ["rift", "report"],
                 "solution_format": "miplib_sol",
                 "supported_claims": ["solution", "bound", "infeasible", "unbounded", "retract"],
-                "evidence_option": "--evidence",
                 "usage": {
                     "solution": "solution <file>",
-                    "bound": "bound --value <value> --evidence <file>",
-                    "infeasible": "infeasible --evidence <file>",
-                    "unbounded": "unbounded --evidence <file>",
-                    "retract": "retract --claim-id <claim-id>",
+                    "bound": "bound --value <value>",
+                    "infeasible": "infeasible",
+                    "unbounded": "unbounded",
+                    "retract": "retract <claim-id>",
                 },
             },
             "backend_policy": self.config.settings.adaptive.backends,

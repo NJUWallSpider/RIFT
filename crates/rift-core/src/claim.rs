@@ -7,6 +7,7 @@ pub enum TrustLevel {
     MiplibVerified,
     SolverReported,
     AgentReported,
+    LeanReplayed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,20 +27,14 @@ pub enum Claim {
     },
     DualBound {
         value: Finite,
-        evidence: Option<ArtifactId>,
     },
-    Infeasible {
-        evidence: Option<ArtifactId>,
-    },
+    Infeasible,
     /// A native optimal status on the private baseline channel.
     Optimal {
         solution: ClaimId,
         bound: Finite,
-        evidence: Option<ArtifactId>,
     },
-    Unbounded {
-        evidence: Option<ArtifactId>,
-    },
+    Unbounded,
     Retract {
         claim_id: ClaimId,
     },

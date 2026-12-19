@@ -157,17 +157,22 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
                 if width >= 76 {
                     assert!(text.contains("SOLVING"), "{text}");
                 }
-                assert!(!text.contains(lang.pick("proof reported", "已报告证明完成")));
+                assert!(!text.contains(lang.pick("Lean verified", "Lean 验收通过")));
                 assert!(!text.contains(lang.pick("C O N V E R G E N C E", "收敛")));
             }
         }
         let (text, _) = screen(&app, &state, 160, 40);
         assert!(text.contains("SOLVING") && text.contains("24.0k"));
+        state.proof.status = rift_core::proof::ProofStatus::Rejected;
+        state.proof.last_error = Some("forbidden_axiom".into());
+        assert!(screen(&app, &state, 160, 45).0.contains("forbidden_axiom"));
+        state.proof.last_error = None;
+        state.proof.status = rift_core::proof::ProofStatus::Verified;
         state.proof_finished_ms = Some(4_500);
         assert!(
             screen(&app, &state, 100, 32)
                 .0
-                .contains(lang.pick("proof reported", "已报告证明完成"))
+                .contains(lang.pick("Lean verified", "Lean 验收通过"))
         );
         app.view = View::Timeline;
         assert!(
@@ -266,7 +271,6 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
             Step::Dual(value) => {
                 let claim = Claim::DualBound {
                     value: Finite::try_from(value).unwrap(),
-                    evidence: None,
                 };
                 apply(
                     &mut controller,

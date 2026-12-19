@@ -10,6 +10,7 @@ mod ipc;
 mod ipc_relay;
 mod journal;
 mod package;
+mod proof;
 mod report;
 mod runtime;
 mod session;
@@ -48,8 +49,8 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         None => solve(cli.solve).await,
         Some(Command::Solve { args }) => solve(*args).await,
         Some(Command::Proof {
-            command: cli::FinishCommand::Finish,
-        }) => report::finish().await,
+            command: cli::FinishCommand::Finish { olean },
+        }) => report::finish(olean).await,
         Some(Command::Model {
             command: cli::ModelCommand::Bind { module, decl },
         }) => report::bind(module, decl).await,
@@ -206,13 +207,11 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         Format::Text => {
             let r = &outcome.result;
             println!("{:?} | {:.3} s", r.status, r.elapsed_seconds);
-            if r.proof_finished_ms.is_some() && r.termination.supporting_claims.is_empty() {
-                let gap = match r.gap {
-                    rift_core::bounds::Gap::Finite(value) => format!("{}%", 100.0 * value.get()),
-                    rift_core::bounds::Gap::Unknown => "unknown".into(),
-                    rift_core::bounds::Gap::Infinite => "infinite".into(),
-                };
-                println!("agent_reported | rift proof finish | gap {gap}");
+            if let Some(trust) = r.termination.trust {
+                println!(
+                    "trust {}",
+                    serde_json::to_value(trust)?.as_str().unwrap_or_default()
+                );
             }
             println!("{}", outcome.root.join("result.json").display());
         }

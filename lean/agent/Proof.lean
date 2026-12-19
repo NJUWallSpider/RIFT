@@ -20,9 +20,4 @@ theorem boundFor {I : Type} (s : IndexSpace I) (c : I → Rat) (name : I → Str
 theorem direct : IsLowerBound baseModel.denote 3 :=
   boundFor (.fin 2) price colName (by intro i; unfold price; split <;> norm_num)
 
--- Alternatively, use a bound actually returned by Solve.lean.
-theorem fromSolver (h : IsLowerBound baseModel.denote 3) :
-    IsLowerBound baseModel.denote 3 := h
-
 #print axioms direct
-#check fromSolver

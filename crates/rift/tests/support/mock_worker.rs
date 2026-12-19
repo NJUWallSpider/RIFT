@@ -67,7 +67,7 @@ fn main() -> anyhow::Result<()> {
             } else {
                 assert_eq!(io::stdin().read_line(&mut String::new())?, 0);
             }
-            (WorkerStatus::Limit, Some(2.0))
+            (WorkerStatus::Limit, Some(4.0))
         }
         "infeasible" => (WorkerStatus::Infeasible, None),
         "uncertain" => (WorkerStatus::InfeasibleOrUnbounded, None),

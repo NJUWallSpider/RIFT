@@ -270,7 +270,12 @@ fn serve(
                 );
                 ensure!(
                     environment["RIFT_AGENT"].as_str() == Some("adaptive")
-                        && prompt.contains("rift model bind")
+                        && prompt.contains("rift proof finish ./olean")
+                        && prompt.contains("RIFT.Goal")
+                        && ["sorry", "admit", "sorryAx", "自设公理"]
+                            .iter()
+                            .all(|s| prompt.contains(s)
+                                && params["objective"].as_str().is_some_and(|g| g.contains(s)))
                         && !prompt.contains("rift solve finish"),
                     "wrong agent protocol"
                 );
@@ -292,29 +297,26 @@ fn serve(
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
                 let cli = Path::new("rift");
-                if scenario == "finish" {
-                    run_report(cli, &environment, &["proof", "finish"], true)?;
-                } else if scenario == "gap_finish" {
-                    wait_for_primal(cli, &environment)?;
-                    std::fs::write("evidence.txt", "x >= 4 implies x >= 3.2\n")?;
-                    run_report(
-                        cli,
-                        &environment,
-                        &[
-                            "report",
-                            "bound",
-                            "--value",
-                            "3.2",
-                            "--evidence",
-                            "evidence.txt",
-                        ],
-                        true,
-                    )?;
-                    run_report(cli, &environment, &["proof", "finish"], true)?;
-                } else if matches!(
-                    scenario.as_str(),
-                    "binding_progress" | "binding_real" | "binding_finish"
-                ) {
+                if scenario == "no_goal" || scenario == "open_gap" {
+                    if scenario == "open_gap" {
+                        wait_for_primal(cli, &environment)?;
+                        run_report(
+                            cli,
+                            &environment,
+                            &["report", "bound", "--value", "3.2"],
+                            true,
+                        )?;
+                    }
+                    let response = command(cli, &environment)
+                        .args(["proof", "finish", "./olean"])
+                        .output()?;
+                    ensure!(
+                        !response.status.success()
+                            && String::from_utf8_lossy(&response.stderr).contains("no_active_goal"),
+                        "missing no_active_goal diagnostic"
+                    );
+                    std::fs::write("no-goal-rejected", "")?;
+                } else if matches!(scenario.as_str(), "binding_progress" | "binding_real") {
                     let real = scenario == "binding_real";
                     std::fs::create_dir("Data")?;
                     let source = format!(
@@ -352,10 +354,6 @@ fn serve(
                             "invalid binding reply {reply}"
                         );
                         std::fs::write("Demand.lean", "this is no longer valid Lean")?;
-                        if scenario == "binding_finish" {
-                            run_report(cli, &environment, &["proof", "finish"], true)?;
-                            break;
-                        }
                         let expected = if real && revision == 2 {
                             "passed"
                         } else {
@@ -371,8 +369,10 @@ fn serve(
                         )?;
                     }
                     if real {
-                        run_report(cli, &environment, &["proof", "finish"], true)?;
+                        start_replay(cli, &environment)?;
                     }
+                } else if scenario == "replay_real" {
+                    start_replay(cli, &environment)?;
                 } else if scenario == "inject" {
                     wait_for_primal(cli, &environment)?;
                     for value in [3, 9, 6, 6, 7, 4] {
@@ -390,8 +390,6 @@ fn serve(
                             wait_for_status(&environment, |s| !s["baseline"]["dual"].is_null())?;
                         }
                     }
-                    wait_for_status(&environment, |s| s["baseline"]["status"] == "completed")?;
-                    run_report(cli, &environment, &["proof", "finish"], true)?;
                 } else if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
@@ -479,33 +477,17 @@ fn serve(
                             true,
                         )?;
                     } else if scenario == "unbounded" {
-                        std::fs::write("evidence.txt", b"x = 4 + t, t >= 0; objective = -4 - t\n")?;
-                        run_report(
-                            &path,
-                            &environment,
-                            &["report", "unbounded", "--evidence", "evidence.txt"],
-                            true,
-                        )?;
+                        run_report(&path, &environment, &["report", "unbounded"], true)?;
                     } else {
                         wait_for_primal(&path, &environment)?;
-                        std::fs::write("bound.txt", b"test bound evidence\n")?;
                         run_report(
                             &path,
                             &environment,
-                            &[
-                                "report",
-                                "bound",
-                                "--value",
-                                "99",
-                                "--evidence",
-                                "bound.txt",
-                            ],
+                            &["report", "bound", "--value", "99"],
                             false,
                         )?;
                     }
-                    if scenario == "unbounded" {
-                        run_report(cli, &environment, &["proof", "finish"], true)?;
-                    } else if scenario == "steer" {
+                    if scenario == "steer" {
                         goal_turn(&mut output, "turn-1", "completed")?;
                         goal_turn(&mut output, "turn-2", "inProgress")?;
                         adaptive_turn = Some("turn-2");
@@ -519,6 +501,40 @@ fn serve(
                     goal_turn(&mut output, "turn-1", status)?;
                     adaptive_turn = None;
                 }
+            }
+            "turn/steer" if matches!(scenario.as_str(), "binding_real" | "replay_real") => {
+                let feedback =
+                    extract_fenced_json(params["input"][0]["text"].as_str().context("steer")?)?;
+                let proof = &feedback["snapshot"]["proof"];
+                send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
+                let body = match feedback["kind"].as_str() {
+                    Some("proof_goal") => "by sorry",
+                    Some("proof_rejected") => {
+                        ensure!(
+                            proof["last_error"].as_str().is_some_and(|e| e
+                                .contains("forbidden_axiom")
+                                && e.contains("sorryAx")),
+                            "wrong diagnostic {proof}"
+                        );
+                        "by intro x hx; exact le_trans (by norm_num) (direct x hx)"
+                    }
+                    _ => bail!("unexpected Replay feedback {feedback}"),
+                };
+                let module = proof["module"].as_str().context("goal module")?;
+                std::fs::write(
+                    "Final.lean",
+                    format!(
+                        "import Proof\nimport {module}\ntheorem solution : RIFT.Goal baseModel.denote := {body}\n"
+                    ),
+                )?;
+                compile(&environment, "Final")?;
+                run_report(
+                    Path::new("rift"),
+                    &environment,
+                    &["proof", "finish", "./olean"],
+                    true,
+                )?;
+                std::fs::write("olean/Final.olean", "changed after submission")?;
             }
             "turn/steer" if scenario == "inject" => {
                 send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
@@ -554,10 +570,9 @@ fn serve(
                 run_report(
                     report.as_deref().context("report path")?,
                     &environment,
-                    &["report", "bound", "--value", "4", "--evidence", "bound.txt"],
+                    &["report", "bound", "--value", "4"],
                     true,
                 )?;
-                run_report(Path::new("rift"), &environment, &["proof", "finish"], true)?;
             }
             "turn/interrupt" => {
                 if !observer {
@@ -662,4 +677,40 @@ fn wait_for_state(
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!("missing controller status")
+}
+
+fn compile(env: &toml::Table, name: &str) -> Result<()> {
+    let path = env["LEAN_PATH"].as_str().context("LEAN_PATH")?;
+    let out = command(Path::new("lean"), env)
+        .env("LEAN_PATH", format!("olean:{path}"))
+        .args([
+            "-o",
+            &format!("olean/{name}.olean"),
+            &format!("{name}.lean"),
+        ])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "Lean {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+fn start_replay(cli: &Path, env: &toml::Table) -> Result<()> {
+    std::fs::create_dir("olean")?;
+    std::fs::write(
+        "BaseModel.lean",
+        include_str!("../../../../lean/agent/BaseModel.lean"),
+    )?;
+    std::fs::write(
+        "Proof.lean",
+        include_str!("../../../../lean/agent/Proof.lean"),
+    )?;
+    std::fs::write("candidate.sol", "=obj= 3\nX 3\n")?;
+    run_report(cli, env, &["report", "solution", "candidate.sol"], true)?;
+    run_report(cli, env, &["report", "bound", "--value", "3"], true)?;
+    compile(env, "BaseModel")?;
+    compile(env, "Proof")
 }

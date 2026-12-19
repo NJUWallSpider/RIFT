@@ -68,7 +68,7 @@ jobs:
           cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
           test -s "$release/third-party-licenses/Rust-stdlib.html"
           for file in examples/{first,demand,ranged}.mps docs/modeling.md schemas/*-v3.json \
-            lean/{RIFT,Export}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
+            lean/{RIFT,Export,Replay}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
             lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
             cmp "$file" "$release/$file"
           done
@@ -155,6 +155,7 @@ jobs:
           export RIFT_MATHLIB_PACKAGES="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages"
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
           cargo test --locked -p rift --bin rift staged_library -- --ignored
+          cargo test --locked -p rift --features test-fixtures --test runtime real_lean_replay -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
             echo "::warning::Runner lacks unprivileged user namespaces for isolated binding"
             "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py" --no-bind

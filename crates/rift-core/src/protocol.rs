@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = SCHEMA_VERSION;
 pub const MAX_MODEL_SOURCE: u64 = 256 * 1024 * 1024;
+pub const MAX_PROOF_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_CONTROL_FRAME: usize = 64 * 1024;
 
 /// Report IPC carries this header followed by the declared byte streams.
@@ -21,7 +22,10 @@ pub struct ReportRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReportOperation {
-    ProofFinish,
+    ProofFinish {
+        goal_id: u64,
+        archive_bytes: u64,
+    },
     ModelBind {
         module: String,
         declaration: String,
@@ -32,14 +36,9 @@ pub enum ReportOperation {
     },
     DualBound {
         value: Finite,
-        evidence_bytes: u64,
     },
-    Infeasible {
-        evidence_bytes: u64,
-    },
-    Unbounded {
-        evidence_bytes: u64,
-    },
+    Infeasible,
+    Unbounded,
     Retract {
         claim_id: ClaimId,
     },

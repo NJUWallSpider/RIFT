@@ -4,4 +4,4 @@
 {{feedback_json}}
 ```
 
-请按最新状态检查被拒绝或撤回的结果。修正错误后再提交，不再使用已撤回的结论。
+以最新 `rift status --json` 为准。目标就绪时导入 `proof.module`，被拒时按 `proof.last_error` 修正并重提。不要沿用已撤回的结论或过期目标。

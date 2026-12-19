@@ -16,6 +16,7 @@ use ratatui::{
 };
 use rift_core::{
     event::{BindingStatus, Lane},
+    proof::ProofStatus,
     state::{LaneState, LaneStatus},
 };
 use unicode_width::UnicodeWidthStr;
@@ -90,6 +91,18 @@ fn status_color(cx: &Ctx<'_>, status: LaneStatus, accent: Color) -> Color {
     }
 }
 
+fn proof_label(cx: &Ctx<'_>) -> &'static str {
+    match cx.state.proof.status {
+        ProofStatus::Idle => cx.t("solve + prove", "求解与证明"),
+        ProofStatus::Preparing => cx.t("preparing goal", "生成证明目标"),
+        ProofStatus::AwaitingProof => cx.t("awaiting proof", "等待证明"),
+        ProofStatus::Replaying => cx.t("replaying", "重放中"),
+        ProofStatus::Rejected => cx.t("proof rejected", "验收未通过"),
+        ProofStatus::Verified => cx.t("Lean verified", "Lean 验收通过"),
+        ProofStatus::Interrupted => cx.t("proof interrupted", "验收中断"),
+    }
+}
+
 fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
     let p = cx.p;
     let state = lane_state(cx, lane);
@@ -103,11 +116,7 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         Lane::Adaptive => (
             p.rift,
             cx.t("Adaptive", "自适应"),
-            if cx.state.proof_finished_ms.is_some() {
-                cx.t("proof reported", "已报告证明完成")
-            } else {
-                cx.t("solve + prove", "求解与证明")
-            },
+            proof_label(cx),
             cx.state
                 .adaptive_model
                 .clone()
@@ -312,18 +321,20 @@ pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             Span::styled(cx.t("  No submission", "  尚未提交"), cx.muted()),
         ]));
     }
-    if let Some(ms) = cx.state.proof_finished_ms {
+    let proof = &cx.state.proof;
+    if proof.status != ProofStatus::Idle {
+        let label = proof_label(cx);
+        let goal = proof
+            .goal
+            .as_ref()
+            .map_or(String::new(), |g| format!(" G{}", g.goal_id));
         lines.insert(
             1,
-            Line::styled(
-                format!(
-                    "{} {}",
-                    cx.t("proof reported", "已报告证明完成"),
-                    format::clock(ms)
-                ),
-                cx.fg(),
-            ),
+            Line::styled(format!("{label}{goal} · #{}", proof.attempts), cx.fg()),
         );
+        if let Some(error) = &proof.last_error {
+            lines.insert(2, Line::styled(first(error), Style::new().fg(p.warning)));
+        }
     }
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -367,11 +378,8 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 ),
             ];
             if lane == Lane::Adaptive {
-                if cx.state.proof_finished_ms.is_some() {
-                    row.push(Span::styled(
-                        cx.t("  proof reported", "  已报告证明完成"),
-                        Style::new().fg(p.ok),
-                    ));
+                if cx.state.proof.status != ProofStatus::Idle {
+                    row.push(Span::styled(format!("  {}", proof_label(cx)), cx.fg()));
                 }
                 row.push(Span::styled(
                     format!("   {}", first(&cx.app.feeds.transcript.message)),

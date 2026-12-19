@@ -5,9 +5,10 @@ A report starts with a four-byte big-endian JSON length, followed by the header
 and exactly the declared number of artifact bytes.
 
 - A candidate uses MIPLIB SOL. Start with `=obj=` and the objective, then write one variable and value per line. Omitted assignments are zero.
-- Dual bounds, infeasibility and unboundedness require a nonempty evidence file.
+- Dual bounds, infeasibility and unboundedness carry only a header and remain provisional for Adaptive.
 - `model_bind` sends `module`, `declaration` and `source_bytes`. The artifact is UTF-8 JSON Lines with one `[module_name, source]` per line. The immediate response gives a `binding_revision` when queued. Read `binding` from `status` for the latest outcome. The revision, content hash and declaration refer to the submitted snapshot.
-- `proof_finish` has no artifact. It stops the run immediately. `proof_finished_ms` records receipt time. An `optimal` result with `agent_reported` trust may still have a nonzero or unknown gap. Check `termination`, the actual bounds and the binding status separately.
+- `proof_finish` sends the current `goal_id` and `archive_bytes`. The CLI freezes the supplied directory into a stream of records, sorted by relative path. Each record starts with a little-endian 16-bit path length and 64-bit file size, followed by the UTF-8 relative path and file contents. The stream contains up to 3072 regular `.olean`, `.olean.private` and `.olean.server` files and at most 512 MiB. A receipt acknowledges submission.
+- `proof` describes the active goal, attempts, snapshot hash, timings, dependency audit and verdict. `proof_finished_ms` is set only for a current goal accepted by Lean Replay. `lean_replayed` covers the submitted Lean model. Read [result semantics](../docs/result-semantics.md) for the trust boundary.
 
 The release also contains the Codex App Server protocol schemas used by RIFT.
 Regenerate them with `bash scripts/generate-codex-schemas.sh schemas/codex`

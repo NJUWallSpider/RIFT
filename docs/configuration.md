@@ -116,7 +116,7 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. A proof finish signal closes the display automatically. After other termination reasons, the final state stays on screen until you quit.
+In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. The display closes automatically when a verified Adaptive proof ends the run. After other termination reasons, the final state stays on screen until you quit.
 
 | Key | Action |
 | --- | --- |

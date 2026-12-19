@@ -69,7 +69,25 @@ pub enum BindingStatus {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
-    ProofFinished,
+    ProofGoalReady {
+        goal_id: u64,
+        preload_ms: u64,
+        goal_ms: u64,
+    },
+    ProofGoalFailed {
+        goal_id: u64,
+        error: String,
+    },
+    ProofSubmitted {
+        goal_id: u64,
+        snapshot: ArtifactId,
+    },
+    ReplayCompleted {
+        goal_id: u64,
+        attempt: u64,
+        snapshot: ArtifactId,
+        outcome: crate::proof::ReplayOutcome,
+    },
     BindingUpdated {
         binding: ModelBinding,
     },

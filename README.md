@@ -11,7 +11,7 @@
 
 ## What is RIFT?
 
-RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches directly with authorized tools and proves bounds, infeasibility or unboundedness in Lean. It can use a HiGHS or CP-SAT result as an explicit proof premise by solving the corresponding model through Lean. The host compares the submitted model with the original MPS using exact rational arithmetic. An optional read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
+RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. A resident Lean process independently checks each submitted proof on its Lean model. A separate optional binding check compares a model snapshot with the original MPS using exact rational arithmetic. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
 
 For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
 
@@ -63,17 +63,19 @@ flowchart TD
   M["MPS model"] --> B["Baseline solver"]
   M --> A["Adaptive · search and proof"]
   A <-->|Search| S["Authorized tools"]
-  A <-->|Solver premises| L["Lean · HiGHS or CP-SAT"]
+  A <-->|Optional solver calls| L["Lean · HiGHS or CP-SAT"]
   A -->|Model snapshot| E["Exact MPS comparison"]
   E -->|Binding status| C["Controller"]
   B -->|Bounds and solutions| C
-  A -->|Reports and proof finish| C
+  A -->|Reports and compiled modules| C
+  C -->|Versioned goal| A
+  C <-->|Goal and frozen modules / verdict| K["Lean Replay"]
   C <-->|Check solutions| V["MIPLIB Checker"]
   C --> R["Result, journal and TUI"]
   R --> O["Read-only Observer"]
 ```
 
-The best verified solution from either lane can close the configured gap against Baseline's own dual bound. Baseline can also report infeasibility or unboundedness. Adaptive sends `rift proof finish` after its reports. Any of these conditions stops both lanes. [Architecture](docs/architecture.md)
+Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. The controller issues a proof goal when a report can close the run. Adaptive submits its compiled modules with `rift proof finish ./olean` and can retry after rejection. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 
@@ -81,7 +83,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-The MIPLIB Checker verifies each accepted candidate and recomputes its objective. A successful binding records agreement between a model snapshot and the original MPS. The Controller accepts Adaptive's reports without replaying its Lean proof. If `rift proof finish` arrives without enough evidence for a conclusion, the result is `optimal` with `agent_reported` trust, even if the gap is open or unknown. Inspect `proof_finished_ms`, `relative_gap`, `termination.trust`, `dual_trust` and the supporting claims before relying on a global conclusion. [Result semantics and verification](docs/result-semantics.md)
+The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the Lean kernel verified the current goal for the submitted model. Replay does not establish agreement with the original MPS, accept external solver premises or recompute `native_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

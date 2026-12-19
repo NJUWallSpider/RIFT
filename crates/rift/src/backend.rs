@@ -429,14 +429,8 @@ async fn read_events(
                 confirmations.push_back(confirmation);
             }
             WorkerMessage::DualBound { value } => {
-                sink.submit(
-                    Lane::Baseline,
-                    Claim::DualBound {
-                        value,
-                        evidence: None,
-                    },
-                )
-                .await?;
+                sink.submit(Lane::Baseline, Claim::DualBound { value })
+                    .await?;
             }
             WorkerMessage::Finished {
                 status,
@@ -448,32 +442,18 @@ async fn read_events(
                 })
                 .await?;
                 if let Some(value) = bound {
-                    sink.submit(
-                        Lane::Baseline,
-                        Claim::DualBound {
-                            value,
-                            evidence: None,
-                        },
-                    )
-                    .await?;
+                    sink.submit(Lane::Baseline, Claim::DualBound { value })
+                        .await?;
                 }
                 while !confirmations.is_empty() {
                     finish_incumbent(&mut confirmations, &mut incumbent).await?;
                 }
                 let claim = match status {
-                    WorkerStatus::Infeasible => Some(Claim::Infeasible { evidence: None }),
-                    WorkerStatus::Unbounded if incumbent.is_some() => {
-                        Some(Claim::Unbounded { evidence: None })
-                    }
-                    WorkerStatus::Optimal => {
-                        incumbent
-                            .zip(bound)
-                            .map(|(solution, bound)| Claim::Optimal {
-                                solution,
-                                bound,
-                                evidence: None,
-                            })
-                    }
+                    WorkerStatus::Infeasible => Some(Claim::Infeasible),
+                    WorkerStatus::Unbounded if incumbent.is_some() => Some(Claim::Unbounded),
+                    WorkerStatus::Optimal => incumbent
+                        .zip(bound)
+                        .map(|(solution, bound)| Claim::Optimal { solution, bound }),
                     _ => None,
                 };
                 if let Some(claim) = claim {

@@ -13,7 +13,7 @@ def build (s : IndexSpace I) (c : I → Rat) (name : I → String) : Model I whe
   objective := ⟨.min, Affine.sum s fun i => c i * Affine.var i⟩
   groups := #[demand s]
 
--- Bind this instance of min X + 2Y, X + Y ≥ 3, X,Y ∈ {0,1,2,3}.
+-- Concrete instance of min X + 2Y, X + Y ≥ 3, X,Y ∈ {0,1,2,3}.
 def price (i : Fin 2) : Rat := if i.val = 0 then 1 else 2
 def colName (i : Fin 2) := if i.val = 0 then "X" else "Y"
 def baseModel := build (.fin 2) price colName

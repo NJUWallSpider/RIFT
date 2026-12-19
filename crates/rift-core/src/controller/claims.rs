@@ -60,13 +60,6 @@ impl Controller {
                 None,
                 effects,
             ),
-            Claim::DualBound { evidence: None, .. }
-            | Claim::Infeasible { evidence: None }
-            | Claim::Unbounded { evidence: None }
-                if lane == Lane::Adaptive =>
-            {
-                self.reject(id, "adaptive claims require evidence".into(), None, effects);
-            }
             Claim::Retract { claim_id } if lane == Lane::Adaptive => {
                 self.retract(id, claim_id, effects);
             }

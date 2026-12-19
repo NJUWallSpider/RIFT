@@ -12,7 +12,8 @@
     "declaration": { "type": "string", "minLength": 1, "maxLength": 512 },
     "source_bytes": { "type": "integer", "minimum": 1, "maximum": 268435456 },
     "solution_bytes": { "$ref": "#/$defs/unsigned", "minimum": 1 },
-    "evidence_bytes": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+    "goal_id": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+    "archive_bytes": { "type": "integer", "minimum": 1, "maximum": 536870912 },
     "claim_id": { "$ref": "#/$defs/unsigned" },
     "value": { "type": "number" }
   },
@@ -22,7 +23,7 @@
     { "if": { "properties": { "type": { "const": "model_bind" } } }, "then": { "required": ["module", "declaration", "source_bytes"] } },
     { "if": { "properties": { "type": { "const": "primal_solution" } } }, "then": { "required": ["solution_bytes"] } },
     { "if": { "properties": { "type": { "const": "dual_bound" } } }, "then": { "required": ["value"] } },
-    { "if": { "properties": { "type": { "enum": ["dual_bound", "infeasible", "unbounded"] } } }, "then": { "required": ["evidence_bytes"] } },
+    { "if": { "properties": { "type": { "const": "proof_finish" } } }, "then": { "required": ["goal_id", "archive_bytes"] } },
     { "if": { "properties": { "type": { "const": "retract" } } }, "then": { "required": ["claim_id"] } }
   ],
   "$defs": {

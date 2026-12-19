@@ -31,9 +31,7 @@ impl Controller {
                     record.source == Lane::Adaptive
                         && matches!(
                             record.claim,
-                            Claim::DualBound { .. }
-                                | Claim::Infeasible { .. }
-                                | Claim::Unbounded { .. }
+                            Claim::DualBound { .. } | Claim::Infeasible | Claim::Unbounded
                         )
                         && matches!(
                             record.disposition,
@@ -54,8 +52,16 @@ impl Controller {
             ));
         }
 
+        let baseline_end = if self.stop.is_none() && self.baseline_conflict.is_none() {
+            self.baseline_decision(primal)
+        } else {
+            None
+        };
+        // Keep the agent's provisional value in its lane. A Baseline result must
+        // carry the bound that actually supports its decision.
         let mut dual = self.baseline.dual;
-        if let Some(candidate) = self.adaptive.dual
+        if baseline_end.is_none()
+            && let Some(candidate) = self.adaptive.dual
             && dual.is_none_or(|best| candidate.value > best.value)
         {
             dual = Some(candidate);
@@ -104,19 +110,17 @@ impl Controller {
         // An Adaptive bound may improve the displayed gap, but cannot trigger
         // Baseline's early exit. Only a checked incumbent and Baseline's own
         // dual, in the same normalized direction, qualify.
-        if self.stop.is_none()
-            && self.baseline_conflict.is_none()
-            && let Some(termination) = self.baseline_decision(primal)
-        {
+        if let Some(termination) = baseline_end {
             self.snapshot.provisional = None;
             self.stop(termination.reason, termination.elapsed_ms, None, effects);
             self.begin_finalization(termination, effects);
             return;
         }
-        let decision = self.decide(primal, dual, gap);
+        let decision = self.decide(primal);
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
+        self.update_goal(effects);
     }
 
     fn baseline_decision(&self, primal: Option<Incumbent>) -> Option<Termination> {
@@ -144,12 +148,7 @@ impl Controller {
         })
     }
 
-    fn decide(
-        &self,
-        primal: Option<Incumbent>,
-        dual: Option<AcceptedBound>,
-        gap: Gap,
-    ) -> Option<Termination> {
+    fn decide(&self, primal: Option<Incumbent>) -> Option<Termination> {
         use TerminationReason as Reason;
         let at = self.snapshot.elapsed_ms.min(self.config.time_limit_ms);
         if let Some(conflict) = &self.baseline_conflict {
@@ -161,7 +160,12 @@ impl Controller {
         if let Some(stop) = &self.stop {
             return Some(stop.clone());
         }
-        if self.snapshot.baseline.status.has_exited() && self.snapshot.adaptive.status.has_exited()
+        if self.snapshot.baseline.status.has_exited()
+            && self.snapshot.adaptive.status.has_exited()
+            && !matches!(
+                self.snapshot.proof.status,
+                crate::proof::ProofStatus::Replaying | crate::proof::ProofStatus::Verified
+            )
         {
             let limit = [self.snapshot.baseline.status, self.snapshot.adaptive.status]
                 .contains(&LaneStatus::ResourceLimited);
@@ -183,8 +187,12 @@ impl Controller {
                 Termination::new(Reason::Unbounded, at).supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let (Some(primal), Some(dual)) = (primal, dual)
-            && gap.within(self.config.relative_gap_limit)
+        if let (Some(primal), Some(dual)) = (primal, self.adaptive.dual)
+            && crate::proof::closes(
+                primal.bound.value,
+                dual.value,
+                self.config.relative_gap_limit,
+            )
         {
             return Some(
                 Termination::new(Reason::Optimal, at)
@@ -329,11 +337,11 @@ impl LaneMath {
                     self.optimal = Some(conclusion(ConclusionKind::Optimal));
                 }
             }
-            Claim::Infeasible { .. } => {
+            Claim::Infeasible => {
                 self.infeasible
                     .get_or_insert_with(|| conclusion(ConclusionKind::Infeasible));
             }
-            Claim::Unbounded { .. } => {
+            Claim::Unbounded => {
                 self.unbounded
                     .get_or_insert_with(|| conclusion(ConclusionKind::Unbounded));
             }

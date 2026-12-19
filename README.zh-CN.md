@@ -2,7 +2,7 @@
 
 **在求解过程中设计算法的混合整数规划工具**
 
-RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。Adaptive 可直接使用授权工具求解，用 Lean 绑定原始 MPS 并证明全局界、不可行或无界。只有在证明中使用 HiGHS 或 CP-SAT 结果作为前提时，才需要在 Lean 中建立相应模型并调用求解器。宿主负责精确比较模型数据。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
+RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。Adaptive 可直接使用授权工具探索，用 Lean 证明全局界、不可行或无界。宿主常驻的 Lean 进程独立重放证明。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
 
 参阅 [Agent API 速查与示例](lean/agent/README.md)，了解如何独立证明、使用求解器前提，或将松弛模型的界传回原问题。
 
@@ -24,13 +24,15 @@ rift solve examples/first.mps
 
 示例的最优目标值为 **4**。另一个示例 `examples/demand.mps` 放宽了变量域，最优目标值为 **3**。两个样例都附有 [Lean 模型与运行方法](docs/modeling.md)。自己的模型也可直接传入 `.mps` 或 `.mps.gz` 文件。[安装指南](docs/installation.md) · [结果语义](docs/result-semantics.md)
 
-## 绑定与停机
+## 证明验收与停机
 
-Adaptive 在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 查看 `binding`。绑定通过只说明该版本与原始 MPS 一致。
+Adaptive 可在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 查看 `binding`。绑定通过只说明该版本与原始 MPS 一致。
 
-Baseline 自己的对偶界与任一路径的最佳已核验解达到相对 Gap 要求，或 Baseline 报告不可行、无界时，控制器立即停机。Adaptive 提交报告后也可用 `rift proof finish` 立即停机。此时不等待绑定，也不另行复核 Lean 证明。`result.json` 的 `proof_finished_ms` 记录完成信号到达的时间。
+Baseline 自己的对偶界与任一路径的最佳已核验解达到相对 Gap 要求，或 Baseline 给出一致的不可行、无界结论时，控制器直接结束，记为 `solver_reported`。即使 Replay 正在进行，也无需等待。
 
-**如果收到完成信号时还缺少足以得出结论的报告，结果仍为 `optimal`，信任级别为 `agent_reported`。** 实际上下界和 Gap 原样保留。比如最小化问题中已核验目标为 100、下界为 80 时，Gap 仍为 20%。缺失的界值保留为空。
+Adaptive 随时报告进展，数学报告标为 `agent_reported`。条件满足后控制器自动派发目标。Adaptive 用 `rift proof finish ./olean` 提交编译产物，验收失败可修正重提。只有当前目标通过独立 Replay 后，Adaptive 才能以 `lean_replayed` 结束求解。`result.json` 的 `proof` 记录目标、快照、耗时和依赖，`proof_finished_ms` 记录通过时间。
+
+验收仅覆盖所提交的 Lean 模型。模型与原始 MPS 的一致性由绑定单独核对。最终定理必须无前提，求解器回执不能代替证明。`native_decide` 计算公理会记录，但不独立重算。
 
 ## 实验与结果
 

@@ -4,15 +4,15 @@ RIFT 0.5 uses ordinary Lean 4.36.0 functions and Mathlib. An executable `Model V
 
 ## Choose a workflow
 
-Adaptive can use any authorized solver interface directly for exploration, finding solutions and testing ideas. Report a better candidate immediately. An independent Lean proof needs no solver call. When a Lean proof takes a HiGHS or CP-SAT result as a premise, build the model that produced that result in Lean and run the corresponding adapter. Use that actual result directly as a theorem hypothesis. For a different model, prove how the result transfers to the original.
+Adaptive can explore directly with any authorized solver interface. Report improvements immediately and develop general arguments before a goal arrives. Solver calls from Lean are optional. Replay requires a closed proof and does not certify solver receipts.
 
-The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. Compiling the examples alone never starts a solver.
+The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file derives an unconditional lower bound. Compiling the examples alone never starts a solver.
 
 ## Build a model
 
 By default, pass the index space and coefficients to a Lean function. Prove general results with the data conditions as hypotheses, then verify those conditions for the instance. Keeping both parameters abstract avoids expanding large enumerations and coefficient tables during proofs.
 
-Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). Bind the concrete `baseModel` as soon as it is ready. The proof can proceed in parallel.
+Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). The concrete instance must be a top-level `def baseModel`. You can request a separate binding check in parallel.
 
 ```lean
 import RIFT
@@ -96,9 +96,27 @@ See [Schedule.lean](../lean/agent/Schedule.lean) for an executable schedule. CP-
 
 Every `Problem` is minimization-oriented. An upper bound `U` for a maximization problem is an `IsLowerBound` of `-U` after normalization. Restore the original sign and offset for `rift report bound`. Other goals include `IsInfeasible`, `IsUnboundedBelow` and `IsOptimal`. Use `family_holds_of_feasible` and `domain_holds_of_feasible` to recover individual hypotheses. For the fixed exporter, `flatten_correct` and `expand_mip_correct` prove that encoding and decoding assignments preserve feasibility and objective values. `expand_column` preserves each original column name and value.
 
-To use a solver conclusion about `Q`, keep it as an explicit premise with its evidence and numerical assumptions. A [`Relaxation P Q`](../lean/RIFT/Relation.lean) maps feasible points of `P` to feasible points of `Q` without increasing the objective. Given `h : Relaxation P Q`, use `h.transferLowerBound hb` or `h.transferInfeasible hi` to carry a lower bound or infeasibility from `Q` back to `P`. For the reverse direction, establish `Relaxation Q P`. [Proofs.lean](../lean/tests/Proofs.lean) shows both kinds of conclusions. You can also prove the connection directly.
+A [`Relaxation P Q`](../lean/RIFT/Relation.lean) maps feasible points of `P` to feasible points of `Q` without increasing the objective. Given `h : Relaxation P Q`, use `h.transferLowerBound hb` or `h.transferInfeasible hi` to carry a lower bound or infeasibility from `Q` back to `P`. For the reverse direction, establish `Relaxation Q P`. [Proofs.lean](../lean/tests/Proofs.lean) shows both kinds of conclusions. You can also prove the connection directly.
 
-Report candidates with `rift report solution candidate.sol` and record the original-space conclusion with an evidence file. Check acceptance before sending `rift proof finish`, which ends both lanes immediately. Binding and the completion signal have distinct meanings. Read [result semantics](result-semantics.md) before interpreting `optimal`.
+Report candidates with `rift report solution candidate.sol`. Use `rift report bound --value VALUE`, `rift report infeasible` or `rift report unbounded` for mathematical claims. Retract a mistake with `rift report retract <claim_id>`. A report can trigger a new proof goal. Check `proof.module` in `rift status --json`.
+
+For the demand example with zero relative tolerance, a checked objective of 3 and a matching bound, the following `Final.lean` uses [Proof.lean](../lean/agent/Proof.lean). Replace `RIFTGoal.G3` with the current module.
+
+```lean
+import Proof
+import RIFTGoal.G3
+theorem solution : RIFT.Goal baseModel.denote := direct
+#print axioms solution
+```
+
+```sh
+mkdir -p olean
+export LEAN_PATH="olean:$LEAN_PATH"
+for m in BaseModel Proof Final; do lean -o "olean/$m.olean" "$m.lean" || exit 1; done
+rift proof finish ./olean
+```
+
+Submit the complete custom module tree, including any `.olean.private` and `.olean.server` files. Keep trusted libraries and generated goals outside it. The final theorem and all its dependencies must be free of `sorry`, `admit`, `sorryAx` and unauthorized axioms. Check `proof.status` and `proof.last_error` for the Replay verdict. Correct rejected submissions and recompile before retrying. Read [result semantics](result-semantics.md) for the scope of verification.
 
 ## Run the integration tests
 
@@ -111,4 +129,4 @@ uv pip install --offline --no-index --no-deps --no-build --python "$work/venv/bi
 "$work/venv/bin/python" lean/tests/run.py
 ```
 
-For a source checkout, pass `--checker /absolute/path/to/rift-solchecker`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests isolated binding. `--no-bind` skips the platform-dependent binding tests.
+For a source checkout, pass `--checker /absolute/path/to/rift-solchecker`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests independent Replay and isolated binding. `--no-bind` skips the platform-dependent binding tests.
