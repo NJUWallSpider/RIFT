@@ -10,7 +10,7 @@ The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `
 
 ## Build a model
 
-By default, pass the index space and coefficients to a Lean function. Prove general results with the data conditions as hypotheses, then verify those conditions for the instance. Keeping both parameters abstract avoids expanding large enumerations and coefficient tables during proofs.
+Choose independently whether to parameterize the index space and the coefficients. Concrete values simplify direct computation, but unfolding large enumerations or tables can hit Lean’s recursion limit. Abstracting only the coefficients can still leave a large index enumeration to unfold. Parameters can reduce unfolding and make proofs reusable. Verify any hypotheses about the data when applying a general result to the instance.
 
 Save the following as `BaseModel.lean` for [demand.mps](../examples/demand.mps). The concrete instance must be a top-level `def baseModel`. You can request a separate binding check in parallel.
 

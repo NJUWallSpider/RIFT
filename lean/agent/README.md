@@ -31,7 +31,7 @@ rift proof finish ./olean
 
 `import RIFT` 后 `open RIFT`。`$RIFT_API` 的 `BaseModel.lean` 和 `Proof.lean` 演示最小化 `X + 2Y`、证明下界 3。`Ranged.lean` 演示稀疏数据、最大化、目标偏移和区间行。CP 约束见 `Schedule.lean`。
 
-**默认参数化建模。** 将索引空间 `s : IndexSpace I` 和系数函数 `c` 一起传给建模函数，避免证明时展开枚举和大表。数据条件写成假设，实例化时再验证。示例中，`boundFor` 在 `(build s c name).denote` 上证明通用下界，`direct` 代入数据并验证 `∀ i, 1 ≤ price i`。将具体实例命名为顶层 `def baseModel`。
+**按证明需要选择建模方式。** 索引空间 `s : IndexSpace I` 和系数函数 `c` 可分别用具体值或参数。具体值便于直接计算，但长枚举和大表展开时可能触发深递归。只参数化系数仍可能展开索引枚举。参数化便于复用证明，代价是实例化时要验证所用的数据条件。示例中，`boundFor` 证明通用下界，`direct` 代入数据并验证 `∀ i, 1 ≤ price i`。最终实例用顶层 `def baseModel` 定义。
 
 | 用途 | 常用写法 |
 | --- | --- |

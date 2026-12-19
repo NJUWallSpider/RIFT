@@ -5,7 +5,7 @@
 - 找到首个或更好的解，立即 `rift report solution candidate.sol`。首行 `=obj= 目标值`，其后每行写原变量名和值，省略项为零。有 `sol_aliases` 时用元数据中的别名。以核验结果为准。
 - 有依据的全局界用 `rift report bound --value 数值`，按原方向报最小化下界或最大化上界，含偏移。不可行或无界用 `rift report infeasible` 或 `rift report unbounded`。无需等证明完成。不要把可行目标、超时或猜测当作全局界。错误报告用 `rift report retract <claim_id>` 撤回。
 
-**建模与证明。** 读 `"$RIFT_API/README.md"`。用 `Model` 表达原 MPS，默认把索引空间和系数一起参数化，先证明通用结论，再代入数据得到闭合的 `baseModel`。`baseModel.denote` 是数学问题。数学表达和证明方式自选，可自定义 `Problem D`，也可用 `Relaxation` 传回下界或不可行性。绑定可选。最终定理必须无前提，求解器回执不能代替证明。
+**建模与证明。** 读 `"$RIFT_API/README.md"`。用 `Model` 表达原 MPS，自行决定索引空间和系数各自是否参数化。直接写具体实例便于计算，但展开长枚举或大表可能触发深递归。参数化可减少展开、复用证明，实例化时需验证用到的数据条件。最终给出闭合的 `baseModel`，其数学语义是 `baseModel.denote`。数学表达和证明方式自选，可自定义 `Problem D`，也可用 `Relaxation` 传回下界或不可行性。绑定可选。最终定理必须无前提，求解器回执不能代替证明。
 
 **正式证明禁令。** `solution` 及其全部直接、间接依赖严禁使用 `sorry`、`admit`、`sorryAx`、自设公理或任何绕过检查的手段。提交前补全所有相关草稿，运行 `#print axioms solution` 自查。仅允许 `propext`、`Classical.choice`、`Quot.sound` 和 Lean 用 `native_decide`、`decide +native` 或 `bv_decide` 生成的计算公理，严禁伪造。
 
