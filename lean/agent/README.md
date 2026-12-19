@@ -5,7 +5,7 @@
 | 探索、猜界、找解 | 直接用 Python、C++ 或授权求解器。尽早 `rift report solution candidate.sol` |
 | 独立证明 | `BaseModel.lean` 建原模型，`Proof.lean` 看 `direct`。无需从 Lean 重跑探索 |
 | 用 HiGHS 或 CP-SAT 的结论作前提 | `Solve.lean` 调用后端，`Proof.lean` 看 `fromSolver`，直接采用实际返回的结论 |
-| 把松弛问题的结论传回原模型 | 用 `Relaxation` 传回下界或不可行性。只绑定原模型 |
+| 把子问题的结论传回原模型 | 可自行证明，或用 `Relaxation` 传回下界或不可行性 |
 
 ## 选一个例子
 
@@ -43,9 +43,13 @@ lean --run Solve.lean highs      # 用原模型的下界，或选 cp-sat
 - `.ok r` 表示收到回执。核对 `r.raw.status`、`r.raw.nativeStatus`。`r.raw.objective` 是候选目标，`r.raw.bestBound` 才是原方向的全局界，二者均可能为 `none`。`r.raw.value? m i` 按键取候选值。`r.evidenceId` 指向模型、参数、原生输出及 `receipt.json`。浮点转有理数只保留返回值。界与目标末位可能不同，取整要保持界的方向。
 - 若求解器返回原模型下界 3，可直接写成定理前提 `(h : IsLowerBound baseModel.denote 3)`。
 
-## 把松弛问题的结论传回原模型
+## 数学表达与结论传递
 
-设 `P` 是原问题 `baseModel.denote`，`Q` 是松弛问题 `q.denote`。用 `def h : Relaxation P Q where` 给出映射 `map`，证明它把 `P` 的可行解映到 `Q` 的可行解（`feasible_preserved`），且目标值不增加（`objective_le`）。结论从 `Q` 传回 `P`。
+只绑定原模型，最终结论针对 `baseModel.denote`。证明可用任意 Lean 定义和定理。
+
+- `m : Model V` 用于展开、绑定 MPS 和调用求解器。`m.denote : Problem (V → ℝ)` 是它的数学语义。
+- 可自定义 `Problem D`，只需给出 `feasible : D → Prop` 和 `objective : D → ℝ`（最小化）。`D` 可以是排列、图等任意类型，纯数学推理无需转成 `Model`。
+- 对任意两个 `Problem`，可用 `def h : Relaxation P Q where` 定义从 `P` 到 `Q` 的映射 `map`，证明它保持可行性（`feasible_preserved`）且目标值不增加（`objective_le`）。下界或不可行性从 `Q` 传回 `P`。
 
 ```lean
 import RIFT
