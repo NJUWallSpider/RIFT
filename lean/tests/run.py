@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ API = LIBRARY / "agent"
 EXAMPLES = LIBRARY.parent / "examples"
 sys.path.insert(0, str(LIBRARY))
 import bind  # noqa: E402
+import solver  # noqa: E402
 
 
 def run(args, cwd, env, *, success=True):
@@ -48,6 +50,7 @@ def configure(project):
                   RIFT_LIBRARY_HASH=bind.digest(roots[0] / "RIFT.olean"),
                   RIFT_MODEL_BACKENDS="highs,cpSat", RIFT_SOLVER_THREADS="2")
     config.pop("RIFT_SOLVER_ARTIFACTS", None)
+    config.pop("RIFT_SOLVER_SERVICE", None)
     return config, Path(prefix) / "bin/lean"
 
 
@@ -241,6 +244,22 @@ def check_bindings(work, env, exact):
     submit("Traversal", {"../path": demand}, "Demand", "Demand.base", error="invalid Lean name")
 
 
+def check_lp_dual():
+    # The rounded-down row price is weaker than the optimal objective. No
+    # tolerance or rounding may promote it to the stronger bound.
+    def model(lower):
+        return io.StringIO("\n".join(json.dumps(row) for row in [
+            ["rift-linear", 1, "min", "7/2", 1, 1],
+            ["c", "x", "real", lower, None], ["o", [[0, "1/3"]]],
+            ["r", "row", "G", "1/1", [[0, "1/1"]]],
+        ]))
+
+    y = 1 / 3
+    assert solver.lp_bound(model("0/1"), [y]) == Fraction(7, 2) + Fraction(y) < Fraction(23, 6)
+    assert solver.lp_bound(model(None), [y]) is None
+    assert solver.lp_bound(model("0/1"), [-1.0]) is None
+
+
 def main():
     base = Path.home() / "Library/Application Support/rift" if sys.platform == "darwin" else (
         Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rift")
@@ -253,6 +272,7 @@ def main():
     args = parser.parse_args()
     env, lean = configure(args.project.resolve())
     checker = args.checker.resolve(strict=True)
+    check_lp_dual()
     with tempfile.TemporaryDirectory(prefix="rift-tests-") as tmp:
         work = Path(tmp).resolve()
         exact = {}

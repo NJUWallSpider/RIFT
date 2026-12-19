@@ -43,8 +43,16 @@ def write (out : IO.FS.Stream) (m : FlatModel n) : IO Unit := do
     Wire.emit out #[.str "cp", .str r.name, constraint r.con]
   out.flush
 
-def solve {V : Type} (m : Model V) (opts : SolveOptions := {}) :
-    IO (Except SolveError SolveReceipt) := do
+/-- The isolated host exporter uses the same CP stream as standalone solves. -/
+def exportModel {V : Type} (m : Model V) : IO Unit := do
+  match flatten m with
+  | .ok f => write (← IO.getStdout) f
+  | .error e => throw (IO.userError (toString e))
+
+def solve {V : Type} (m : Model V) (opts : SolveOptions := {})
+    (origin : Solver.Origin m := by riftCaptureModel) : IO (Except SolveError SolveReceipt) := do
+  if (← IO.getEnv "RIFT_SOLVER_SERVICE").isSome then
+    return ← Solver.managed .cpSat m opts origin
   match flatten m with
   | .error e => return .error (.model e)
   | .ok f => Solver.run .cpSat opts m.index.size (write · f)

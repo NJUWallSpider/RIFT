@@ -1,4 +1,4 @@
-"""Fixed RIFT adapters. Run in the Adaptive workspace, outside the Baseline process."""
+"""Fixed RIFT adapters. Session solves run in a managed process outside the Agent workspace."""
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,10 @@ import math
 import os
 from pathlib import Path
 import shutil
+import socket
+import struct
 import sys
+import tempfile
 import time
 import uuid
 from fractions import Fraction
@@ -29,7 +32,9 @@ def dump(path, obj):
 
 
 def number(x):
-    """An integer or the exact rational represented by the returned binary64 bits."""
+    """Preserve exact rational bounds and all the bits of native binary64 results."""
+    if isinstance(x, Fraction):
+        return f"{x.numerator}/{x.denominator}"
     if x is None or not math.isfinite(x):
         return None
     n, d = x.as_integer_ratio()
@@ -91,6 +96,114 @@ def raw(status, native, incumbent=None, objective=None, bound=None):
     return dict(status=status, nativeStatus=native, objective=number(objective),
                 bestBound=number(bound), incumbent=None if incumbent is None else
                 [number(x) for x in incumbent])
+
+
+def submit(backend, cfg, data, root):
+    """Freeze imported custom modules. No model key or expansion comes from the client."""
+    origin = json.loads(Path(data).read_text())
+    if "unsupported" in origin["model"]:
+        raise ValueError(origin["model"]["unsupported"]["reason"])
+    workspace = Path(os.environ["RIFT_WORKSPACE"]).resolve()
+    roots = [Path(p).resolve() for p in os.environ["LEAN_PATH"].split(os.pathsep) if p]
+    with tempfile.TemporaryFile() as archive:
+        for name in sorted(set(origin["modules"])):
+            stem = name.replace(".", "/") + ".olean"
+            src = next((p / stem for p in roots if (p / stem).is_file()), None)
+            if src is None or not src.resolve().is_relative_to(workspace):
+                continue
+            for suffix in ("", ".server", ".private"):
+                part = Path(str(src) + suffix)
+                if not part.is_file():
+                    continue
+                rel = (stem + suffix).encode()
+                archive.write(struct.pack("<HQ", len(rel), part.stat().st_size))
+                archive.write(rel)
+                with part.open("rb") as f:
+                    shutil.copyfileobj(f, archive)
+        require(archive.tell(), "import a compiled model module in your solve script")
+        require(archive.tell() <= 512 * 1024 * 1024, "model modules exceed the 512 MiB limit")
+        queue(backend, cfg, root, origin["model"], archive)
+
+
+def queue(backend, cfg, root, model_term, archive):
+    request = str(uuid.uuid4())
+    header = json.dumps(dict(protocol_version=int(os.environ["RIFT_PROTOCOL_VERSION"]),
+                             request_id=request, model_id=os.environ["RIFT_MODEL_ID"],
+                             type="solve_model", backend=backend, options=cfg,
+                             model=model_term, archive_bytes=archive.tell())).encode()
+    require(len(header) <= 64 * 1024,
+            "model application exceeds 64 KiB. Move large data into the imported model module")
+
+    def send(out):
+        out.write(struct.pack(">I", len(header)) + header)
+        archive.seek(0)
+        shutil.copyfileobj(archive, out)
+        out.flush()
+
+    def receive(stream):
+        size, = struct.unpack(">I", stream.read(4))
+        reply = json.loads(stream.read(size))
+        require(reply["request_id"] == request and reply["accepted"], reply.get("detail"))
+        return reply["detail"]
+
+    if "RIFT_REPORT_MAILBOX" in os.environ:
+        mailbox = Path(os.environ["RIFT_REPORT_MAILBOX"])
+        temp = mailbox / "requests" / (request + ".tmp")
+        with temp.open("xb") as out:
+            send(out)
+        temp.rename(temp.with_suffix(".request"))
+        path = mailbox / "replies" / (request + ".reply")
+        deadline = time.monotonic() + 120
+        while not path.exists():
+            require(time.monotonic() < deadline, "solver queue acknowledgment timed out")
+            time.sleep(0.02)
+        with path.open("rb") as stream:
+            key = receive(stream)
+    else:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(120)
+            conn.connect(os.environ["RIFT_REPORT_SOCKET"])
+            with conn.makefile("rwb") as stream:
+                send(stream)
+                key = receive(stream)
+
+    receipt = root / key / "receipt.json"
+    error = root / (key + ".error")
+    while not receipt.exists():
+        if error.exists():
+            raise ValueError(error.read_text())
+        time.sleep(0.04)
+    print(receipt.read_text())
+
+
+def lp_bound(stream, multipliers):
+    """Use exact input rationals and c - Aᵀy. Never use an LP incumbent as a bound."""
+    stream.seek(0)
+    sense, offset, columns, costs, count = model(stream, "rift-linear")
+    require(len(multipliers) == count, "wrong dual dimension")
+    reduced = [Fraction()] * len(columns)
+    for i, k in costs:
+        reduced[i] = rational(k)
+    value = rational(offset)
+    for multiplier in multipliers:
+        _, relation, b, terms = record(stream, "r")
+        if not math.isfinite(multiplier):
+            return None
+        y = Fraction(multiplier)
+        if not y:
+            continue
+        if relation != "E" and (relation == "G") != ((y > 0) == (sense == "min")):
+            return None
+        value += y * rational(b)
+        for i, k in terms:
+            reduced[i] -= y * rational(k)
+    for r, (_, _, lo, hi) in zip(reduced, columns, strict=True):
+        if r:
+            endpoint = lo if (r > 0) == (sense == "min") else hi
+            if endpoint is None:
+                return None
+            value += r * rational(endpoint)
+    return value
 
 
 def highs(stream, cfg, folder):
@@ -156,6 +269,7 @@ def highs(stream, cfg, folder):
     backend = folder / "backend.mps"
     require(solver.writeModel(str(backend)) != hs.HighsStatus.kError, "cannot archive HiGHS model")
     result = solver.run()
+    require(result != hs.HighsStatus.kError, "HiGHS failed")
     native = solver.getModelStatus()
     status = {
         "kOptimal": "optimalReported", "kInfeasible": "infeasibleReported",
@@ -170,15 +284,19 @@ def highs(stream, cfg, folder):
         values, obj = sol.col_value, info.objective_function_value
         if status == "unknown":
             status = "feasibleReported"
-    if mip and info.valid and status in ("optimalReported", "timeLimit", "resourceLimit",
-                                          "interrupted", "feasibleReported"):
-        best = info.mip_dual_bound
-    elif status == "optimalReported":
-        best = obj
+    source = None
+    if mip and info.valid and native.name in ("kOptimal", "kTimeLimit", "kSolutionLimit",
+                                               "kIterationLimit", "kMemoryLimit"):
+        best, source = info.mip_dual_bound, "mip_dual_bound"
+    elif not mip and status == "optimalReported" and info.valid and sol.dual_valid:
+        best, source = lp_bound(stream, sol.row_dual), "lp_dual_rational"
     dump(folder / "native.json", {"modelStatus": native.name, "runStatus": result.name,
-         "solution": values, "objective": obj, "bestBound": None if best is None else best.hex(),
+         "solution": values, "objective": obj, "bestBound": number(best),
+         "rowDual": sol.row_dual if source == "lp_dual_rational" else None,
          "elapsed": solver.getRunTime(), "parameters": settings})
-    return raw(status, native.name, values, obj, best), solver.version(), backend
+    result = raw(status, native.name, values, obj, best)
+    result["boundSource"] = source if result["bestBound"] else None
+    return result, solver.version(), backend
 
 
 def cp_sat(stream, cfg, folder):
@@ -305,9 +423,12 @@ def cp_sat(stream, cfg, folder):
     if status in (cp.FEASIBLE, cp.OPTIMAL):
         values = [solver.value(var) for var in variables]
         obj = solver.objective_value
-        best = solver.best_objective_bound
+        best = solver.best_objective_bound if costs else rational(offset)
     (folder / "native.txt").write_text(f"{solver.parameters}\n{solver.response_proto}\n")
-    return raw(statuses[status], solver.status_name(status), values, obj, best), ortools.__version__, backend
+    result = raw(statuses[status], solver.status_name(status), values, obj, best)
+    source = "best_objective_bound" if costs else "constant_objective"
+    result["boundSource"] = source if result["bestBound"] else None
+    return result, ortools.__version__, backend
 
 
 def main(backend, opts, data):
@@ -316,7 +437,11 @@ def main(backend, opts, data):
     if policy is not None:
         require(backend in policy.split(","), f"{backend} is not authorized for this session")
     cfg = options(json.loads(opts))
-    key = uuid.uuid4().hex
+    if "RIFT_SOLVER_SERVICE" in os.environ:
+        return submit(backend, cfg, data, Path(os.environ["RIFT_SOLVER_SERVICE"]))
+    # Standalone runs produce local diagnostics only. The host never discovers
+    # records by scanning this or any other directory.
+    key = os.environ.get("RIFT_HOST_REQUEST", uuid.uuid4().hex)
     folder = Path(os.environ.get("RIFT_SOLVER_ARTIFACTS", ".rift-solves")) / key
     folder.mkdir(mode=0o700, parents=True)
     path = folder / "model.jsonl"
@@ -326,11 +451,19 @@ def main(backend, opts, data):
         result, version, actual = (highs if backend == "highs" else cp_sat)(stream, cfg, folder)
         require(stream.read(1) == "", "trailing model records")
     result["wallTimeMs"] = round((time.monotonic() - start) * 1000)
-    receipt = dict(version=1, requestId=key, modelHash=digest(path), backendModelHash=digest(actual),
+    native = folder / ("native.json" if backend == "highs" else "native.txt")
+    published = Path(os.environ["RIFT_PUBLISHED_ROOT"]) / key if "RIFT_HOST_REQUEST" in os.environ else folder
+    receipt = dict(version=1, sessionId=os.environ.get("RIFT_HOST_SESSION"), nativeHash=digest(native),
+                   numericalPolicy="Native solver tolerances apply. Binary64 bounds are recorded "
+                                   "exactly. LP dual bounds are recomputed over rationals.",
+                   requestId=key, modelHash=digest(path), backendModelHash=digest(actual),
                    solver=backend, solverVersion=version, adapterHash=digest(Path(__file__)),
-                   options=cfg, raw=result, evidenceId=str(folder))
+                   options=cfg, raw=result, evidenceId=str(published))
+    if "RIFT_HOST_REQUEST" in os.environ:
+        receipt.update(json.loads(os.environ["RIFT_HOST_BINDING"]))
     dump(folder / "receipt.json", receipt)
-    print(json.dumps(receipt, allow_nan=False, separators=(",", ":")))
+    if "RIFT_HOST_REQUEST" not in os.environ:
+        print(json.dumps(receipt, allow_nan=False, separators=(",", ":")))
 
 
 if __name__ == "__main__":

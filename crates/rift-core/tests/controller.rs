@@ -721,6 +721,26 @@ fn exact_goals_certify_only_the_threshold_in_original_units() {
 }
 
 #[test]
+fn incomplete_solver_premises_never_finish_adaptive() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, Claim::Infeasible);
+    let mut reply = run.submission();
+    if let Event::ReplayCompleted { outcome, .. } = &mut reply {
+        outcome.solver_premise_count = 1;
+    }
+    run.event(reply);
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Rejected
+    );
+    assert!(run.controller.snapshot().proof_finished_ms.is_none());
+    assert!(!run.controller.can_commit());
+    let complete = run.submission();
+    run.event(complete);
+    run.finish(TerminationReason::Infeasible);
+}
+
+#[test]
 fn failed_replay_allows_retry_but_ignores_late_results() {
     let mut run = Run::min();
     let claim = run.claim(Lane::Adaptive, Claim::Infeasible);

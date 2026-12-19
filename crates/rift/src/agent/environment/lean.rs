@@ -94,6 +94,10 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("../../../../../lean/RIFT/Wire.lean"),
     ),
     (
+        "RIFT/Solver/Capture",
+        include_str!("../../../../../lean/RIFT/Solver/Capture.lean"),
+    ),
+    (
         "RIFT/Solver/Result",
         include_str!("../../../../../lean/RIFT/Solver/Result.lean"),
     ),
@@ -227,6 +231,7 @@ impl Environment {
             .join(",");
         let api = self.tools_root.join("api");
         fs::create_dir_all(&api)?;
+        fs::create_dir_all(self.tools_root.join("solves"))?;
         for (folder, files) in [(&self.tools_root, TOOLS), (&api, AGENT_API)] {
             for &(name, content) in files {
                 let dest = folder.join(name);
@@ -244,8 +249,12 @@ impl Environment {
             ("RIFT_MODEL_BACKENDS".into(), backends),
             ("RIFT_SOLVER_THREADS".into(), threads.to_string()),
             (
-                "RIFT_SOLVER_ARTIFACTS".into(),
-                string(&self.cwd.join(".rift-solves"))?,
+                "RIFT_SOLVER_SERVICE".into(),
+                string(&self.tools_root.join("solves"))?,
+            ),
+            (
+                "RIFT_PROTOCOL_VERSION".into(),
+                rift_core::protocol::PROTOCOL_VERSION.to_string(),
             ),
         ]);
         if crate::bootstrap::using_fixtures() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
@@ -273,7 +282,7 @@ impl Environment {
         Ok(())
     }
 
-    pub(crate) fn replay(&self) -> Result<Option<crate::proof::Replay>> {
+    pub(crate) fn replay(&self, session_id: SessionId) -> Result<Option<crate::proof::Replay>> {
         let Some(prefix) = self.environment.get("RIFT_LEAN_PREFIX") else {
             return Ok(None);
         };
@@ -281,6 +290,14 @@ impl Environment {
             Path::new(prefix),
             self.tools_root.clone(),
             &self.environment["LEAN_PATH"],
+            crate::proof::solver::Service::new(
+                session_id,
+                self.python.clone(),
+                self.tools_root.clone(),
+                self.environment["RIFT_MODEL_BACKENDS"].clone(),
+                self.environment["RIFT_SOLVER_THREADS"].parse()?,
+                library_hash(),
+            ),
         )
         .map(Some)
     }

@@ -4,7 +4,7 @@ RIFT 0.5 uses ordinary Lean 4.36.0 functions and Mathlib. An executable `Model V
 
 ## Choose a workflow
 
-Adaptive can explore directly with any authorized solver interface. Report improvements immediately and develop general arguments before a goal arrives. Solver calls from Lean are optional. Replay requires a closed proof and does not certify solver receipts.
+Adaptive can explore directly with any authorized solver interface. Report improvements immediately and develop general arguments before a goal arrives. Use the Lean solver interfaces when a result will serve as a proof premise. A self-contained proof needs no solver calls.
 
 The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file derives an unconditional lower bound. Compiling the examples alone never starts a solver.
 
@@ -83,7 +83,9 @@ lean -o BaseModel.olean BaseModel.lean
 lean --run Solve.lean
 ```
 
-Use `CPSAT.solve` for CP-SAT. The `highs` and `cp-sat` backend permissions apply. The pinned Python adapters run in Adaptive's environment with its thread budget. Each successful call saves the input, backend model, native result and `receipt.json` under `.rift-solves/<requestId>/`. `raw.incumbent` follows the model's index order. `raw.objective` and `raw.bestBound` use the original objective direction. The rational representation of a floating-point answer captures the returned binary value. Its mathematical validity still depends on the solver and the numerical conversion.
+Use `CPSAT.solve` for CP-SAT. The `highs` and `cp-sat` backend permissions apply. Import the compiled model module in the solve script. Pass the model name or a constructor call directly, including inside a loop, for example `HiGHS.solve (block l r) opts`. An internal Lean default argument captures the application. A helper that receives only an opaque runtime `Model` loses its origin. Pass the constructor arguments into the helper instead. Keep the same definition and arguments in the proof. A changed model or data requires a new solve even if the resulting solver input happens to be identical.
+
+The host runs the pinned adapters within the shared Adaptive thread budget. Each completed session solve publishes the input, backend model, native result and `receipt.json` under the read-only `tools/solves/<requestId>/`. Standalone runs outside RIFT produce local diagnostics only. `raw.incumbent` follows the model's index order. `raw.objective` and `raw.bestBound` use the original objective direction. The rational representation of a floating-point answer captures the returned binary value. Its mathematical validity still depends on the solver and the numerical conversion.
 
 | Backend | Supported input |
 | --- | --- |
@@ -108,6 +110,17 @@ import RIFTGoal.G3
 theorem solution : RIFT.Goal baseModel.denote := direct
 #print axioms solution
 ```
+
+Alternatively, after a session call to `HiGHS.solve baseModel` or `CPSAT.solve baseModel` reports a global lower bound of at least 3, this theorem meets the same goal.
+
+```lean
+import BaseModel
+import RIFTGoal.G3
+theorem solution (h : RIFT.IsLowerBound baseModel.denote 3) :
+    RIFT.Goal baseModel.denote := h
+```
+
+Use explicit independent parameters or arrows for any number of `IsLowerBound m.denote L`, `IsInfeasible m.denote` and `IsUnboundedBelow m.denote` premises. Use a closed model expression such as `(block 0 9 0 9)` and an exact real numeral or fraction for `L`. State any other assumptions as lemmas you prove. The submission command stays the same. The first submission and retries require neither a new expansion nor a new solve.
 
 ```sh
 mkdir -p olean

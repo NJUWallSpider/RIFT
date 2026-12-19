@@ -26,6 +26,12 @@ pub enum ReportOperation {
         goal_id: u64,
         archive_bytes: u64,
     },
+    SolveModel {
+        backend: String,
+        options: serde_json::Value,
+        model: serde_json::Value,
+        archive_bytes: u64,
+    },
     ModelBind {
         module: String,
         declaration: String,

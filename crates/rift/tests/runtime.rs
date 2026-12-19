@@ -1007,3 +1007,81 @@ fn highs_receives_only_improving_checked_artifacts_unless_disabled() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires RIFT_LEAN_PREFIX, RIFT_MATHLIB_PACKAGES, RIFT_PYTHON with pinned solvers and host sandbox"]
+fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
+    let f = Fixture::new();
+    fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
+    let cmd = f
+        .solve("limit", 180., true, "json")
+        .env(
+            "RIFT_LEAN_PREFIX",
+            std::env::var_os("RIFT_LEAN_PREFIX").unwrap(),
+        )
+        .env(
+            "RIFT_TEST_SOLVER_PYTHON",
+            std::env::var_os("RIFT_PYTHON").unwrap(),
+        )
+        .args(["--relative-gap", "0.01", "--agent-backends", "open"])
+        .env("RIFT_TEST_CODEX_SCENARIO", "solver_real")
+        .output()
+        .unwrap();
+    let root = f.root();
+    let transcript = fs::read_to_string(root.join("adaptive/stderr.log")).unwrap_or_default();
+    eprintln!("{transcript}");
+    let result = checked(cmd, 0);
+    let verdict = result.proof.replay.as_ref().unwrap();
+    eprintln!(
+        "Conditional Replay took {} ms including {} ms of solver checks",
+        verdict.total_ms, verdict.solver_check_ms
+    );
+    assert_eq!(result.status, TerminationReason::Optimal);
+    assert_eq!(result.proof.attempts, 5);
+    assert_eq!(result.proof.status, rift_core::proof::ProofStatus::Verified);
+    assert_eq!(verdict.native_axiom_count, 1);
+    assert!(verdict.native_axioms[0].contains("start._native.native_decide.ax_"));
+    assert_eq!(verdict.solver_premise_count, 6);
+    let deps = &verdict.solver_dependencies;
+    assert_eq!(deps.len(), 6);
+    assert!(
+        deps.iter()
+            .all(|d| d.model_key.len() == 64 && d.session_id == result.session_id)
+    );
+    assert_ne!(deps[0].request_id, deps[1].request_id);
+    assert_ne!(deps[0].model_key, deps[1].model_key);
+    assert_eq!(deps[0].model_hash, deps[1].model_hash);
+    assert_eq!(deps[0].request_id, deps[5].request_id);
+    assert_eq!(deps[2].normalized_bound.as_deref(), Some("-5/2"));
+    assert_eq!(deps[2].offset, "1/2");
+    assert_eq!(deps[2].sense, "max");
+    assert_eq!(deps[3].native_status, "kUnbounded");
+    // The same constructor was solved with opposite objective senses.
+    let receipt = |index: usize| -> serde_json::Value {
+        let path = root
+            .join("tools/solves")
+            .join(&deps[index].request_id)
+            .join("receipt.json");
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    };
+    let (max, min) = (receipt(2), receipt(3));
+    assert_eq!(min["reusedDeclarations"], true);
+    assert_eq!(min["declarationsHash"], max["declarationsHash"]);
+    assert_ne!(min["applicationHash"], max["applicationHash"]);
+    assert_ne!(deps[2].model_key, deps[3].model_key);
+    assert_eq!(deps[4].native_status, "INFEASIBLE");
+    assert_eq!(deps[5].required.as_deref(), Some("297/100"));
+    assert_eq!(fs::read_dir(root.join("tools/solves")).unwrap().count(), 5);
+    let log = fs::read_to_string(root.join("model-expansions.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 5);
+    for dep in deps {
+        assert_eq!(log.matches(&dep.request_id).count(), 1);
+    }
+    assert!(
+        result
+            .termination
+            .detail
+            .unwrap()
+            .contains("session solver records")
+    );
+}

@@ -101,6 +101,15 @@ impl Environment {
         fs::create_dir_all(&scratch)?;
         let venv = root.join(".venv");
         let python = venv.join("bin/python");
+        // Test fixtures skip installation of the packaged wheelhouse.
+        #[cfg(feature = "test-fixtures")]
+        let python = if crate::bootstrap::using_fixtures() {
+            std::env::var_os("RIFT_TEST_SOLVER_PYTHON")
+                .map(PathBuf::from)
+                .unwrap_or(python)
+        } else {
+            python
+        };
 
         let mut access = BTreeMap::new();
         #[cfg(target_os = "macos")]

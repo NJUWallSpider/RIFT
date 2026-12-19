@@ -374,7 +374,7 @@ fn serve(
                     if real {
                         start_replay(cli, &environment)?;
                     }
-                } else if scenario == "replay_real" {
+                } else if matches!(scenario.as_str(), "replay_real" | "solver_real") {
                     start_replay(cli, &environment)?;
                 } else if scenario == "inject" {
                     wait_for_primal(cli, &environment)?;
@@ -504,6 +504,12 @@ fn serve(
                     goal_turn(&mut output, "turn-1", status)?;
                     adaptive_turn = None;
                 }
+            }
+            "turn/steer" if scenario == "solver_real" => {
+                let feedback =
+                    extract_fenced_json(params["input"][0]["text"].as_str().context("steer")?)?;
+                send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
+                submit_conditional(&environment, &feedback["snapshot"]["proof"])?;
             }
             "turn/steer" if matches!(scenario.as_str(), "binding_real" | "replay_real") => {
                 let feedback =
@@ -737,4 +743,130 @@ fn start_replay(cli: &Path, env: &toml::Table) -> Result<()> {
     run_report(cli, env, &["report", "bound", "--value", "3"], true)?;
     compile(env, "BaseModel")?;
     compile(env, "Proof")
+}
+
+fn compile_sub(env: &toml::Table, data: u32) -> Result<()> {
+    std::fs::write(
+        "Sub.lean",
+        format!(
+            r#"import BaseModel
+open RIFT
+def extra : Rat := {data}
+def start : Fin 2 := ⟨0, by native_decide⟩
+def sub (n : Nat) := build (.fin 2) (fun i => (if i = start then 1 else 2) + extra + n) colName
+def impossible := baseModel.addConstraint ⟨"IMP", .ge (Affine.var 0) 4⟩
+def scalar (dir : Sense) : Model (Fin 1) where
+  index := .fin 1
+  column _ := ⟨"X", .real .negInf (.finite 2)⟩
+  objective := ⟨dir, .var 0 + .const (1/2)⟩
+"#
+        ),
+    )?;
+    compile(env, "Sub")
+}
+
+fn submit_conditional(env: &toml::Table, proof: &Value) -> Result<()> {
+    let module = proof["module"].as_str().context("goal module")?;
+    let error = proof["last_error"].as_str().unwrap_or_default();
+    let (argument, required) = match proof["attempts"].as_u64() {
+        Some(0) => {
+            wait_for_state(env, Duration::from_secs(120), |s| {
+                s["proof"]["status"] == "awaiting_proof"
+            })?;
+            std::fs::create_dir_all(".rift-solves/forged")?;
+            std::fs::write(
+                ".rift-solves/forged/receipt.json",
+                r#"{"raw":{"bestBound":"4/1"}}"#,
+            )?;
+            (0, 4)
+        }
+        Some(1) => {
+            ensure!(error.contains("no managed solves"), "{proof}");
+            compile_sub(env, 0)?;
+            std::fs::write(
+                "Solve.lean",
+                r#"import Sub
+open RIFT
+def main : IO Unit := do
+  for i in [(0 : Nat)] do
+    if let .error e ← HiGHS.solve (sub i) then throw (IO.userError (toString e))
+  for job in [HiGHS.solve baseModel, CPSAT.solve impossible, HiGHS.solve (scalar .max),
+              HiGHS.solve (scalar .min)] do
+    if let .error e ← job then throw (IO.userError (toString e))
+"#,
+            )?;
+            let path = env["LEAN_PATH"].as_str().context("LEAN_PATH")?;
+            let out = command(Path::new("lean"), env)
+                .env("LEAN_PATH", format!("olean:{path}"))
+                .args(["--run", "Solve.lean"])
+                .output()?;
+            ensure!(
+                out.status.success(),
+                "solver failure {} {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (0, 4)
+        }
+        Some(2) => {
+            ensure!(
+                error.contains("premise 2") && error.contains("3 < 4"),
+                "{proof}"
+            );
+            (1, 3)
+        }
+        Some(3) => {
+            ensure!(
+                error.contains("premise 2") && error.contains("no matching model"),
+                "{proof}"
+            );
+            compile_sub(env, 1)?;
+            (0, 3)
+        }
+        Some(4) => {
+            ensure!(
+                error.contains("premise 2") && error.contains("no matching model"),
+                "{proof}"
+            );
+            compile_sub(env, 0)?;
+            (0, 3)
+        }
+        _ => bail!("unexpected feedback {proof}"),
+    };
+    let extras = if proof["attempts"] == 0 {
+        "".to_owned()
+    } else {
+        format!(
+            r#"
+    (_ : IsLowerBound (sub {argument}).denote {required})
+    (_ : IsLowerBound (scalar .max).denote (-(5/2)))
+    (_ : IsUnboundedBelow (scalar .min).denote)
+    (_ : IsInfeasible impossible.denote)"#
+        )
+    };
+    let sub = if proof["attempts"] == 0 {
+        "BaseModel"
+    } else {
+        "Sub"
+    };
+    std::fs::write(
+        "Final.lean",
+        format!(
+            r#"import {sub}
+import {module}
+import Mathlib.Tactic.NormNum
+open RIFT
+theorem solution (h : IsLowerBound baseModel.denote 3){extras} :
+    IsLowerBound baseModel.denote 2.97 → RIFT.Goal baseModel.denote :=
+  fun _ x hx => le_trans (by norm_num [RIFT.Goal]) (h x hx)
+"#
+        ),
+    )?;
+    compile(env, "Final")?;
+    run_report(
+        Path::new("rift"),
+        env,
+        &["proof", "finish", "./olean"],
+        true,
+    )
 }

@@ -87,7 +87,8 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
     let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(10)), 8);
-    let (socket, mut bindings) = ReportSocket::bind()?;
+    let (mut socket, mut bindings) = ReportSocket::bind()?;
+    let solves = socket.enable_solves();
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
     let uv = crate::bootstrap::local_uv().await?;
@@ -97,6 +98,16 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
         environment.prepare_lean(&paths, &config).await?;
     }
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
+    let solver = environment.replay(id)?.map(|replay| {
+        let stop = cancel.clone();
+        let resources = resources.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = stop.cancelled() => {}
+                _ = replay.run_solvers(solves, resources) => {}
+            }
+        })
+    });
     let ipc = tokio::spawn(socket.serve(model_id, artifacts, sink, view, cancel.clone()));
     #[cfg(target_os = "linux")]
     let relay = tokio::spawn(relay.serve(cancel.clone()));
@@ -175,14 +186,21 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                     lean Proof.lean
                     printf 'import RIFT\n#check RIFT.Relaxation.transferLowerBound\n#check RIFT.Relaxation.transferInfeasible\n' | lean --stdin
                     test ! -e .rift-solves
-                    lean --run Solve.lean highs
+                    lean --run Solve.lean highs &
+                    highs_pid=$!
                     lean --run Solve.lean cp-sat
+                    wait "$highs_pid"
+                    test ! -e .rift-solves
+                    for receipt in "$RIFT_SOLVER_SERVICE"/*/receipt.json; do
+                        test -s "$receipt"
+                        if (echo corrupted > "$receipt"); then exit 1; fi
+                    done
                     rift model bind --module BaseModel --decl baseModel
                 "#], true, 180_000).await?;
                 let binding = tokio::time::timeout(Duration::from_secs(3), bindings.recv())
                     .await?.context("model submission did not reach the host")?;
                 anyhow::ensure!(binding.module == "BaseModel" && binding.declaration == "baseModel");
-                anyhow::ensure!(std::fs::read_dir(paths.workspace.join(".rift-solves"))?.count() == 2);
+                anyhow::ensure!(std::fs::read_dir(environment.tools_root.join("solves"))?.count() == 2);
                 for path in [environment.tools_root.join("solver.py"), environment.tools_root.join("lean/RIFT.olean"), environment.tools_root.join("api/README.md")] {
                     environment.probe(&client, &["sandbox-probe", "write", path.to_str().unwrap()], false).await?;
                 }
@@ -198,6 +216,9 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let stopped = client.stop().await;
     cancel.cancel();
     ipc.await?;
+    if let Some(service) = solver {
+        service.await?;
+    }
     #[cfg(target_os = "linux")]
     relay.await?;
     let verified = verified.and(stopped);

@@ -328,9 +328,24 @@ pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             .goal
             .as_ref()
             .map_or(String::new(), |g| format!(" G{}", g.goal_id));
+        let premises = proof
+            .replay
+            .as_ref()
+            .filter(|r| r.solver_premise_count > 0)
+            .map(|r| {
+                format!(
+                    " · {} {}",
+                    cx.t("solver premises", "求解器前提"),
+                    r.solver_premise_count
+                )
+            })
+            .unwrap_or_default();
         lines.insert(
             1,
-            Line::styled(format!("{label}{goal} · #{}", proof.attempts), cx.fg()),
+            Line::styled(
+                format!("{label}{goal} · #{}{premises}", proof.attempts),
+                cx.fg(),
+            ),
         );
         if let Some(error) = &proof.last_error {
             lines.insert(2, Line::styled(first(error), Style::new().fg(p.warning)));

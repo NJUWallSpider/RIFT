@@ -41,6 +41,33 @@ pub struct ProofGoal {
     pub dual: Option<Finite>,
 }
 
+/// One conditional argument of solution, backed by a host-managed solve.
+/// Bounds in the theorem and normalized_bound are both in minimization units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SolverDependency {
+    pub position: usize,
+    pub kind: GoalKind,
+    pub required: Option<String>,
+    pub normalized_bound: Option<String>,
+    pub session_id: crate::SessionId,
+    pub request_id: String,
+    pub solver: String,
+    pub solver_version: String,
+    pub native_status: String,
+    pub bound_source: Option<String>,
+    pub sense: String,
+    pub offset: String,
+    pub model_hash: String,
+    pub backend_model_hash: String,
+    pub adapter_hash: String,
+    pub native_hash: String,
+    pub receipt_hash: String,
+    pub model_key: String,
+    pub snapshot_hash: String,
+    pub registration_ms: u64,
+    pub expansion_ms: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReplayOutcome {
@@ -53,6 +80,9 @@ pub struct ReplayOutcome {
     pub dependencies: Vec<String>,
     pub native_axiom_count: usize,
     pub native_axioms: Vec<String>,
+    pub solver_premise_count: usize,
+    pub solver_check_ms: u64,
+    pub solver_dependencies: Vec<SolverDependency>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 module
 
 public import RIFT.Wire
+public import RIFT.Solver.Capture
 import Lean.Util.Path
 
 /-! Explicit IO only. Receipts describe runs, and cannot create Lean proofs. -/
@@ -128,6 +129,12 @@ def run (solver : SolverName) (o : SolveOptions) (size : Nat)
       return (decode solver o size result.stdout).mapError SolveError.protocol
   catch e =>
     return .error (.adapter e.toString)
+
+/-- Managed solves send the application and its modules, never a client expansion. -/
+def managed {V : Type} (solver : SolverName) (m : Model V) (opts : SolveOptions)
+    (origin : Origin m) : IO (Except SolveError SolveReceipt) :=
+  run solver opts m.index.size fun out =>
+    out.putStrLn (Json.mkObj [("model", toJson origin.term), ("modules", toJson origin.modules)]).compress
 
 end Solver
 end RIFT

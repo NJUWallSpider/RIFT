@@ -112,7 +112,7 @@ impl Controller {
         goal_id: u64,
         attempt: u64,
         snapshot: ArtifactId,
-        outcome: ReplayOutcome,
+        mut outcome: ReplayOutcome,
         effects: &mut Vec<Effect>,
     ) {
         let proof = &mut self.snapshot.proof;
@@ -122,6 +122,16 @@ impl Controller {
             || proof.attempts != attempt
         {
             return;
+        }
+        if outcome.error.is_none()
+            && (outcome.solver_dependencies.len() != outcome.solver_premise_count
+                || outcome
+                    .solver_dependencies
+                    .iter()
+                    .enumerate()
+                    .any(|(i, d)| d.position != i + 1 || d.session_id != self.snapshot.session_id))
+        {
+            outcome.error = Some("solver_premise: missing or foreign session record".into());
         }
         let error = outcome.error.clone();
         proof.replay = Some(outcome);
@@ -159,10 +169,18 @@ impl Controller {
         state.proof_finished_ms = Some(state.elapsed_ms);
         state.adaptive.status = crate::state::LaneStatus::Completed;
         termination.trust = Some(TrustLevel::LeanReplayed);
-        termination.detail = Some(format!(
-            "independent Lean Replay of {} on the submitted model",
-            goal.module
-        ));
+        let count = state.proof.replay.as_ref().unwrap().solver_premise_count;
+        termination.detail = Some(if count == 0 {
+            format!(
+                "independent Lean Replay of {} on the submitted model",
+                goal.module
+            )
+        } else {
+            format!(
+                "Lean Replay of {} on the submitted model with {count} premises verified against session solver records",
+                goal.module
+            )
+        });
     }
 
     pub(super) fn accepts_proof_event(&self) -> bool {

@@ -79,6 +79,9 @@
             "declarations": { "$ref": "#/$defs/unsigned" },
             "dependencies": { "type": "array", "items": { "type": "string" } },
             "native_axiom_count": { "$ref": "#/$defs/unsigned" },
+            "solver_premise_count": { "$ref": "#/$defs/unsigned" },
+            "solver_check_ms": { "$ref": "#/$defs/unsigned" },
+            "solver_dependencies": { "type": "array", "items": { "$ref": "#/$defs/solverDependency" } },
             "native_axioms": { "type": "array", "items": { "type": "string" } }
           }
         }
@@ -106,6 +109,37 @@
     }
   },
   "$defs": {
+    "solverDependency": {
+      "type": "object",
+      "required": [
+        "position", "kind", "required", "normalized_bound", "session_id", "request_id", "solver", "solver_version",
+        "native_status", "bound_source", "sense", "offset", "model_hash", "backend_model_hash", "adapter_hash",
+        "native_hash", "receipt_hash", "model_key", "snapshot_hash", "registration_ms", "expansion_ms"
+      ],
+      "properties": {
+        "position": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+        "kind": { "enum": ["lower_bound", "infeasible", "unbounded"] },
+        "required": { "type": ["string", "null"] },
+        "normalized_bound": { "type": ["string", "null"] },
+        "session_id": { "type": "string", "format": "uuid" },
+        "request_id": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+        "solver": { "enum": ["highs", "cpSat"] },
+        "solver_version": { "type": "string" },
+        "native_status": { "type": "string" },
+        "bound_source": { "enum": ["lp_dual_rational", "mip_dual_bound", "best_objective_bound", "constant_objective", null] },
+        "sense": { "enum": ["min", "max"] },
+        "offset": { "type": "string" },
+        "model_hash": { "$ref": "#/$defs/hash" },
+        "backend_model_hash": { "$ref": "#/$defs/hash" },
+        "adapter_hash": { "$ref": "#/$defs/hash" },
+        "native_hash": { "$ref": "#/$defs/hash" },
+        "receipt_hash": { "$ref": "#/$defs/hash" },
+        "model_key": { "$ref": "#/$defs/hash" },
+        "snapshot_hash": { "$ref": "#/$defs/hash" },
+        "registration_ms": { "$ref": "#/$defs/unsigned" },
+        "expansion_ms": { "$ref": "#/$defs/unsigned" }
+      }
+    },
     "optionalTime": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
     "unsigned": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
     "hash": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },

@@ -32,7 +32,7 @@ Baseline 自己的对偶界与任一路径的最佳已核验解达到相对 Gap 
 
 Adaptive 随时报告进展，数学报告标为 `agent_reported`。条件满足后控制器自动派发目标。Adaptive 用 `rift proof finish ./olean` 提交编译产物，验收失败可修正重提。只有当前目标通过独立 Replay 后，Adaptive 才能以 `lean_replayed` 结束求解。`result.json` 的 `proof` 记录目标、快照、耗时和依赖，`proof_finished_ms` 记录通过时间。
 
-验收仅覆盖所提交的 Lean 模型。模型与原始 MPS 的一致性由绑定单独核对。最终定理必须无前提，求解器回执不能代替证明。Replay 记录并信任 `native_decide`、`decide +native` 和 `bv_decide` 生成的计算公理，不独立重算。
+验收仅覆盖所提交的 Lean 模型。模型与原始 MPS 的一致性由绑定单独核对。若 `solution` 有求解器前提，RIFT 会用本次会话中由主机管理的 HiGHS 或 CP-SAT 求解记录逐一核对。请查看 `proof.replay.solver_dependencies`。Replay 记录并信任 `native_decide`、`decide +native` 和 `bv_decide` 生成的计算公理，不独立重算。
 
 ## 实验与结果
 

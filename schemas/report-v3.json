@@ -7,7 +7,21 @@
     "protocol_version": { "const": 3 },
     "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "model_id": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
-    "type": { "enum": ["primal_solution", "dual_bound", "infeasible", "unbounded", "retract", "status", "model_bind", "proof_finish"] },
+    "type": { "enum": ["primal_solution", "dual_bound", "infeasible", "unbounded", "retract", "status", "solve_model", "model_bind", "proof_finish"] },
+    "backend": { "enum": ["highs", "cpSat"] },
+    "model": { "type": "object" },
+    "options": {
+      "type": "object",
+      "required": ["timeLimitMs", "threads", "seed", "absoluteGap", "relativeGap"],
+      "additionalProperties": false,
+      "properties": {
+        "timeLimitMs": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+        "threads": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "absoluteGap": { "type": ["string", "null"] },
+        "relativeGap": { "type": ["string", "null"] }
+      }
+    },
     "module": { "type": "string", "minLength": 1, "maxLength": 512 },
     "declaration": { "type": "string", "minLength": 1, "maxLength": 512 },
     "source_bytes": { "type": "integer", "minimum": 1, "maximum": 268435456 },
@@ -20,6 +34,7 @@
   "required": ["protocol_version", "request_id", "model_id", "type"],
   "additionalProperties": false,
   "allOf": [
+    { "if": { "properties": { "type": { "const": "solve_model" } } }, "then": { "required": ["backend", "model", "archive_bytes", "options"] } },
     { "if": { "properties": { "type": { "const": "model_bind" } } }, "then": { "required": ["module", "declaration", "source_bytes"] } },
     { "if": { "properties": { "type": { "const": "primal_solution" } } }, "then": { "required": ["solution_bytes"] } },
     { "if": { "properties": { "type": { "const": "dual_bound" } } }, "then": { "required": ["value"] } },

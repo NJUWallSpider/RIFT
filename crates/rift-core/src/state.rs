@@ -212,14 +212,10 @@ impl SolveSnapshot {
         // Keep control frames bounded. Complete dependency lists live in the journal and result.
         let mut proof = self.proof.clone();
         if let Some(outcome) = &mut proof.replay
-            && outcome
-                .dependencies
-                .iter()
-                .chain(&outcome.native_axioms)
-                .map(|name| name.len() + 3)
-                .sum::<usize>()
-                > crate::protocol::MAX_CONTROL_FRAME / 2
+            && serde_json::to_vec(&outcome)
+                .is_ok_and(|data| data.len() > crate::protocol::MAX_CONTROL_FRAME / 2)
         {
+            outcome.solver_dependencies.clear();
             outcome.dependencies.clear();
             outcome.native_axioms.clear();
         }

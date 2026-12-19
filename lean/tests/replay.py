@@ -32,8 +32,10 @@ def check_replay(work, env, lean, run):
         assert ready.strip() == "ready", ready
         print(f"Replay preload {time.monotonic() - start:.3f}s", flush=True)
 
-        def replay(*modules, error=None, goal="G3"):
+        def replay(*modules, error=None, goal="G3", model=None, known=()):
             request = {"directory": str(folder), "modules": modules, "goal": "RIFTGoal." + goal}
+            if model is not None:
+                request.update(goal="", model=model, cachedRoots=known)
             print(json.dumps(request), file=worker.stdin, flush=True)
             line = worker.stdout.readline()
             assert line, f"Replay exited on {request}"
@@ -43,6 +45,10 @@ def check_replay(work, env, lean, run):
             else:
                 assert "error" not in reply and reply["declarations"] > 0, reply
                 assert reply["dependencies"] == list(modules)
+                if model is None:
+                    assert reply["solution_module"] in modules and isinstance(reply["premises"], list)
+                else:
+                    assert reply["model_groups"] == [0]
             return reply
 
         start = time.monotonic()
@@ -58,6 +64,28 @@ def check_replay(work, env, lean, run):
         compile_module("Final", "import Proof\n" + example)
         multi = ("BaseModel", "Proof", "Final")
         print("Multi-module replay", replay(*multi), flush=True)
+        assert not list(folder.glob(".model-*")) and not list(folder.glob(".deps-*"))
+        conditional = guide.split("```lean\nimport BaseModel\nimport RIFTGoal.G3\n", 1)[1].split("```", 1)[0]
+        compile_module("Conditional", "import BaseModel\nimport RIFTGoal.G3\n" + conditional)
+        assert replay("BaseModel", "Conditional")["premises"] == [
+            {"kind": "lower_bound", "required": "3/1"}]
+        # A checked solve registration and the final theorem agree without
+        # importing the proof into the exporter or evaluating the model.
+        term = json.loads((folder / ".model-0").read_text())
+        deps = folder / ".deps-0"
+        original = deps.read_bytes()
+        deps.unlink()
+        replay("BaseModel", model=term)
+        assert deps.read_bytes() == original
+        roots = json.loads((folder / ".roots").read_text())
+        deps.unlink()
+        replay("BaseModel", model=term, known=[roots])
+        assert not deps.exists()
+        replay("BaseModel", model={"nat": {"value": 1}}, error="model_identity")
+        replay("BaseModel", model={"const": {"name": "notRegistered", "levels": []}},
+               error="model_identity")
+        replay("BaseModel", "Conditional")
+        assert deps.read_bytes() == original
         replay("BaseModel", "Final", error="missing_module")
         replay("BaseModel", "Proof", error="missing_theorem")
         replay(*multi, goal="G4", error="stale_goal")
@@ -91,6 +119,35 @@ def check_replay(work, env, lean, run):
         ]:
             compile_module("Test", header + source + "\n")
             replay("BaseModel", "Proof", "Test", error=error)
+        # Kernel success here only proves the implication. The host checks
+        # each returned condition against a managed solve before accepting it.
+        for arg in ["(h : True)", "{h : RIFT.IsLowerBound baseModel.denote 3}",
+                    "(n : ℝ) (h : RIFT.IsLowerBound baseModel.denote n)",
+                    "(h : RIFT.IsInfeasible baseModel.denote) (e : h = h)",
+                    "(h : RIFT.IsLowerBound baseModel.denote |(-2 : ℝ)|)"]:
+            compile_module("Test", header + f"theorem solution {arg} : {ty} := direct\n")
+            replay("BaseModel", "Proof", "Test", error="goal_mismatch")
+        compile_module("Test", header + "local instance : OfNat ℝ 7 := ⟨0⟩\n"
+                       f"theorem solution (_ : RIFT.IsLowerBound baseModel.denote 7) : {ty} := direct\n")
+        replay("BaseModel", "Proof", "Test", error="goal_mismatch")
+        compile_module("Test", header + """open RIFT
+theorem solution (h : IsLowerBound baseModel.denote 3)
+    (_ : IsLowerBound (build (.fin 2) price colName).denote (-1.5 / 2))
+    (_ : IsLowerBound baseModel.denote ((-3/7 : Rat) : ℝ))
+    (_ : IsLowerBound baseModel.denote (((-5 : Int) : ℝ) + ((2 : Nat) : ℝ)))
+    (_ : IsUnboundedBelow baseModel.denote) :
+    IsInfeasible baseModel.denote → RIFT.Goal baseModel.denote := fun _ => h
+""")
+        result = replay("BaseModel", "Proof", "Test")
+        assert result["model_groups"] == [0, 1, 0, 0, 0, 0]
+        assert result["premises"] == [
+            {"kind": "lower_bound", "required": "3/1"},
+            {"kind": "lower_bound", "required": "-3/4"},
+            {"kind": "lower_bound", "required": "-3/7"},
+            {"kind": "lower_bound", "required": "-3/1"},
+            {"kind": "unbounded", "required": None}, {"kind": "infeasible", "required": None}]
+        compile_module("Test", header + f"theorem solution (_ : RIFT.IsLowerBound baseModel.denote 3) : {ty} := by sorry\n")
+        replay("BaseModel", "Proof", "Test", error="sorryAx")
         # Restore a clean attempt, using a tactic, extra official imports and
         # native checks on the proof path. An unrelated axiom is harmless.
         compile_module("Test", header + """import Mathlib.Data.Fintype.Pigeonhole
@@ -106,6 +163,7 @@ theorem solution : RIFT.Goal baseModel.denote := by
 """)
         for _ in range(2):
             result = replay("BaseModel", "Proof", "Test")
+            assert not result["premises"]
             checks = result["native_axioms"]
             assert len(checks) == 3 and {n.split(".")[-2] for n in checks} == {
                 "native_decide", "decide", "bv_decide"

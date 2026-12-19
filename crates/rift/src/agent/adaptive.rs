@@ -53,6 +53,7 @@ impl Adaptive {
     pub async fn run(
         mut self,
         bindings: mpsc::Receiver<ModelBinding>,
+        solves: mpsc::Receiver<crate::proof::solver::Job>,
         artifacts: Arc<ArtifactStore>,
     ) {
         let lane = Lane::Adaptive;
@@ -63,13 +64,14 @@ impl Adaptive {
             biased;
             _ = self.stop.cancelled() => Ok(None),
             result = self.environment.prepare_lean(&self.paths, &self.config) =>
-                result.and_then(|()| self.environment.replay()),
+                result.and_then(|()| self.environment.replay(self.snapshots.borrow().session_id)),
         };
         // Warm the kernel while Python and Codex start. If the client disconnects
         // after a submission, still deliver its verdict to the controller.
         match prepared {
             Ok(Some(replay)) => {
                 let service = replay.serve(
+                    solves,
                     self.snapshots.clone(),
                     self.sink.clone(),
                     &artifacts,

@@ -1,7 +1,8 @@
 /- The host runs this fixed program against freshly rebuilt, isolated modules.
 It never calls the submitted module's main or any submitted serializer. -/
 import Lean
-import RIFT.Wire
+-- Load the modeling library once, together with the isolated model environment.
+import RIFT.Solver.Capture
 
 open Lean Meta
 
@@ -28,16 +29,40 @@ private unsafe def exporter (modName decl : Name) (localModules : Array Name) : 
   let env ← getEnv
   unless origin env decl == modName do throwError "expected {decl} in module {modName}"
   let .defnInfo d ← getConstInfo decl | throwError "expected a model definition"
-  unless d.levelParams.isEmpty && (← whnf d.type).isAppOfArity ``RIFT.Model 1 do
+  unless d.levelParams.isEmpty && (← whnf d.type).isAppOfArity `RIFT.Model 1 do
     throwError "expected a closed RIFT.Model value"
   for ax in ← collectAxioms decl do
     unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
       throwError "unsupported axiom {ax} in {decl}"
   discard <| audit env localModules decl {}
-  let expr ← mkAppM ``RIFT.Wire.exportModel #[.const decl []]
+  let expr ← mkAppM `RIFT.Wire.exportModel #[.const decl []]
   evalExpr (IO Unit) (← mkAppM ``IO #[mkConst ``Unit]) expr
 
+-- A managed solve runs one expansion of the application emitted by the
+-- kernel. Only this isolated process imports the frozen custom objects.
+private unsafe def exportSolve (backend : String) (locals : Array Name) : IO Unit := do
+  let imports := #[{module := `RIFT : Import}] ++ locals.map fun n => {module := n}
+  let env ← importModules imports {} (loadExts := false)
+  let term ← IO.ofExcept <| Json.parse (← IO.FS.readFile ".model-0") >>= fromJson? (α := RIFT.Solver.Term)
+  let model ← IO.ofExcept term.decode
+  let native ← IO.ofExcept <| Json.parse (← IO.FS.readFile ".native") >>= fromJson? (α := Array String)
+  let f ← match backend with
+    | "highs" => pure `RIFT.Wire.exportModel
+    | "cpSat" => pure `RIFT.CPSAT.exportModel
+    | _ => throw (IO.userError "unknown backend")
+  let make : MetaM (IO Unit) := do
+    -- Only native computation axioms approved by the host can be present.
+    let mut seen : NameSet := {}
+    for name in native do seen := seen.insert name.toName
+    for n in model.getUsedConstants do seen ← audit env locals n seen
+    let expr ← mkAppM f #[model]
+    evalExpr (IO Unit) (← mkAppM ``IO #[mkConst ``Unit]) expr
+  let (action, _, _) ← make.toIO {fileName := "Export.lean", fileMap := default} {env}
+  IO.FS.withFile "exports/model.jsonl" .write fun h => IO.withStdout (.ofHandle h) action
+
 unsafe def main (args : List String) : IO Unit := do
+  if let "--solve" :: backend :: modules := args then
+    return ← exportSolve backend (modules.toArray.map String.toName)
   let mod :: decl :: deps := args | throw (IO.userError "expected module and declaration")
   let imports := #[{module := `RIFT.Wire}, {module := mod.toName}]
   -- Do not run submitted module initializers when producing the model stream.

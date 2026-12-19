@@ -596,6 +596,18 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
         ProofStatus::AwaitingProof => pick(" Awaiting a proof.", "已派发证明目标。"),
         ProofStatus::Replaying => pick(" Lean Replay in progress.", "正在独立重放证明。"),
         ProofStatus::Rejected => pick(" Proof check failed.", "证明未通过验收。"),
+        ProofStatus::Verified
+            if snapshot
+                .proof
+                .replay
+                .as_ref()
+                .is_some_and(|r| r.solver_premise_count > 0) =>
+        {
+            pick(
+                " Lean proof accepted with session solver premises.",
+                "证明已通过验收，依赖本次会话的求解器结论。",
+            )
+        }
         ProofStatus::Verified => pick(
             " Lean verified the goal on the submitted model.",
             "已通过所提交模型的 Lean 验收。",

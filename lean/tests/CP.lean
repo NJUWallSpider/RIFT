@@ -28,7 +28,7 @@ def tests : IO Unit := do
   let boundary := schedule.addConstraint ⟨"adjacent", .noOverlap #[t0, ⟨2, 0, 2, none⟩, t1]⟩
   discard <| checkStatus (CPSAT.solve boundary) .optimalReported
   let lp ← checkStatus (HiGHS.solve Proofs.maximize) .optimalReported
-  unless lp.raw.objective == some (5/2) do throw (IO.userError "LP offset was lost")
+  unless lp.raw.objective == some (5/2) && lp.raw.bestBound == some (5/2) do throw (IO.userError "LP offset was lost")
   discard <| checkStatus (HiGHS.solve Proofs.ray) .unboundedReported
   discard <| checkStatus (HiGHS.solve Proofs.impossible) .infeasibleReported
   reject (HiGHS.solve (Proofs.oneColumn (.real .negInf (.finite (10^20))) .min)) "as infinite"

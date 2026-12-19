@@ -39,6 +39,7 @@ struct SubmissionQueue {
     next: Arc<AtomicU64>,
     proof: Arc<tokio::sync::Mutex<()>>,
     sender: mpsc::Sender<ModelBinding>,
+    solves: Option<mpsc::Sender<crate::proof::solver::Job>>,
 }
 
 pub struct ReportSocket {
@@ -63,6 +64,7 @@ impl ReportSocket {
                     next: Arc::new(AtomicU64::new(1)),
                     proof: Default::default(),
                     sender,
+                    solves: None,
                 },
                 listener,
                 path,
@@ -70,6 +72,12 @@ impl ReportSocket {
             },
             receiver,
         ))
+    }
+
+    pub(crate) fn enable_solves(&mut self) -> mpsc::Receiver<crate::proof::solver::Job> {
+        let (tx, rx) = mpsc::channel(MAX_CONNECTIONS);
+        self.bindings.solves = Some(tx);
+        rx
     }
 
     pub fn path(&self) -> &Path {
@@ -161,6 +169,42 @@ async fn handle(
         detail: None,
         verification_error: None,
     };
+    if let ReportOperation::SolveModel {
+        backend,
+        options,
+        model: term,
+        archive_bytes,
+    } = request.operation
+    {
+        let queued = async {
+            ensure!(
+                (1..=rift_core::protocol::MAX_PROOF_BYTES).contains(&archive_bytes)
+                    && term.is_object(),
+                "invalid solver input size"
+            );
+            let input = artifacts
+                .receive(ArtifactKind::SolverInput, archive_bytes, &mut socket)
+                .await?;
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let job = crate::proof::solver::Job {
+                id: id.clone(),
+                backend,
+                options,
+                term,
+                snapshot: artifacts.path(ArtifactKind::SolverInput, input),
+            };
+            bindings
+                .solves
+                .context("solver service disabled")?
+                .try_send(job)
+                .map_err(|_| anyhow::anyhow!("solver queue full or stopped"))?;
+            Ok::<_, anyhow::Error>(id)
+        }
+        .await;
+        response.accepted = queued.is_ok();
+        response.detail = Some(queued.unwrap_or_else(|err| format!("{err:#}")));
+        return Ok(framing::write(&mut socket, &response).await?);
+    }
     if let ReportOperation::ProofFinish {
         goal_id,
         archive_bytes,
@@ -284,6 +328,7 @@ async fn read_claim(
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
         ReportOperation::Status
         | ReportOperation::ProofFinish { .. }
+        | ReportOperation::SolveModel { .. }
         | ReportOperation::ModelBind { .. } => unreachable!(),
     })
 }

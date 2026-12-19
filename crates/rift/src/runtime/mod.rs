@@ -121,7 +121,8 @@ pub async fn solve(
     );
     run.apply(Event::SessionStarted, 0, None).await?;
 
-    let (socket, bindings) = ReportSocket::bind()?;
+    let (mut socket, bindings) = ReportSocket::bind()?;
+    let solves = socket.enable_solves();
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
     #[cfg(target_os = "linux")]
@@ -227,7 +228,7 @@ pub async fn solve(
                         stop,
                         resources,
                     }
-                    .run(bindings, source_store)
+                    .run(bindings, solves, source_store)
                     .await
                 }
                 error => {

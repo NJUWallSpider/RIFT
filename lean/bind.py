@@ -1,4 +1,4 @@
-"""Host-only exact binding. No code from a submission is imported into Python."""
+"""Host-only exact binding and isolated solve export. No code from a submission is imported into Python."""
 from __future__ import annotations
 
 import hashlib
@@ -301,6 +301,13 @@ def bind(archive, module, decl, original, receipt):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--solve":
+        home = Path.cwd()
+        roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
+                 if p and Path(p).is_absolute()]
+        run_lean(Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True), roots, home, home,
+                 ["--run", str(TOOLS / "Export.lean"), *sys.argv[1:]], writable=home / "exports")
+        sys.exit(0)
     archive, module, declaration, reference = sys.argv[1:]
     receipt = {"version": 1, "session_id": os.environ["RIFT_SESSION_ID"],
                "original_mps_hash": os.environ["RIFT_MODEL_ID"],

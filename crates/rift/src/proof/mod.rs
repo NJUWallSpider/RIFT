@@ -1,5 +1,6 @@
 //! One resident Lean kernel per solve. No Agent directory enters its search path.
 pub(crate) mod archive;
+pub(crate) mod solver;
 
 use crate::{
     artifact::{ArtifactKind, ArtifactStore},
@@ -23,6 +24,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -36,10 +38,13 @@ struct Server {
     output: BufReader<ChildStdout>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Replay {
+    worker: Arc<tokio::sync::Mutex<Option<Server>>>,
     prefix: PathBuf,
     root: PathBuf,
     imports: OsString,
+    pub(crate) solvers: Arc<solver::Service>,
 }
 
 fn elapsed(start: Instant) -> u64 {
@@ -67,13 +72,20 @@ fn source(goal: &ProofGoal) -> String {
 }
 
 impl Replay {
-    pub(crate) fn new(prefix: &Path, root: PathBuf, imports: &str) -> Result<Self> {
+    pub(crate) fn new(
+        prefix: &Path,
+        root: PathBuf,
+        imports: &str,
+        service: solver::Service,
+    ) -> Result<Self> {
         let imports =
             std::env::join_paths(std::env::split_paths(imports).filter(|p| p.is_absolute()))?;
         Ok(Self {
             prefix: prefix.into(),
             root,
             imports,
+            solvers: Arc::new(service),
+            worker: Default::default(),
         })
     }
 
@@ -147,27 +159,16 @@ impl Replay {
         Ok(())
     }
 
-    async fn check(
-        &self,
-        worker: &mut Option<Server>,
-        goal: &ProofGoal,
-        artifact: PathBuf,
-        resources: &Resources,
-    ) -> Result<ReplayOutcome> {
-        let (dir, modules) = tokio::task::spawn_blocking(move || {
-            let dir = tempfile::tempdir()?;
-            let names = archive::unpack(&artifact, dir.path())?;
-            Ok::<_, anyhow::Error>((dir, names))
-        })
-        .await??;
-        if worker.is_none() {
-            *worker = Some(self.preload(resources).await?);
-        }
-        let mut request = serde_json::to_vec(
-            &serde_json::json!({"goal":goal.module,"directory":dir.path(),"modules":modules}),
-        )?;
+    // Serialise short kernel requests only. Cancellation drops a checked-out
+    // worker, so an old reply can never be consumed by the next request.
+    async fn kernel(&self, request: serde_json::Value, resources: &Resources) -> Result<String> {
+        let mut worker = self.worker.lock().await;
+        let mut server = match worker.take() {
+            Some(server) => server,
+            None => self.preload(resources).await?,
+        };
+        let mut request = serde_json::to_vec(&request)?;
         request.push(b'\n');
-        let server = worker.as_mut().context("missing Replay process")?;
         let input = server
             .process
             .child
@@ -181,6 +182,30 @@ impl Replay {
             server.output.read_line(&mut line).await? > 0,
             "Replay process exited"
         );
+        *worker = Some(server);
+        Ok(line)
+    }
+
+    async fn check(
+        &self,
+        goal: &ProofGoal,
+        artifact: PathBuf,
+        resources: &Resources,
+    ) -> Result<ReplayOutcome> {
+        let (dir, modules) = tokio::task::spawn_blocking(move || {
+            let dir = tempfile::tempdir()?;
+            let names = archive::unpack(&artifact, dir.path())?;
+            Ok::<_, anyhow::Error>((dir, names))
+        })
+        .await??;
+        let line = self
+            .kernel(
+                serde_json::json!({
+                    "goal":goal.module,"directory":dir.path(),"modules":modules
+                }),
+                resources,
+            )
+            .await?;
         let mut outcome: ReplayOutcome =
             serde_json::from_str(&line).context("invalid kernel response")?;
         if let Some(error) = &mut outcome.error {
@@ -191,13 +216,13 @@ impl Replay {
                 "incomplete kernel response"
             );
             outcome.native_axiom_count = outcome.native_axioms.len();
+            self.discharge(&line, dir.path(), &mut outcome).await?;
         }
         Ok(outcome)
     }
 
     async fn replay(
         &self,
-        worker: &mut Option<Server>,
         goal: &ProofGoal,
         snapshot: ArtifactId,
         artifacts: &ArtifactStore,
@@ -205,16 +230,11 @@ impl Replay {
     ) -> ReplayOutcome {
         let start = Instant::now();
         let path = artifacts.path(ArtifactKind::Proof, snapshot);
-        let result = tokio::time::timeout(
-            Duration::from_secs(180),
-            self.check(worker, goal, path, resources),
-        )
-        .await;
+        let result =
+            tokio::time::timeout(Duration::from_secs(180), self.check(goal, path, resources)).await;
         let mut outcome = match result {
             Ok(Ok(outcome)) => outcome,
             failed => {
-                // Discard a process with a potentially unread or out-of-sync reply.
-                *worker = None;
                 let error = match failed {
                     Err(_) => "replay_timeout: exceeded 180 seconds".into(),
                     Ok(Err(e)) => format!("replay_error: {e:#}").chars().take(2000).collect(),
@@ -234,12 +254,14 @@ impl Replay {
     // kernel being warm. Both workers stop with the session.
     pub(crate) async fn serve(
         self,
+        jobs: tokio::sync::mpsc::Receiver<solver::Job>,
         view: watch::Receiver<SolveSnapshot>,
         sink: EventSink,
         artifacts: &ArtifactStore,
-        resources: &Resources,
+        resources: &Arc<Resources>,
     ) {
         tokio::select! {
+            _ = self.clone().run_solvers(jobs, resources.clone()) => {}
             _ = self.goals(view.clone(), &sink, resources) => {}
             _ = self.submissions(view, &sink, artifacts, resources) => {}
         }
@@ -299,7 +321,8 @@ impl Replay {
         resources: &Resources,
     ) {
         let start = Instant::now();
-        let mut worker = match self.preload(resources).await {
+        let mut worker = self.worker.lock().await;
+        *worker = match self.preload(resources).await {
             Ok(server) => {
                 if sink
                     .event(Event::ReplayPreloaded {
@@ -317,6 +340,7 @@ impl Replay {
                 None
             }
         };
+        drop(worker);
         let mut dispatched = None;
         loop {
             let proof = {
@@ -335,11 +359,9 @@ impl Replay {
                 let outcome = tokio::select! {
                     biased;
                     _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(goal_id)) => {
-                        // A cancelled request may still write a reply. Never reuse its stream.
-                        worker = None;
                         continue;
                     }
-                    outcome = self.replay(&mut worker, goal, snapshot, artifacts, resources) => outcome,
+                    outcome = self.replay(goal, snapshot, artifacts, resources) => outcome,
                 };
                 if sink
                     .event(Event::ReplayCompleted {

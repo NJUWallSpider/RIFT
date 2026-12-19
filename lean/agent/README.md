@@ -16,7 +16,7 @@ import RIFTGoal.G3
 theorem solution : RIFT.Goal baseModel.denote := direct
 ```
 
-用实际模块名替换 `RIFTGoal.G3`，对应源码为 `$RIFT_API/../lean/RIFTGoal/G3.lean`。`unfold RIFT.Goal` 可查看目标。更强的界可用传递性放宽。最大化已转为最小化。`solution` 必须无前提。正式证明及其全部依赖禁用 `sorry`、`admit`、`sorryAx`、自设公理和任何绕过检查的手段。可选 `native_decide`、`decide +native` 或 `bv_decide`（`import Std.Tactic.BVDecide`）。Replay 信任并记录这些策略生成的计算公理，不重算。提交前用 `#print axioms solution` 自查。Replay 只验收提交的 Lean 模型，绑定和求解器回执均不提供证明前提。
+用实际模块名替换 `RIFTGoal.G3`，对应源码为 `$RIFT_API/../lean/RIFTGoal/G3.lean`。`unfold RIFT.Goal` 可查看目标。更强的界可用传递性放宽。最大化已转为最小化。正式证明及其全部依赖禁用 `sorry`、`admit`、`sorryAx`、自设公理和任何绕过检查的手段。可选 `native_decide`、`decide +native` 或 `bv_decide`（`import Std.Tactic.BVDecide`）。Replay 信任并记录这些策略生成的计算公理，不重算。提交前用 `#print axioms solution` 自查。Replay 针对提交的 Lean 模型，MPS 绑定单独核对。
 
 ```sh
 mkdir -p olean
@@ -46,7 +46,20 @@ rift proof finish ./olean
 
 按原始 MPS 行方向写，`G` 用 `.ge`，`L` 用 `.le`，`E` 用 `.eq`。保留原名和精确系数，不要整行取负或缩放。行列可重排，重复项会合并，区间拆成 `:lower`、`:upper`。SOL 别名只用于提交解。
 
-可用 `rift model bind --module BaseModel --decl baseModel` 核对具体实例与 MPS，结果见 `binding`。`Solve.lean` 演示 `HiGHS.solve` 和 `CPSAT.solve`，`raw.bestBound` 是原方向全局界，`raw.objective` 是候选目标。独立证明无需重跑求解器。
+可用 `rift model bind --module BaseModel --decl baseModel` 核对具体实例与 MPS，结果见 `binding`。
+
+## 需要求解器前提时
+
+在求解脚本中导入已编译的模型模块，调用 `HiGHS.solve m` 或 `CPSAT.solve m`（见 `Solve.lean`）。循环或辅助函数里直接写 `HiGHS.solve (block l r) opts`，只传运行时的 `Model` 值会丢失定义来源。把求解结论写成 `solution` 的显式参数。例如求得示例模型下界 3，且当前目标正是 3 时
+
+```lean
+import BaseModel
+import RIFTGoal.G3
+theorem solution (h : RIFT.IsLowerBound baseModel.denote 3) :
+    RIFT.Goal baseModel.denote := h
+```
+
+可有零个或多个前提，也可用 `→`。沿用求解时的模型定义和实参，如 `(block 0 9).denote`。仅支持 `IsLowerBound`、`IsInfeasible`、`IsUnboundedBelow`。界用精确数或分数。`raw.bestBound` 含偏移，最小化取原值，最大化取负，可放宽。`raw.objective` 仅为候选目标。照常提交，RIFT 自动核对记录。只改证明无需重新展开或求解。
 
 ## 数学表达与结论传递
 

@@ -14,12 +14,14 @@ pub enum ArtifactKind {
     Solution,
     Proof,
     ModelSource,
+    SolverInput,
 }
 
 pub struct ArtifactStore {
     solutions: PathBuf,
     proofs: PathBuf,
     sources: PathBuf,
+    inputs: PathBuf,
 }
 
 impl ArtifactStore {
@@ -27,13 +29,15 @@ impl ArtifactStore {
         let solutions = root.join("solutions");
         let proofs = root.join("proofs");
         let sources = root.join("model-sources");
-        for dir in [&solutions, &proofs, &sources] {
+        let inputs = root.join("solver-inputs");
+        for dir in [&solutions, &proofs, &sources, &inputs] {
             fs::DirBuilder::new().mode(0o700).create(dir)?;
         }
         Ok(Self {
             solutions,
             proofs,
             sources,
+            inputs,
         })
     }
 
@@ -42,13 +46,14 @@ impl ArtifactStore {
             ArtifactKind::Solution => &self.solutions,
             ArtifactKind::Proof => &self.proofs,
             ArtifactKind::ModelSource => &self.sources,
+            ArtifactKind::SolverInput => &self.inputs,
         }
     }
 
     pub fn path(&self, kind: ArtifactKind, id: ArtifactId) -> PathBuf {
         let name = match kind {
             ArtifactKind::Solution => format!("{id}.sol"),
-            ArtifactKind::Proof => format!("{id}.bin"),
+            ArtifactKind::Proof | ArtifactKind::SolverInput => format!("{id}.bin"),
             ArtifactKind::ModelSource => format!("{id}.jsonl"),
         };
         self.directory(kind).join(name)
