@@ -23,6 +23,65 @@ fn model(input: &str) -> Model {
 }
 
 #[test]
+fn exact_binding_keeps_gmp_precision_and_expands_ranges_for_gzip() {
+    use flate2::{Compression, write::GzEncoder};
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    let mut file = tempfile::Builder::new()
+        .suffix(".mps.gz")
+        .tempfile()
+        .unwrap();
+    let mut encoder = GzEncoder::new(&mut file, Compression::fast());
+    encoder
+        .write_all(
+            b"NAME precision FREE
+OBJSENSE
+ MAX
+ROWS
+ N cost
+ L cap
+ E cancel
+COLUMNS
+ X cost 9007199254740993 cap 0.1
+ X cap 0.2 cancel 1.2
+ X cancel -1.2
+ Y cap 1E-24
+RHS
+ b cap 0.8 cost -0.125
+RANGES
+ b cap 0.1
+BOUNDS
+ FR b X
+ BV b Y
+ENDATA
+",
+        )
+        .unwrap();
+    encoder.finish().unwrap();
+    let stream = SolutionChecker::new(file.path())
+        .unwrap()
+        .exact_model(|| false)
+        .unwrap();
+    let records: Vec<serde_json::Value> = BufReader::new(stream)
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    let terms = json!([[0, "3/10"], [1, "1/1000000000000000000000000"]]);
+    assert_eq!(
+        records,
+        [
+            json!(["rift-linear", 1, "max", "1/8", 2, 3]),
+            json!(["c", "X", "real", null, null]),
+            json!(["c", "Y", "int", "0", "1"]),
+            json!(["o", [[0, "9007199254740993"]]]),
+            json!(["r", "cap:lower", "G", "7/10", terms]),
+            json!(["r", "cap:upper", "L", "4/5", terms]),
+            json!(["r", "cancel", "E", "0", []]),
+        ]
+    );
+}
+
+#[test]
 fn parses_original_matrix_and_named_maximization_objective() {
     let input = "\
 NAME test FREE

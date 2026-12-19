@@ -2,7 +2,7 @@ use crate::{
     ClaimId, EventId, ModelId, SessionId,
     bounds::{Finite, Gap, ObjectiveSense},
     claim::TrustLevel,
-    event::{ExpansionCheck, Lane, LaneExit, LaneExitKind, TokenUsage},
+    event::{Lane, LaneExit, LaneExitKind, ModelBinding, TokenUsage},
     miplib::VerifiedSolution,
 };
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,7 @@ pub struct EffectiveBounds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminationReason {
-    /// Optimal within tolerance. The reported gap can be nonzero.
+    /// Within tolerance or declared complete by Adaptive. Inspect termination.trust and gap.
     Optimal,
     Infeasible,
     Unbounded,
@@ -157,8 +157,6 @@ pub struct SolveStatistics {
     pub revoked_claims: u64,
     pub conflicts: u64,
     pub adaptive_tokens: u64,
-    #[serde(default)]
-    pub proof_tokens: u64,
     pub observer_tokens: u64,
 }
 
@@ -171,15 +169,9 @@ pub struct SolveSnapshot {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
-    #[serde(default)]
-    pub finishes: AgentFinishes,
+    pub proof_finished_ms: Option<u64>,
+    pub binding: Option<ModelBinding>,
     pub adaptive_token_usage: TokenUsage,
-    #[serde(default)]
-    pub proof_token_usage: TokenUsage,
-    #[serde(default)]
-    pub proof_model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expansion: Option<ExpansionCheck>,
     pub observer_token_usage: TokenUsage,
     #[serde(default)]
     pub adaptive_model: Option<String>,
@@ -204,8 +196,8 @@ pub struct AdaptiveStatus {
     pub baseline: LaneState,
     pub adaptive: LaneState,
     pub effective: EffectiveBounds,
-    #[serde(default)]
-    pub finishes: AgentFinishes,
+    pub proof_finished_ms: Option<u64>,
+    pub binding: Option<ModelBinding>,
     pub pending_verifications: usize,
     pub provisional: Option<Termination>,
     pub termination: Option<Termination>,
@@ -221,23 +213,11 @@ impl SolveSnapshot {
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),
             effective: self.effective,
-            finishes: self.finishes,
+            proof_finished_ms: self.proof_finished_ms,
+            binding: self.binding.clone(),
             pending_verifications: self.pending_verifications,
             provisional: self.provisional.clone(),
             termination: self.termination.clone(),
         }
-    }
-}
-
-/// Milliseconds from solve start to the first receipt of each command.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentFinishes {
-    pub solve_ms: Option<u64>,
-    pub proof_ms: Option<u64>,
-}
-
-impl AgentFinishes {
-    pub fn complete(self) -> bool {
-        self.solve_ms.is_some() && self.proof_ms.is_some()
     }
 }

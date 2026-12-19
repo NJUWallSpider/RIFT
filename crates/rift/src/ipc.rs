@@ -7,20 +7,25 @@ use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
     ArtifactId, ModelId,
     claim::{Claim, ClaimDisposition},
-    event::{Event, Lane},
-    protocol::{PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse},
+    event::{BindingStatus, Event, Lane, ModelBinding},
+    protocol::{
+        MAX_MODEL_SOURCE, PROTOCOL_VERSION, ReportOperation, ReportRequest, ReportResponse,
+    },
     state::SolveSnapshot,
 };
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tempfile::TempDir;
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::watch,
+    sync::{mpsc, watch},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -29,25 +34,40 @@ const MAX_CONNECTIONS: usize = 8;
 pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
+#[derive(Clone)]
+struct BindingQueue {
+    next: Arc<AtomicU64>,
+    sender: mpsc::Sender<ModelBinding>,
+}
+
 pub struct ReportSocket {
+    bindings: BindingQueue,
     listener: UnixListener,
     path: PathBuf,
     _directory: TempDir,
 }
 
 impl ReportSocket {
-    pub fn bind() -> Result<Self> {
+    pub fn bind() -> Result<(Self, mpsc::Receiver<ModelBinding>)> {
         let directory = tempfile::Builder::new()
             .prefix("rift-")
             .tempdir_in("/tmp")?;
         let path = directory.path().canonicalize()?.join("report.sock");
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Self {
-            listener,
-            path,
-            _directory: directory,
-        })
+        let (sender, receiver) = mpsc::channel(4);
+        Ok((
+            Self {
+                bindings: BindingQueue {
+                    next: Arc::new(AtomicU64::new(1)),
+                    sender,
+                },
+                listener,
+                path,
+                _directory: directory,
+            },
+            receiver,
+        ))
     }
 
     pub fn path(&self) -> &Path {
@@ -83,10 +103,11 @@ impl ReportSocket {
                         let artifacts = Arc::clone(&artifacts);
                         let sink = sink.clone();
                         let snapshots = snapshots.clone();
+                        let bindings = self.bindings.clone();
                         connections.spawn(async move {
                             let result = tokio::time::timeout(
                                 CONNECTION_TIMEOUT,
-                                handle(socket, model, artifacts, sink, snapshots),
+                                handle(socket, model, artifacts, sink, snapshots, bindings),
                             ).await;
                             if let Ok(Err(error)) = result {
                                 eprintln!("report socket: {error:#}");
@@ -112,6 +133,7 @@ async fn handle(
     artifacts: Arc<ArtifactStore>,
     sink: EventSink,
     snapshots: watch::Receiver<SolveSnapshot>,
+    bindings: BindingQueue,
 ) -> Result<()> {
     let Some(request) = framing::read::<ReportRequest>(&mut socket).await? else {
         return Ok(());
@@ -130,15 +152,66 @@ async fn handle(
     let mut response = ReportResponse {
         request_id: request.request_id,
         claim_id: None,
+        binding_revision: None,
         accepted: false,
         trust: None,
         effective_dual_bound: snapshots.borrow().effective.dual.map(|bound| bound.value),
         detail: None,
         verification_error: None,
     };
-    if let ReportOperation::Finish { agent } = request.operation {
-        sink.event(Event::AgentFinished { agent }).await?;
+    if matches!(request.operation, ReportOperation::ProofFinish) {
+        sink.event(Event::ProofFinished).await?;
         response.accepted = true;
+        return Ok(framing::write(&mut socket, &response).await?);
+    }
+    if let ReportOperation::ModelBind {
+        module,
+        declaration,
+        source_bytes,
+    } = request.operation
+    {
+        let queued = async {
+            ensure!(
+                (1..=MAX_MODEL_SOURCE).contains(&source_bytes),
+                "invalid model snapshot size"
+            );
+            ensure!(
+                crate::report::valid_name(&module) && crate::report::valid_name(&declaration),
+                "invalid Lean module or declaration"
+            );
+            let snapshot = artifacts
+                .receive(ArtifactKind::ModelSource, source_bytes, &mut socket)
+                .await?;
+            let permit = bindings
+                .sender
+                .try_reserve()
+                .context("binding queue full or stopped")?;
+            let revision = bindings.next.fetch_add(1, Ordering::Relaxed);
+            let binding = ModelBinding {
+                revision,
+                module,
+                declaration,
+                snapshot,
+                status: BindingStatus::Checking,
+                detail: "queued for exact comparison".into(),
+            };
+            sink.event(Event::BindingUpdated {
+                binding: binding.clone(),
+            })
+            .await?;
+            permit.send(binding);
+            Ok::<_, anyhow::Error>(revision)
+        }
+        .await;
+        match queued {
+            Ok(revision) => {
+                response.binding_revision = Some(revision);
+                response.accepted = true;
+                response.detail =
+                    Some("queued for exact comparison; poll rift status --json".into());
+            }
+            Err(error) => response.detail = Some(format!("{error:#}")),
+        }
         return Ok(framing::write(&mut socket, &response).await?);
     }
     let processed = async {
@@ -190,7 +263,9 @@ async fn read_claim(
             evidence: Some(receive_evidence(artifacts, evidence_bytes, socket).await?),
         },
         ReportOperation::Retract { claim_id } => Claim::Retract { claim_id },
-        ReportOperation::Status | ReportOperation::Finish { .. } => unreachable!(),
+        ReportOperation::Status
+        | ReportOperation::ProofFinish
+        | ReportOperation::ModelBind { .. } => unreachable!(),
     })
 }
 

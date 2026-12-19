@@ -30,11 +30,14 @@ impl SolutionChecker {
         })
     }
 
-    /// Exact TSV for the Lean expansion check, using the same reader as SOL verification.
-    pub fn sparse(&self, interrupted: impl FnMut() -> bool) -> Result<File, VerificationError> {
+    /// Exact JSON Lines records for model binding, using the same reader as SOL verification.
+    pub fn exact_model(
+        &self,
+        interrupted: impl FnMut() -> bool,
+    ) -> Result<File, VerificationError> {
         process::invoke(
             Command::new(&self.executable)
-                .arg("--sparse")
+                .arg("--exact")
                 .arg(&self.model),
             interrupted,
         )

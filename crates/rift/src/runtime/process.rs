@@ -70,15 +70,20 @@ impl Drop for ManagedProcess {
     }
 }
 
-pub async fn capture(
+pub async fn capture(command: Command, deadline: Duration) -> Result<(ExitStatus, String, String)> {
+    capture_with(command, deadline, ManagedProcess::spawn).await
+}
+
+pub async fn capture_with(
     mut command: Command,
     deadline: Duration,
+    spawn: impl FnOnce(Command) -> Result<ManagedProcess>,
 ) -> Result<(ExitStatus, String, String)> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut process = ManagedProcess::spawn(command)?;
+    let mut process = spawn(command)?;
     let mut out = process
         .child
         .stdout

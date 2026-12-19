@@ -5,17 +5,19 @@ RIFT solves one MPS or MPS.GZ model with two concurrent tracks. A Controller com
 ```mermaid
 flowchart TD
   M["MPS model"] --> B["Baseline"]
-  M --> A["Adaptive · Solve"]
-  M --> P["Verifier · Proof"]
-  A -->|Source, data and public progress| P
-  P -->|rift proof finish| C
-  B -->|Bounds and solutions| C["Controller"]
+  M --> A["Adaptive · one Codex session"]
+  M --> E["GMP reader and exact comparator"]
+  A -->|Model snapshot| E
+  E -->|Binding status| C["Controller"]
+  A -->|Reports and proof finish| C
+  A <-->|Explore directly| S["Authorized solver interfaces"]
+  A <-->|Lean proof premises| L["HiGHS or CP-SAT via Lean"]
+  B -->|Bounds and solutions| C
   C -->|Verified improvements for HiGHS MIP| B
-  A -->|Reports and rift solve finish| C
-  C <-->|Verify solutions| V["MIPLIB Checker"]
+  C <-->|Check candidates| V["MIPLIB Checker"]
   C -->|Status and feedback| A
   C --> R["Result and event log"]
-  R --> O["TUI and Observer"]
+  R --> O["TUI and read-only Observer"]
 ```
 
 ## Baseline
@@ -26,45 +28,37 @@ The worker records submissions in `baseline/stdout.log`. A HiGHS progress row ma
 
 ## Adaptive
 
-Adaptive runs two independent Codex sessions under the same model and effort settings. Each has its own workspace. Both share the frozen MPS, a read-only Python environment, Lean 4 and Mathlib.
+Adaptive runs one Codex session in `adaptive/workspace/`. It uses Codex Goals to continue across turns. The session reads the frozen MPS, solver log and current Controller status. Its environment includes Lean, Mathlib, the RIFT library and a pinned read-only Python environment. The [backend policy](configuration.md#tool-permissions-and-remote-inference) determines which solver interfaces Adaptive may use.
 
-1. Agent 1 works in `adaptive/workspace/`. It binds the original MPS to executable Lean data, searches for a solution, submits reports and proves a global bound, infeasibility or unboundedness. It sends `rift solve finish` as soon as it obtains the global conclusion and can continue writing its Lean proof.
-2. Verifier (Agent 2) works in `proof/workspace/`. A one-way mirror under `peer/` provides code, data, compiled modules, public messages in `PROGRESS.md` and command results in `TOOL_RESULTS.jsonl`. Agent 2 implements `expand(S)`, proves both directions of feasibility and objective preservation, and imports Agent 1's actual theorem. It sends `rift proof finish` when done.
+Adaptive can explore and search directly with the allowed tools, while binding and proof work proceed independently. If a proof takes a HiGHS or CP-SAT conclusion as a premise, Adaptive runs the corresponding model through the Lean adapter and records the returned conclusion as a hypothesis. An independent proof needs no solver replay.
 
-Agent 2 lists sources in `expand.files` and increments the integer in `expand.ready`. RIFT recompiles these inputs in a fresh directory inside its sandbox. It compares the expanded rows and columns with the exact rational output of the MIPLIB reader and writes `expand-check-N.txt`. A ranged row with distinct endpoints becomes two rows with suffixes `:lower` and `:upper`. The feedback is advisory.
+A single `Model V` can be submitted for exact comparison, passed to the fixed HiGHS or CP-SAT adapter and used in a Lean theorem. The mathematical interpretation lives in `Problem` and `Semantics`. The model's index space maps typed variable keys to finite column ordinals. Library proofs cover validation, flattening, linear expansion, original column values, feasibility and objective preservation. An explicit solver hypothesis can supply a bound for a relaxation if the proof transfers it to the original problem. See [modeling in Lean](modeling.md) for executable examples.
 
-RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
+## Model binding
 
-### Lean proof goals
+`rift model bind --module BaseModel --decl baseModel` streams a source snapshot to the Controller. The host stores the immutable bytes under a content hash, assigns a revision and queues an asynchronous comparison. The host rebuilds the module and its dependencies in a new directory, using read-only trusted imports before any submission. The fixed exporter checks the model declaration and its dependency closure. It runs without executing submitted module initializers at export time.
 
-Agent 1 chooses the goal and can revise it or its bound until proof handoff, including after `rift solve finish`. It exports the current structured theorem from `Result.lean`. For a global bound it also exports a top-level `def b : ℚ` in original objective units. The chosen bound must close the configured relative gap against a checked solution. A feasible point attaining the bound is optional.
+The host compares the resulting exact rational records with the GMP reader's original projection. Row and column order may differ. Names, domains, direction, objective offset, right-hand sides and all nonzero terms must agree. A successful receipt includes the column permutation. `rift status --json` and the journal expose progress and differences. A subsequent submission supersedes the previous revision. A stopped run marks its unfinished binding as interrupted.
 
-Agent 2 imports `RIFT.Goals` and the latest `Result`. The read-only Lean library defines feasibility and the objective for `RIFT.Sparse`. The final theorem `rift_result` has one of three conclusions.
-
-| Conclusion | Meaning |
-| --- | --- |
-| `RIFT.globalBound expanded b` | Every feasible objective is at least `b` for minimization or at most `b` for maximization. |
-| `RIFT.infeasible expanded` | No assignment is feasible. |
-| `RIFT.unbounded expanded` | For every real threshold, some feasible objective strictly improves on it. |
-
-Agent 2 rebuilds affected modules after revisions and runs `#check_rift_result` and `#print axioms rift_result` in Lean. The first command checks the theorem's signature, including a direct reference to `b` for a global bound. It permits explicit proof premises. Review any solver premises, the versions of the imported sources and the numerical gap separately. The Controller neither selects the target nor replays the proof.
+The binding trust boundary includes the reader, compiler, isolated execution, exporter and comparator. The binding check concerns model data. The host accepts Adaptive's mathematical reports without independently replaying the final theorem or certifying solver output.
 
 ## Controller and Checker
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 
-The Controller tracks provisional mathematical conclusions while both agents continue to work. It accepts the two finish commands in either order and records the first timestamp for each. The second distinct command immediately starts finalization, even with pending verifications. Time limits, cancellations and failures can still stop the session. [Result semantics](result-semantics.md)
+The Controller tracks bounds and claims, revokes contradictory Adaptive reports and sends feedback to the active turn. Baseline can end the run using its own dual bound with the best verified solution from either lane. It can also report infeasibility or unboundedness. Adaptive sends `rift proof finish` after reporting its conclusion. The signal starts finalization immediately, including when binding or candidate checks are pending. The Controller preserves accepted numbers and their provenance. [Result semantics](result-semantics.md)
 
 ## Observer and terminal UI
 
-Observer reads the Baseline log, both agent transcripts and both workspaces with read-only access. Verifier activity can trigger a report even when the bounds stay fixed. The TUI displays the current bounds and gap alongside Baseline, Adaptive and Verifier. The journal records an `expansion_check` event with `check.revision` and `check.status` for each check update. A `passed` result records data agreement for that revision. Only the separate `rift proof finish` signal records Verifier's completion. The Controller owns the mathematical state and termination decisions. JSON and JSON Lines provide the same result provenance for automation.
+Observer uses its own read-only Codex session. It can inspect the Baseline log, Adaptive transcript and workspace, binding receipts and Controller events. It can report model or proof progress even with unchanged bounds. The TUI shows both lanes and the latest binding with or without Observer. `binding_updated` and `proof_finished` are distinct events. Observer has no vote in any termination or trust decision. JSON and JSON Lines carry the same final provenance.
 
 ## Repository map
 
-| Crate | Responsibility |
+| Component | Responsibility |
 | --- | --- |
 | `rift` | CLI, dependency setup, Codex sessions, event and result persistence, terminal UI |
 | `rift-core` | Controller, claim ledger, bound handling, schemas, and MIPLIB Checker integration |
 | `rift-workers` | Native solver adapters and Worker protocol |
+| `lean/` | Modeling, semantics, projections, isolated binding and explicit solver adapters |
 
 Historical settings and the evaluated commit are recorded in the [reproducibility guide](reproducibility.md).

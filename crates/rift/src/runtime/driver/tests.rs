@@ -1,4 +1,4 @@
-use super::{Clock, EventSink, Running, Verifier};
+use super::{Clock, EventSink, Running, SolutionChecks};
 use crate::{
     artifact::{ArtifactKind, ArtifactStore},
     cli::Format,
@@ -49,7 +49,7 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     let (sink, mut inbox) = EventSink::channel(Clock::start(Duration::from_secs(5)), 8);
     let cancel = CancellationToken::new();
     let artifacts = Arc::new(ArtifactStore::new(temp.path())?);
-    let listener = ReportSocket::bind()?;
+    let (listener, _bindings) = ReportSocket::bind()?;
     let mut socket = UnixStream::connect(listener.path()).await?;
     let ipc_task = tokio::spawn(listener.serve(
         model.id,
@@ -65,7 +65,7 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
         snapshots,
         feedback,
         None,
-        Verifier::new(
+        SolutionChecks::new(
             Arc::clone(&model),
             Arc::clone(&artifacts),
             cancel.clone(),

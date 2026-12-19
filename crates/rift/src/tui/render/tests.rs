@@ -10,7 +10,7 @@ use rift_core::{
     ModelId, SessionId,
     bounds::{Finite, ObjectiveSense},
     controller::Controller,
-    event::{AgentKind, Event, EventEnvelope, ExpansionCheck, ExpansionStatus, Lane, TokenUsage},
+    event::{AgentKind, BindingStatus, Event, EventEnvelope, Lane, ModelBinding, TokenUsage},
     state::ControllerConfig,
 };
 
@@ -129,7 +129,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
 }
 
 #[test]
-fn verifier_stays_visible_before_and_after_solve_finish() -> anyhow::Result<()> {
+fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<()> {
     let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
     let config = Settings::default().resolve(args.solve)?;
     let temp = tempfile::tempdir()?;
@@ -140,7 +140,6 @@ fn verifier_stays_visible_before_and_after_solve_finish() -> anyhow::Result<()> 
         app.feeds.timeline = crate::tui::feed::Timeline::new(lang == Lang::Zh);
         let (mut state, _) = scenario(&mut app);
         app.feeds.transcript.message = "SOLVING".into();
-        app.feeds.proof.message = "PROVING".into();
         for observer in [false, true] {
             app.info.observer = observer;
             for (width, height) in [
@@ -152,7 +151,7 @@ fn verifier_stays_visible_before_and_after_solve_finish() -> anyhow::Result<()> 
                 (40, 12),
             ] {
                 let (text, _) = screen(&app, &state, width, height);
-                for label in ["PROVING", "#2", lang.pick("matched", "一致"), "12.0k"] {
+                for label in ["Demand.base", "#2", lang.pick("matched", "一致"), "PASS"] {
                     assert!(text.contains(label), "{label} in {width}x{height}\n{text}");
                 }
                 if width >= 76 {
@@ -162,11 +161,9 @@ fn verifier_stays_visible_before_and_after_solve_finish() -> anyhow::Result<()> 
                 assert!(!text.contains(lang.pick("C O N V E R G E N C E", "收敛")));
             }
         }
-        state.finishes.solve_ms = Some(4_000);
         let (text, _) = screen(&app, &state, 160, 40);
-        assert!(text.contains("SOLVING") && text.contains("PROVING"));
-        assert!(text.contains("24.0k") && text.contains("12.0k"));
-        state.finishes.proof_ms = Some(4_500);
+        assert!(text.contains("SOLVING") && text.contains("24.0k"));
+        state.proof_finished_ms = Some(4_500);
         assert!(
             screen(&app, &state, 100, 32)
                 .0
@@ -176,7 +173,7 @@ fn verifier_stays_visible_before_and_after_solve_finish() -> anyhow::Result<()> 
         assert!(
             screen(&app, &state, 120, 40)
                 .0
-                .contains(lang.pick("verifier", "验证者"))
+                .contains(lang.pick("binding", "绑定"))
         );
     }
     Ok(())
@@ -206,13 +203,27 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         },
     )
     .unwrap();
+    let binding = |status| Event::BindingUpdated {
+        binding: ModelBinding {
+            revision: 2,
+            status,
+            snapshot: ArtifactId::of(b"source"),
+            module: "Demand".into(),
+            declaration: "Demand.base".into(),
+            detail: if status == BindingStatus::Passed {
+                "PASS"
+            } else {
+                "checking"
+            }
+            .into(),
+        },
+    };
     let steps = [
         (0, Step::Event(Event::SessionStarted)),
         (20, Step::Event(Event::LaneStarted { lane: Lane::Baseline })),
         (800, Step::Event(Event::LaneStarted { lane: Lane::Adaptive })),
         (2_000, Step::Dual(3_120.0)),
         (3_400, Step::Event(Event::AdaptiveModelSelected { model: "gpt-6.2-sol".into() })),
-        (3_500, Step::Event(Event::ProofModelSelected { model: "gpt-6.2-sol".into() })),
         (9_000, Step::Primal(Lane::Baseline, 5_210.0)),
         (31_000, Step::Primal(Lane::Baseline, 4_660.0)),
         (40_000, Step::Dual(3_640.0)),
@@ -222,12 +233,11 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
         (141_000, Step::Primal(Lane::Adaptive, 4_015.25)),
         (150_000, Step::Dual(4_002.6)),
         (152_000, Step::Event(Event::BaselineStatusReported { native_status: "branch-and-bound · 3,812 nodes".into() })),
-        (153_000, Step::Event(Event::ExpansionCheck { check: ExpansionCheck { revision: 2, status: ExpansionStatus::Checking } })),
-        (155_000, Step::Event(Event::ExpansionCheck { check: ExpansionCheck { revision: 2, status: ExpansionStatus::Passed } })),
-        (156_000, Step::Event(Event::TokenUsageUpdated { agent: AgentKind::Proof, usage: TokenUsage { input: 12_000, ..TokenUsage::default() } })),
+        (153_000, Step::Event(binding(BindingStatus::Checking))),
+        (155_000, Step::Event(binding(BindingStatus::Passed))),
         (158_000, Step::Event(Event::TokenUsageUpdated { agent: AgentKind::Adaptive, usage: TokenUsage { input: 24_000, ..TokenUsage::default() } })),
         (160_000, Step::Event(Event::ObserverReport {
-            text: app.lang.pick("Adaptive improved the incumbent to 4,015.25. Verifier matched the second expansion to the MPS and is proving the reverse implication in Lean.", "自适应求解将目标值改进到 4,015.25。验证者第二次展开的数据与 MPS 一致，正在用 Lean 证明反向可行性。").into(),
+            text: app.lang.pick("Adaptive improved the incumbent to 4,015.25. The second binding matched the MPS. Adaptive is proving a lower bound in Lean.", "自适应求解将目标值改进到 4,015.25。第二次模型绑定通过。自适应求解正在用 Lean 证明下界。").into(),
             source: "observer".into(),
         })),
     ];
@@ -295,13 +305,6 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
             }
         }
     }
-    app.feeds.proof.message = app
-        .lang
-        .pick(
-            "Proving the reverse feasibility map in Lean.",
-            "正在用 Lean 证明反向可行性。",
-        )
-        .into();
     app.feeds.transcript.message = app
         .lang
         .pick("Testing a tighter bound.", "正在尝试更强的下界。")

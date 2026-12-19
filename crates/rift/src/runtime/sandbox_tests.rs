@@ -27,6 +27,7 @@ enum SandboxFixture {
     Online,
     ResearchPackages,
     OpenPackages,
+    Lean,
 }
 
 async fn probe_sandbox() -> Result<()> {
@@ -44,7 +45,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
         b"NAME RIFT_PROBE\nROWS\n N OBJ\nCOLUMNS\n X OBJ 1\nENDATA\n",
     )?;
     let (backends, network, backend) = match fixture.as_ref() {
-        Some(SandboxFixture::OpenPackages) => ("open", "off", "highs"),
+        Some(SandboxFixture::OpenPackages | SandboxFixture::Lean) => ("open", "off", "highs"),
         Some(SandboxFixture::Online) => ("all", "on", "copt"),
         Some(SandboxFixture::ResearchPackages) => ("baseline-only", "off", "highs"),
         #[cfg(target_os = "linux")]
@@ -86,12 +87,15 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     )?;
     let (_snapshots, view) = watch::channel(controller.snapshot().clone());
     let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(10)), 8);
-    let socket = ReportSocket::bind()?;
+    let (socket, mut bindings) = ReportSocket::bind()?;
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
     let uv = crate::bootstrap::local_uv().await?;
-    let environment =
+    let mut environment =
         Environment::adaptive(&paths, &config, model_id, socket.path(), &uv, &cancel)?;
+    if matches!(fixture, Some(SandboxFixture::Lean)) {
+        environment.prepare_lean(&paths, &config).await?;
+    }
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
     let ipc = tokio::spawn(socket.serve(model_id, artifacts, sink, view, cancel.clone()));
     #[cfg(target_os = "linux")]
@@ -160,6 +164,30 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             }
             Some(SandboxFixture::OpenPackages) => {
                 probe_open_packages(&environment, &client).await?;
+            }
+            Some(SandboxFixture::Lean) => {
+                environment.probe_command_until(&client, Path::new("/bin/sh"), &["-ec", r#"
+                    test -s "$RIFT_API/README.md"
+                    python -c 'import highspy, os; h = highspy.Highs(); h.silent(); assert h.readModel(os.environ["RIFT_SOURCE"]) == highspy.HighsStatus.kOk; h.run(); assert h.getObjectiveValue() == 0'
+                    for name in BaseModel Proof Solve; do cat "$RIFT_API/$name.lean" > "$name.lean"; done
+                    test -w BaseModel.lean
+                    lean -o BaseModel.olean BaseModel.lean
+                    lean Proof.lean
+                    test ! -e .rift-solves
+                    lean --run Solve.lean highs
+                    lean --run Solve.lean cp-sat
+                    rift model bind --module BaseModel --decl baseModel
+                "#], true, 180_000).await?;
+                let binding = tokio::time::timeout(Duration::from_secs(3), bindings.recv())
+                    .await?.context("model submission did not reach the host")?;
+                anyhow::ensure!(binding.module == "BaseModel" && binding.declaration == "baseModel");
+                anyhow::ensure!(std::fs::read_dir(paths.workspace.join(".rift-solves"))?.count() == 2);
+                for path in [environment.tools_root.join("solver.py"), environment.tools_root.join("lean/RIFT.olean"), environment.tools_root.join("api/README.md")] {
+                    environment.probe(&client, &["sandbox-probe", "write", path.to_str().unwrap()], false).await?;
+                }
+                let private = paths.bindings.join("receipt.json");
+                std::fs::write(&private, "{}")?;
+                environment.probe(&client, &["sandbox-probe", "read", private.to_str().unwrap()], false).await?;
             }
             Some(SandboxFixture::Online) | None => {}
         }
@@ -335,4 +363,10 @@ async fn real_codex_installs_only_approved_offline_wheels() -> Result<()> {
 async fn real_codex_starts_online_sessions_with_live_search() -> Result<()> {
     probe_sandbox_inner(Some(SandboxFixture::Online)).await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Codex, the platform sandbox, Lean with Mathlib and locked wheels"]
+async fn real_codex_uses_the_staged_lean_library_and_fixed_adapters() -> Result<()> {
+    probe_sandbox_inner(Some(SandboxFixture::Lean)).await
 }

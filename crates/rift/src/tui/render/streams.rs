@@ -85,7 +85,7 @@ fn who_style(cx: &Ctx<'_>, who: Who) -> (&'static str, Color) {
     match who {
         Who::Baseline => (cx.t("baseline", "基线"), cx.p.old),
         Who::Adaptive => (cx.t("adaptive", "自适应"), cx.p.rift),
-        Who::Verifier => (cx.t("verifier", "验证者"), cx.p.verifier),
+        Who::Binding => (cx.t("binding", "绑定"), cx.p.binding),
         Who::Observer => (cx.t("observer", "观察员"), cx.p.muted),
         Who::Controller => (cx.t("control", "控制器"), cx.p.faint),
     }
@@ -172,7 +172,7 @@ fn headline(entry: &Entry) -> bool {
             true
         }
         Mark::Start => entry.who != Who::Controller && entry.severity != Severity::Quiet,
-        Mark::Status => matches!(entry.who, Who::Adaptive | Who::Verifier),
+        Mark::Status => matches!(entry.who, Who::Adaptive | Who::Binding),
         Mark::Report => false,
     }
 }
@@ -357,8 +357,8 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     );
     if reports.is_empty() {
         let text = cx.t(
-            "The observer will report on Baseline, Adaptive and Verifier as the run progresses.",
-            "观察员将在几秒后开始汇报基线、自适应求解和验证者的进展。",
+            "The observer will report on the solvers, model binding and proof progress.",
+            "观察员将汇报求解、模型绑定和证明进展。",
         );
         frame.render_widget(
             Paragraph::new(Line::styled(text, cx.faint())).wrap(Wrap { trim: true }),

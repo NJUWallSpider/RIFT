@@ -4,7 +4,7 @@ use rift_core::{
     bounds::{Bound, Finite, Gap, ObjectiveSense, relative_gap},
     claim::{Claim, ClaimDisposition, TrustLevel},
     controller::{Controller, Effect, FeedbackKind},
-    event::{Event, EventEnvelope, FinishAgent, Lane, LaneExit, LaneExitKind},
+    event::{BindingStatus, Event, EventEnvelope, Lane, LaneExit, LaneExitKind, ModelBinding},
     miplib::{SolutionQuality, VerificationResult, VerifiedSolution},
     state::{ControllerConfig, SessionPhase, TerminationReason},
 };
@@ -125,25 +125,21 @@ impl Run {
     }
 
     fn finish(&mut self, reason: TerminationReason) {
-        assert_eq!(
-            self.controller
-                .snapshot()
-                .provisional
-                .as_ref()
-                .unwrap()
-                .reason,
-            reason
-        );
-        let effects = if self.controller.can_commit() {
+        let effects = if self.controller.snapshot().phase == SessionPhase::Finalizing {
+            self.journal.last().unwrap().1.clone()
+        } else if self.controller.can_commit() {
             self.event(Event::CommitDecision)
         } else {
-            self.event(Event::AgentFinished {
-                agent: FinishAgent::Solve,
-            });
-            assert!(!self.controller.can_commit());
-            self.event(Event::AgentFinished {
-                agent: FinishAgent::Proof,
-            })
+            assert_eq!(
+                self.controller
+                    .snapshot()
+                    .provisional
+                    .as_ref()
+                    .unwrap()
+                    .reason,
+                reason
+            );
+            self.event(Event::ProofFinished)
         };
         assert!(effects.iter().any(|effect| matches!(
             effect, Effect::BeginFinalization { termination } if termination.reason == reason
@@ -327,7 +323,11 @@ fn baseline_claims_refute_agent_unboundedness_in_either_arrival_order() {
             };
             assert_eq!(
                 run.controller.claim(agent_id).unwrap().disposition,
-                ClaimDisposition::Revoked
+                if baseline_first && matches!(baseline, Claim::Infeasible { .. }) {
+                    ClaimDisposition::Rejected
+                } else {
+                    ClaimDisposition::Revoked
+                }
             );
             assert_eq!(
                 run.controller.claim(baseline_id).unwrap().disposition,
@@ -672,77 +672,123 @@ proptest! {
 }
 
 #[test]
-fn both_finish_commands_end_immediately_in_either_order_without_claims() {
-    for (first, second) in [
-        (FinishAgent::Solve, FinishAgent::Proof),
-        (FinishAgent::Proof, FinishAgent::Solve),
-    ] {
+fn proof_finish_is_immediate_idempotent_and_does_not_invent_bounds() {
+    for submitted in [false, true] {
         let mut run = Run::min();
-        let first_ms = run.elapsed;
-        run.event(Event::AgentFinished { agent: first });
-        let before = run.controller.snapshot().finishes;
-        run.event(Event::AgentFinished { agent: first });
-        assert_eq!(before, run.controller.snapshot().finishes);
-        assert!(!before.complete());
-        assert_eq!(run.controller.snapshot().phase, SessionPhase::Running);
-        // The controller must not wait for a pending SOL or for a backend exit.
-        let (pending, late) = run.pending_primal(Lane::Baseline, 3.);
-        let second_ms = run.elapsed;
-        let effects = run.event(Event::AgentFinished { agent: second });
+        if submitted {
+            run.primal(Lane::Baseline, 100.0);
+            run.claim(Lane::Adaptive, agent_bound(80.0));
+        }
+        let before = run.controller.snapshot().effective;
+        let time = run.elapsed;
+        let effects = run.event(Event::ProofFinished);
         assert!(
             effects
                 .iter()
                 .any(|e| matches!(e, Effect::BeginFinalization { .. }))
         );
-        assert_eq!(run.controller.snapshot().phase, SessionPhase::Finalizing);
-        assert_eq!(
-            run.controller.claim(pending).unwrap().disposition,
-            ClaimDisposition::Rejected
+        assert!(
+            !run.event(Event::ProofFinished)
+                .iter()
+                .any(|e| matches!(e, Effect::BeginFinalization { .. }))
         );
-        run.event(late);
-        run.event(Event::AgentFinished { agent: second });
-        run.event(Event::FinalizationCompleted);
+        assert_eq!(run.controller.snapshot().effective, before);
         let result = run.controller.result().unwrap();
-        assert_eq!(result.termination.elapsed_ms, second_ms);
+        assert_eq!(result.proof_finished_ms, Some(time));
+        assert_eq!(result.status, TerminationReason::Optimal);
         assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
-        assert!(result.finishes.complete());
-        assert_eq!(
-            result.finishes.solve_ms,
-            Some(if first == FinishAgent::Solve {
-                first_ms
-            } else {
-                second_ms
-            })
-        );
-        assert_eq!(
-            result.finishes.proof_ms,
-            Some(if first == FinishAgent::Proof {
-                first_ms
-            } else {
-                second_ms
-            })
-        );
-        assert!(result.primal_bound.is_none());
-        assert!(result.dual_bound.is_none());
+        assert!(result.termination.supporting_claims.is_empty());
+        assert_eq!(result.relative_gap, submitted.then(|| number(0.2)));
     }
 }
 
 #[test]
-fn baseline_optimum_and_one_finish_cannot_preempt_the_pair() {
-    let mut run = Run::min();
-    run.primal(Lane::Baseline, 5.);
-    run.claim(Lane::Baseline, solved_bound(5.));
-    run.exit(Lane::Baseline, LaneExitKind::Completed);
-    run.event(Event::AgentFinished {
-        agent: FinishAgent::Solve,
-    });
-    run.event(Event::CommitDecision);
-    assert_eq!(run.controller.snapshot().phase, SessionPhase::Running);
-    assert!(!run.controller.can_review());
-    run.elapsed = run.config.time_limit_ms;
-    run.event(Event::AgentFinished {
-        agent: FinishAgent::Proof,
-    });
-    run.finish(TerminationReason::TimeLimit);
-    assert!(!run.controller.result().unwrap().finishes.complete());
+fn only_baselines_own_dual_can_close_the_run_before_finish() {
+    for sense in [ObjectiveSense::Minimize, ObjectiveSense::Maximize] {
+        let mut run = Run::new(sense, 0.01);
+        let primal = run.primal(Lane::Adaptive, 100.0);
+        run.claim(Lane::Baseline, solved_bound(100.0 - sense.normalize(10.0)));
+        run.claim(Lane::Adaptive, agent_bound(100.0));
+        assert_eq!(run.controller.snapshot().phase, SessionPhase::Running);
+        assert!(!run.controller.can_review());
+        let dual = run.claim(Lane::Baseline, solved_bound(100.0 - sense.normalize(1.0)));
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.status, TerminationReason::Optimal);
+        assert_eq!(result.proof_finished_ms, None);
+        assert_eq!(result.termination.trust, Some(TrustLevel::SolverReported));
+        assert_eq!(result.termination.supporting_claims, [primal, dual]);
+        assert_eq!(result.dual_source, Some(Lane::Adaptive));
+    }
+}
+
+#[test]
+fn baseline_conclusion_cancels_pending_checks() {
+    for (claim, reason) in [
+        (
+            Claim::Infeasible { evidence: None },
+            TerminationReason::Infeasible,
+        ),
+        (
+            Claim::Unbounded { evidence: None },
+            TerminationReason::Unbounded,
+        ),
+    ] {
+        let mut run = Run::min();
+        let (pending, verified) = run.pending_primal(Lane::Adaptive, 2.0);
+        run.claim(Lane::Baseline, claim);
+        assert_eq!(run.controller.result().unwrap().status, reason);
+        run.event(verified);
+        assert_eq!(
+            run.controller.claim(pending).unwrap().disposition,
+            ClaimDisposition::Rejected
+        );
+        assert_eq!(run.controller.snapshot().pending_verifications, 0);
+        assert_eq!(run.controller.result().unwrap().primal_bound, None);
+    }
+}
+
+#[test]
+fn latest_binding_wins_and_never_blocks_or_upgrades_finish() {
+    for status in [
+        BindingStatus::Checking,
+        BindingStatus::Failed,
+        BindingStatus::Passed,
+    ] {
+        let mut run = Run::min();
+        let update = |revision, status| Event::BindingUpdated {
+            binding: ModelBinding {
+                revision,
+                status,
+                module: "BaseModel".into(),
+                declaration: "base".into(),
+                detail: "details".into(),
+                snapshot: evidence(),
+            },
+        };
+        run.event(update(2, BindingStatus::Checking));
+        let Event::BindingUpdated { mut binding } = update(2, BindingStatus::Passed) else {
+            unreachable!()
+        };
+        binding.declaration = "unrelated".into();
+        run.event(Event::BindingUpdated { binding });
+        assert_eq!(
+            run.controller.snapshot().binding.as_ref().unwrap().status,
+            BindingStatus::Checking
+        );
+        run.event(update(2, status));
+        run.event(update(1, BindingStatus::Passed));
+        run.event(Event::ProofFinished);
+        let result = run.controller.result().unwrap();
+        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+        let binding = result.binding.unwrap();
+        assert_eq!(binding.revision, 2);
+        assert_eq!(
+            binding.status,
+            if status == BindingStatus::Checking {
+                BindingStatus::Interrupted
+            } else {
+                status
+            }
+        );
+    }
 }

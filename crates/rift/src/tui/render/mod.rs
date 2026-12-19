@@ -105,7 +105,7 @@ pub fn draw(
 fn overview(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let compact = area.width < 80 || area.height < 17;
     let columns = area.width >= 132 && !compact;
-    let [bounds, _, cards, verifier, _, rest] = Layout::vertical([
+    let [bounds, _, cards, binding, _, rest] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(if compact { 2 } else { 5 }),
@@ -122,10 +122,10 @@ fn overview(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         lanes::cards(frame, cards, cx, columns);
     }
     if !columns {
-        lanes::verifier(frame, verifier, cx);
+        lanes::binding(frame, binding, cx);
     }
-    if verifier.bottom() < area.bottom() {
-        rule(frame, area_row(area, verifier.bottom()), cx);
+    if binding.bottom() < area.bottom() {
+        rule(frame, area_row(area, binding.bottom()), cx);
     }
     if !cx.app.info.observer {
         streams::timeline(frame, rest, cx, false);

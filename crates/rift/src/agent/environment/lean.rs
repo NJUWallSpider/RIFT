@@ -1,23 +1,119 @@
-use super::{Environment, PROFILE, string};
-use crate::{agent::codex::Client, session::SessionPaths};
+use super::{Environment, string};
+use crate::{
+    config::SolveConfig,
+    runtime::{
+        process::{capture, capture_with},
+        resources::{Resources, Role},
+    },
+    session::{self, SessionPaths},
+};
 use anyhow::{Context, Result, ensure};
-use serde_json::json;
+use rift_core::{SessionId, event::ModelBinding, miplib::SolutionChecker};
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
+use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
-// Dependency order matters when building directly against an external Mathlib.
-const MODULES: [(&str, &str); 2] = [
+const TOOLCHAIN: &str = include_str!("../../../../../lean/lean-toolchain");
+const LAKE_MANIFEST: &str = include_str!("../../../../../lean/lake-manifest.json");
+pub(crate) const AGENT_API: &[(&str, &str)] = &[
     (
-        "Sparse",
-        include_str!("../../../../../lean/RIFT/Sparse.lean"),
+        "README.md",
+        include_str!("../../../../../lean/agent/README.md"),
     ),
-    ("Goals", include_str!("../../../../../lean/RIFT/Goals.lean")),
+    (
+        "BaseModel.lean",
+        include_str!("../../../../../lean/agent/BaseModel.lean"),
+    ),
+    (
+        "Proof.lean",
+        include_str!("../../../../../lean/agent/Proof.lean"),
+    ),
+    (
+        "Solve.lean",
+        include_str!("../../../../../lean/agent/Solve.lean"),
+    ),
+    (
+        "Ranged.lean",
+        include_str!("../../../../../lean/agent/Ranged.lean"),
+    ),
+    (
+        "Schedule.lean",
+        include_str!("../../../../../lean/agent/Schedule.lean"),
+    ),
 ];
+const TOOLS: &[(&str, &str)] = &[
+    ("solver.py", include_str!("../../../../../lean/solver.py")),
+    ("bind.py", include_str!("../../../../../lean/bind.py")),
+    (
+        "Export.lean",
+        include_str!("../../../../../lean/Export.lean"),
+    ),
+];
+
+// Listed in dependency order for users of an external Mathlib cache.
+const MODULES: &[(&str, &str)] = &[
+    (
+        "RIFT/Problem",
+        include_str!("../../../../../lean/RIFT/Problem.lean"),
+    ),
+    (
+        "RIFT/Model",
+        include_str!("../../../../../lean/RIFT/Model.lean"),
+    ),
+    (
+        "RIFT/Semantics",
+        include_str!("../../../../../lean/RIFT/Semantics.lean"),
+    ),
+    (
+        "RIFT/Flatten",
+        include_str!("../../../../../lean/RIFT/Flatten.lean"),
+    ),
+    (
+        "RIFT/Validation",
+        include_str!("../../../../../lean/RIFT/Validation.lean"),
+    ),
+    (
+        "RIFT/Linear",
+        include_str!("../../../../../lean/RIFT/Linear.lean"),
+    ),
+    (
+        "RIFT/Wire",
+        include_str!("../../../../../lean/RIFT/Wire.lean"),
+    ),
+    (
+        "RIFT/Solver/Result",
+        include_str!("../../../../../lean/RIFT/Solver/Result.lean"),
+    ),
+    (
+        "RIFT/Solver/HiGHS",
+        include_str!("../../../../../lean/RIFT/Solver/HiGHS.lean"),
+    ),
+    (
+        "RIFT/Solver/CPSAT",
+        include_str!("../../../../../lean/RIFT/Solver/CPSAT.lean"),
+    ),
+    ("RIFT", include_str!("../../../../../lean/RIFT.lean")),
+];
+
+fn library_hash() -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher
+        .update(TOOLCHAIN.as_bytes())
+        .update(LAKE_MANIFEST.as_bytes());
+    for &(name, text) in MODULES.iter().chain(TOOLS) {
+        hasher
+            .update(name.as_bytes())
+            .update(&[0])
+            .update(text.as_bytes())
+            .update(&[0]);
+    }
+    hasher.finalize().to_string()
+}
 
 fn lean_installation() -> Result<(PathBuf, PathBuf, PathBuf)> {
     let prefix = env::var_os("RIFT_LEAN_PREFIX")
@@ -45,9 +141,14 @@ fn lean_installation() -> Result<(PathBuf, PathBuf, PathBuf)> {
     Ok((prefix, project, packages))
 }
 
-fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) -> Result<String> {
-    // The shared modules take precedence over workspace and peer modules.
-    let mut imports = vec![root.to_owned(), PathBuf::from(".")];
+async fn stage_modules(
+    prefix: &Path,
+    project: &Path,
+    packages: &Path,
+    root: &Path,
+    threads: u32,
+) -> Result<String> {
+    let mut imports = vec![root.to_owned(), prefix.join("lib/lean")];
     for entry in fs::read_dir(packages)? {
         let lib = entry?.path().join(".lake/build/lib/lean");
         if lib.is_dir() {
@@ -55,18 +156,25 @@ fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) ->
         }
     }
     imports[2..].sort();
+    // Resolve all pinned libraries before any Adaptive modules. The host omits "." entirely.
+    imports.push(PathBuf::from("."));
     let imports = env::join_paths(imports)?
         .into_string()
         .ok()
         .context("non-UTF-8 Lean path")?;
-
-    fs::create_dir_all(root.join("RIFT"))?;
     let built = project.join(".lake/build/lib/lean");
-    let mut reuse = true;
-    for (name, contents) in MODULES {
-        let source = format!("RIFT/{name}.lean");
+    let mut reuse = project.join(".rift-built").is_file()
+        && project
+            .join(".lake/packages")
+            .canonicalize()
+            .as_deref()
+            .ok()
+            == Some(packages);
+    fs::create_dir_all(root.join("RIFT/Solver"))?;
+    for &(name, contents) in MODULES {
+        let source = format!("{name}.lean");
         let artifacts = ["olean", "olean.server", "olean.private", "ir", "ir.sig"]
-            .map(|ext| format!("RIFT/{name}.{ext}"));
+            .map(|ext| format!("{name}.{ext}"));
         fs::write(root.join(&source), contents)?;
         // A changed dependency invalidates all downstream compiled modules.
         reuse &= fs::read_to_string(project.join(&source)).is_ok_and(|s| s == contents)
@@ -76,18 +184,14 @@ fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) ->
                 fs::copy(built.join(file), root.join(file))?;
             }
         } else {
-            let output = Command::new(prefix.join("bin/lean"))
+            let mut command = Command::new(prefix.join("bin/lean"));
+            command
                 .current_dir(root)
                 .env("LEAN_PATH", &imports)
-                .args(["-o", &artifacts[0], &source])
-                .output()
-                .with_context(|| format!("precompile RIFT.{name}"))?;
-            ensure!(
-                output.status.success(),
-                "failed to precompile RIFT.{name}: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+                .env("LEAN_NUM_THREADS", threads.to_string())
+                .args(["-s", "131072", "-o", &artifacts[0], &source]);
+            let (status, out, err) = capture(command, Duration::from_secs(180)).await?;
+            ensure!(status.success(), "failed to precompile {name}: {out}{err}");
         }
         for file in std::iter::once(source).chain(artifacts) {
             fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o444))?;
@@ -97,27 +201,63 @@ fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) ->
 }
 
 impl Environment {
-    pub(crate) fn prepare_lean(&mut self, paths: &SessionPaths, threads: u32) -> Result<()> {
-        self.environment
-            .insert("RIFT_SOURCE".into(), string(&paths.model())?);
-        fs::write(
-            self.tools_root.join("Dump.lean"),
-            include_str!("../../../../../lean/Dump.lean"),
-        )?;
-        fs::write(
-            self.tools_root.join("check_expand.py"),
-            include_str!("../../../../../lean/check_expand.py"),
-        )?;
+    pub(crate) async fn prepare_lean(
+        &mut self,
+        paths: &SessionPaths,
+        config: &SolveConfig,
+    ) -> Result<()> {
+        let threads = config.budget.threads;
+        let policy = &config.settings.adaptive.backends;
+        let backends = [("highs", "highs"), ("cp-sat", "cpSat")]
+            .into_iter()
+            .filter_map(|(name, id)| {
+                policy
+                    .allows(name, config.settings.solver.backend)
+                    .then_some(id)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let api = self.tools_root.join("api");
+        fs::create_dir_all(&api)?;
+        for (folder, files) in [(&self.tools_root, TOOLS), (&api, AGENT_API)] {
+            for &(name, content) in files {
+                let dest = folder.join(name);
+                fs::write(&dest, content)?;
+                fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
+            }
+        }
+        self.environment.extend([
+            ("RIFT_SOURCE".into(), string(&paths.model())?),
+            ("RIFT_API".into(), string(&api)?),
+            (
+                "RIFT_SOLVER_ADAPTER".into(),
+                string(&self.tools_root.join("solver.py"))?,
+            ),
+            ("RIFT_MODEL_BACKENDS".into(), backends),
+            ("RIFT_SOLVER_THREADS".into(), threads.to_string()),
+            (
+                "RIFT_SOLVER_ARTIFACTS".into(),
+                string(&self.cwd.join(".rift-solves"))?,
+            ),
+        ]);
         if crate::bootstrap::using_fixtures() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
             return Ok(());
         }
         let (prefix, project, packages) = lean_installation()?;
-        let imports = stage_modules(&prefix, &project, &packages, &self.tools_root.join("lean"))?;
+        let imports = stage_modules(
+            &prefix,
+            &project,
+            &packages,
+            &self.tools_root.join("lean"),
+            threads,
+        )
+        .await?;
         self.access.insert(string(&prefix)?, "read");
         self.access.insert(string(&packages)?, "read");
         let path = format!("{}/bin:{}", string(&prefix)?, self.environment["PATH"]);
         self.environment.extend([
             ("PATH".into(), path),
+            ("RIFT_LEAN_PREFIX".into(), string(&prefix)?),
             ("LEAN_PATH".into(), imports),
             ("LEAN_NUM_THREADS".into(), threads.to_string()),
             ("MATHLIB_SRC".into(), string(&packages.join("mathlib"))?),
@@ -125,93 +265,104 @@ impl Environment {
         Ok(())
     }
 
-    /// Agent 2 sees Agent 1's files through the peer mirror.
-    pub(crate) fn for_proof(&self, paths: &SessionPaths) -> Result<Self> {
-        let mut proof = self.clone();
-        proof.access.remove(&string(&self.cwd)?);
-        proof.cwd = paths.proof.join("workspace");
-        let scratch = proof.cwd.join("tmp");
-        fs::create_dir_all(&scratch)?;
-        proof.access.insert(string(&proof.cwd)?, "write");
-        proof
-            .access
-            .insert(string(&proof.cwd.join("peer"))?, "read");
-        proof.environment.insert("TMPDIR".into(), string(&scratch)?);
-        proof
+    pub(crate) async fn check_binding(
+        &self,
+        paths: &SessionPaths,
+        session_id: SessionId,
+        binding: &ModelBinding,
+        archive: &Path,
+        stop: &CancellationToken,
+        resources: &Resources,
+    ) -> Result<String> {
+        let prefix = self
             .environment
-            .insert("UV_CACHE_DIR".into(), string(&scratch.join("uv-cache"))?);
-        proof
-            .environment
-            .insert("TMPPREFIX".into(), string(&scratch.join("zsh"))?);
-        proof
-            .environment
-            .insert("RIFT_AGENT".into(), "proof".into());
-        Ok(proof)
-    }
-
-    /// Execute submitted Lean code inside the proof session's permissions.
-    pub(crate) async fn check_expand(&self, client: &Client, n: u64) -> Result<String> {
-        let result = client.request_with_timeout(
-            "command/exec",
-            json!({
-                "command": [self.base_python, "-I", self.tools_root.join("check_expand.py"), n.to_string()],
-                "cwd": self.cwd, "permissionProfile": PROFILE, "env": self.environment,
-                "timeoutMs": 420000, "outputBytesCap": 8192,
-            }),
-            Duration::from_secs(425),
-        ).await?;
-        let output = result["stdout"].as_str().unwrap_or("").trim();
-        if result["exitCode"] == 0 && output.starts_with("PASS.") {
-            Ok(format!(
-                "{output}\n本版本展开与原始 MPS 完全对应。继续完成等价证明和定理组合。"
-            ))
-        } else {
-            let stderr = result["stderr"].as_str().unwrap_or("");
-            anyhow::bail!("{output} {stderr}")
+            .get("RIFT_LEAN_PREFIX")
+            .context("Lean is not installed")?;
+        let original = paths.bindings.join("original.jsonl");
+        if !original.exists() {
+            let model = paths.model();
+            let reference = original.clone();
+            let stop = stop.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut exact =
+                    SolutionChecker::new(&model)?.exact_model(|| stop.is_cancelled())?;
+                session::atomic_write(&reference, |file| {
+                    std::io::copy(&mut exact, file).map(|_| ())
+                })
+            })
+            .await??;
         }
+        let dir = paths.bindings.join(binding.revision.to_string());
+        fs::create_dir(&dir)?;
+        let manifest: serde_json::Value = serde_json::from_str(LAKE_MANIFEST)?;
+        let mathlib = manifest["packages"]
+            .as_array()
+            .context("Lake packages")?
+            .iter()
+            .find(|pkg| pkg["name"] == "mathlib")
+            .and_then(|pkg| pkg["rev"].as_str())
+            .context("Mathlib revision")?;
+        let mut command = Command::new(&self.base_python);
+        command
+            .current_dir(&dir)
+            .env_clear()
+            .env("RIFT_LEAN_PREFIX", prefix)
+            .env("LEAN_PATH", &self.environment["LEAN_PATH"])
+            .env("LEAN_NUM_THREADS", &self.environment["LEAN_NUM_THREADS"])
+            .env("RIFT_SESSION_ID", session_id.to_string())
+            .env("RIFT_MODEL_ID", &self.environment["RIFT_MODEL_ID"])
+            .env("RIFT_BINDING_REVISION", binding.revision.to_string())
+            .env("RIFT_SOURCE_SNAPSHOT", binding.snapshot.to_string())
+            .env("RIFT_TOOLCHAIN", TOOLCHAIN.trim())
+            .env("RIFT_LIBRARY_HASH", library_hash())
+            .env("RIFT_MATHLIB_REVISION", mathlib)
+            .arg("-I")
+            .arg(self.tools_root.join("bind.py"))
+            .arg(archive)
+            .arg(&binding.module)
+            .arg(&binding.declaration)
+            .arg(original);
+        let (status, out, err) = capture_with(command, Duration::from_secs(420), |cmd| {
+            resources.spawn(cmd, Role::Adaptive)
+        })
+        .await?;
+        ensure!(
+            status.success() && out.starts_with("PASS:"),
+            "{} {}",
+            out.trim(),
+            err.trim()
+        );
+        Ok(out.trim().into())
     }
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "requires Lean 4.36.0 and cached Mathlib"]
-fn verifier_checks_current_lean_goal() -> Result<()> {
+async fn staged_library_compiles_models_and_proofs() -> Result<()> {
     let (prefix, project, packages) = lean_installation()?;
     let work = tempfile::tempdir()?;
     let root = work.path().join("tools/lean");
-    let imports = stage_modules(&prefix, &project, &packages, &root)?;
-    for file in fs::read_dir(root.join("RIFT"))? {
-        assert!(file?.metadata()?.permissions().readonly());
+    let imports = stage_modules(&prefix, &project, &packages, &root, 2).await?;
+    for &(name, _) in MODULES {
+        for ext in ["lean", "olean", "ir"] {
+            assert!(
+                root.join(format!("{name}.{ext}"))
+                    .metadata()?
+                    .permissions()
+                    .readonly()
+            );
+        }
     }
-    let compile = |file: &str| -> Result<()> {
-        let output = Command::new(prefix.join("bin/lean"))
-            .current_dir(work.path())
-            .env("LEAN_PATH", &imports)
-            .args(["-o", &format!("{file}.olean"), &format!("{file}.lean")])
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "{file}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(())
-    };
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/tests");
-    let check = |name: &str| {
+    for name in ["Demand", "First", "Proofs"] {
         let file = format!("{name}.lean");
-        fs::copy(tests.join(&file), work.path().join(file))?;
-        compile(name)
-    };
-    for b in ["4", "9999 / 2500"] {
-        fs::write(
-            work.path().join("Result.lean"),
-            format!("import Mathlib.Basic.Real.Basic\ndef b : ℚ := {b}\n"),
-        )?;
-        compile("Result")?;
-        check("Bound")?;
+        fs::copy(tests.join(&file), work.path().join(&file))?;
+        let mut cmd = Command::new(prefix.join("bin/lean"));
+        cmd.current_dir(work.path())
+            .env("LEAN_PATH", &imports)
+            .args(["-o", &format!("{name}.olean"), &file]);
+        let (status, out, err) = capture(cmd, Duration::from_secs(120)).await?;
+        ensure!(status.success(), "{name}: {out}{err}");
     }
-    check("Upper")?;
-    check("Stale")?;
-    check("Infeasible")?;
-    check("Unbounded")
+    Ok(())
 }

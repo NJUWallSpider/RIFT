@@ -1,0 +1,251 @@
+"""Integration tests for an installed RIFT Lean library, Python environment and checker."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from fractions import Fraction
+
+HERE = Path(__file__).resolve().parent
+LIBRARY = HERE.parent
+API = LIBRARY / "agent"
+EXAMPLES = LIBRARY.parent / "examples"
+sys.path.insert(0, str(LIBRARY))
+import bind  # noqa: E402
+
+
+def run(args, cwd, env, *, success=True):
+    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=420)
+    if (result.returncode == 0) != success:
+        raise AssertionError(f"{args[0]} exited {result.returncode} in {cwd}\n"
+                             f"{result.stdout}\n{result.stderr}")
+    return result.stdout
+
+
+def configure(project):
+    config = os.environ.copy()
+    prefix = config.get("RIFT_LEAN_PREFIX") or run(
+        ["lean", "--print-prefix"], project, config).strip()
+    packages = Path(config.get("RIFT_MATHLIB_PACKAGES", project / ".lake/packages")).resolve()
+    roots = [project / ".lake/build/lib/lean", Path(prefix) / "lib/lean",
+             *sorted(packages.glob("*/.lake/build/lib/lean"))]
+    if not (roots[0] / "RIFT.olean").is_file():
+        raise SystemExit(f"run lean/setup.sh first or set --project, missing {roots[0]}/RIFT.olean")
+    manifest = json.loads((LIBRARY / "lake-manifest.json").read_text())
+    mathlib = next(p["rev"] for p in manifest["packages"] if p["name"] == "mathlib")
+    config.update(LEAN_PATH=os.pathsep.join([*(str(p) for p in roots), "."]),
+                  LEAN_NUM_THREADS="2", RIFT_LEAN_PREFIX=prefix, RIFT_MATHLIB_REVISION=mathlib,
+                  RIFT_TOOLCHAIN=(LIBRARY / "lean-toolchain").read_text().strip(),
+                  RIFT_BINDING_REVISION="1",
+                  RIFT_PYTHON=sys.executable, RIFT_SOLVER_ADAPTER=str(LIBRARY / "solver.py"),
+                  RIFT_LIBRARY_HASH=bind.digest(roots[0] / "RIFT.olean"),
+                  RIFT_MODEL_BACKENDS="highs,cpSat", RIFT_SOLVER_THREADS="2")
+    config.pop("RIFT_SOLVER_ARTIFACTS", None)
+    return config, Path(prefix) / "bin/lean"
+
+
+def compile_examples(work, env, lean):
+    for name in ["Demand", "First", "Ranged", "Schedule", "Proofs", "Checks", "Solve", "CP"]:
+        source = name + ".lean"
+        location = API if name in ("Ranged", "Schedule") else HERE
+        (work / source).write_bytes((location / source).read_bytes())
+        out = run([lean, "-s", "131072", "-o", name + ".olean", source], work, env)
+        if name == "Proofs":
+            reports = [line for line in out.splitlines() if "depends on axioms" in line]
+            assert len(reports) >= 10 and all(
+                line.endswith("[propext, Classical.choice, Quot.sound]") for line in reports), out
+        assert "warning:" not in out, out
+    assert not (work / ".rift-solves").exists(), "compilation triggered solver IO"
+    print("Compiled API, proofs and validation tests without invoking solvers.", flush=True)
+
+
+def check_quickstart(work, env, lean):
+    folder = work / "quickstart"
+    folder.mkdir()
+    for name in ("BaseModel.lean", "Proof.lean", "Solve.lean"):
+        (folder / name).write_bytes((API / name).read_bytes())
+    run([lean, "-o", "BaseModel.olean", "BaseModel.lean"], folder, env)
+    proof = run([lean, "Proof.lean"], folder, env)
+    assert "sorryAx" not in proof and "fromSolver (h : IsLowerBound baseModel.denote 3)" in proof
+    assert not (folder / ".rift-solves").exists()
+    for backend in ("highs", "cp-sat"):
+        out = run([lean, "--run", "Solve.lean", backend], folder, env)
+        receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
+        assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
+    print("Checked Adaptive quickstart, independent proof and both solver premises.", flush=True)
+
+
+def check_solutions(work, env, lean, checker):
+    # A workspace file of the same name must not override the fixed adapter or package imports.
+    for name in ["solver.py", "highspy.py", "ortools.py"]:
+        (work / name).write_text("raise RuntimeError('workspace import')\n")
+    out = run([lean, "--run", "Solve.lean"], work, env)
+    seen = set()
+    for line in out.splitlines():
+        model, location = line.split(" ", 1)
+        path = work / location
+        receipt = json.loads((path / "receipt.json").read_text())
+        solver = receipt["solver"]
+        seen.add((model, solver))
+        assert receipt["requestId"] == path.name and receipt["solverVersion"]
+        assert receipt["adapterHash"] == bind.digest(LIBRARY / "solver.py")
+        assert receipt["modelHash"] == bind.digest(path / "model.jsonl")
+        native = "native.json" if solver == "highs" else "native.txt"
+        backend = "backend.mps" if solver == "highs" else "backend.bin"
+        assert (path / native).stat().st_size > 0
+        assert receipt["backendModelHash"] == bind.digest(path / backend)
+        assert receipt["options"]["seed"] == 7 and receipt["options"]["threads"] == 1
+        raw = receipt["raw"]
+        assert raw["status"] == "optimalReported" and raw["objective"] == raw["bestBound"]
+        objective = Fraction(raw["objective"])
+        columns = [row[1] for row in map(json.loads, (path / "model.jsonl").read_text().splitlines())
+                   if row[0] == "c"]
+        solution = path / "candidate.sol"
+        solution.write_text(f"=obj= {float(objective):.17g}\n" + "".join(
+            f"{name} {float(Fraction(x)):.17g}\n" for name, x in
+            zip(columns, raw["incumbent"], strict=True)))
+        quality = json.loads(run([checker, EXAMPLES / f"{model}.mps", solution], work, env))
+        assert quality["objective"] == objective, quality
+        print(f"{model} · {solver} · MIPLIB accepted objective {objective}", flush=True)
+    assert seen == {(model, solver) for model in ("first", "demand", "ranged")
+                    for solver in ("highs", "cpSat")}
+    run([lean, "--run", "CP.lean"], work, env)
+    print("Checked LP, MILP, infeasibility, unboundedness, CP primitives and unsupported inputs.",
+          flush=True)
+    receipt = json.loads(next((work / ".rift-solves").glob("*/receipt.json")).read_text())
+    cmd = [sys.executable, "-I", LIBRARY / "solver.py", "highs", json.dumps(receipt["options"]), "-"]
+    for override, detail in [({"RIFT_MODEL_BACKENDS": "cpSat"}, "not authorized"),
+                             ({"RIFT_SOLVER_THREADS": "0"}, "thread budget exceeded")]:
+        error = subprocess.run(cmd, cwd=work, env={**env, **override}, capture_output=True, text=True)
+        assert error.returncode and detail in error.stderr, error
+
+
+def expect_difference(original, expanded, detail):
+    try:
+        bind.compare(original, expanded)
+    except ValueError as exc:
+        assert detail in str(exc), (detail, exc)
+    else:
+        raise AssertionError(f"accepted change to {detail}")
+
+
+def check_comparator(work, exact):
+    expect_difference(exact["first"], exact["demand"], "column X domain")
+    expect_difference(exact["demand"], exact["first"], "column X domain")
+
+    def changed(detail, *edits, omit_row=False):
+        model = list(map(json.loads, exact["demand"].read_text().splitlines()))
+        for indices, value in edits:
+            entry = model
+            for i in indices[:-1]:
+                entry = entry[i]
+            entry[indices[-1]] = value
+        if omit_row:
+            model[0][5] -= 1
+            model.pop()
+        test = work / "changed.jsonl"
+        test.write_text("".join(json.dumps(line) + "\n" for line in model))
+        expect_difference(exact["demand"], test, detail)
+
+    # Changing Y's cost preserves the optimum. A comparison by objective value would miss it.
+    changed("column Y objective", ((3, 1, 1, 1), "5"))
+    changed("column X objective", ((1, 1), "Y"), ((2, 1), "X"))
+    changed("missing row DEMAND", omit_row=True)
+    changed("row DEMAND, column Y", ((4, 4, 1, 1), "9007199254740993/9007199254740992"))
+    changed("sense/offset", ((0, 2), "max"))
+    changed("sense/offset", ((0, 3), "1/100000000000000000000000"))
+    changed("column index", ((3, 1, 0, 0), 2))
+    changed("duplicate term", ((3, 1), [[0, "1"], [1, "2"], [1, "2"]]))
+    changed("zero term", ((3, 1, 0, 1), "0"))
+    changed("duplicate column", ((1, 1), "Y"))
+    print("Checked exact mismatch diagnostics and malformed records.", flush=True)
+
+
+def check_bindings(work, env, exact):
+    def submit(tag, files, module, decl, model="demand", error=None):
+        folder = work / tag
+        folder.mkdir()
+        archive = folder / "archive.jsonl"
+        archive.write_text("".join(json.dumps(item) + "\n" for item in sorted(files.items())))
+        settings = {**env, "RIFT_SESSION_ID": "test-session",
+                    "RIFT_MODEL_ID": bind.digest(EXAMPLES / f"{model}.mps")}
+        run([sys.executable, "-I", LIBRARY / "bind.py", archive, module, decl, exact[model]],
+            folder, settings, success=error is None)
+        receipt = json.loads((folder / "receipt.json").read_text())
+        assert receipt["revision"] == 1 and receipt["toolchain"] == env["RIFT_TOOLCHAIN"]
+        assert receipt["model_snapshot_hash"] == bind.digest(archive)
+        assert receipt["exact_original_hash"] == bind.digest(exact[model])
+        if error:
+            assert receipt["verdict"] == "failed" and error in receipt["detail"], receipt
+        else:
+            assert receipt["verdict"] == "passed" and receipt["dependencies"].keys() == files.keys()
+            assert receipt["expanded_exact_hash"] == bind.digest(folder / "expanded.jsonl")
+            expected = [1, 0] if model == "ranged" else [0, 1]
+            assert receipt["variable_map"] == expected
+        print(f"{tag} · {receipt['verdict']} (expected)", flush=True)
+        return receipt
+
+    demand = (HERE / "Demand.lean").read_text()
+    first = (HERE / "First.lean").read_text()
+    ranged = (API / "Ranged.lean").read_text()
+    submit("ApiBinding", {"BaseModel": (API / "BaseModel.lean").read_text()},
+           "BaseModel", "baseModel")
+    accepted = submit("Demand", {"Demand": demand}, "Demand", "Demand.base")
+    submit("First", {"Demand": demand, "First": first}, "First", "First.base", "first")
+    submit("Ranged", {"Ranged": ranged}, "Ranged", "Ranged.base", "ranged")
+    submit("Cross", {"Demand": demand}, "Demand", "Demand.base", "first", "column X domain")
+    # No user-defined entry point or initialization should run in the export process.
+    extra = demand + '\ninitialize IO.println "unexpected initializer"\n' \
+        'def main : IO Unit := IO.println "unexpected main"\n'
+    updated = submit("NoInit", {"Demand": extra}, "Demand", "Demand.base")
+    assert accepted["model_decl_identity"] != updated["model_decl_identity"]
+    assert accepted["expanded_exact_hash"] == updated["expanded_exact_hash"]
+
+    def reject(tag, code, error):
+        submit(tag, {"Demand": demand + "\n" + code + "\n"}, "Demand", "candidate", error=error)
+
+    reject("WrongType", "def candidate := 4", "expected a closed")
+    reject("Unsafe", "unsafe def candidate := Demand.base", "unsafe")
+    reject("ImplementedBy", "def replacement := Demand.base\n"
+           "@[implemented_by replacement] def candidate := Demand.base", "implemented_by")
+    reject("Axiom", "axiom untrustedModel : RIFT.Model (Fin 2)\n"
+           "noncomputable def candidate := untrustedModel", "unsupported axiom")
+    reject("Incomplete", "def candidate : RIFT.Model (Fin 2) := by sorry", "unsupported axiom")
+    reject("Denied", f"#eval IO.FS.readFile {json.dumps(str(exact['demand']))}\n"
+           "def candidate := Demand.base", "Lean exited")
+    submit("Shadow", {"RIFT.Wire": demand}, "RIFT.Wire", "Demand.base", error="cannot shadow")
+    submit("Traversal", {"../path": demand}, "Demand", "Demand.base", error="invalid Lean name")
+
+
+def main():
+    base = Path.home() / "Library/Application Support/rift" if sys.platform == "darwin" else (
+        Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rift")
+    data = Path(os.environ.get("RIFT_DATA_DIR", base))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", type=Path, default=data / "lean/4.36.0")
+    parser.add_argument("--checker", type=Path, default=os.environ.get(
+        "RIFT_SOLCHECKER_PATH", LIBRARY.parent / "bin/rift-solchecker"))
+    parser.add_argument("--no-bind", action="store_true", help="skip platform-specific isolation tests")
+    args = parser.parse_args()
+    env, lean = configure(args.project.resolve())
+    checker = args.checker.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="rift-tests-") as tmp:
+        work = Path(tmp).resolve()
+        exact = {}
+        for model in ["demand", "first", "ranged"]:
+            exact[model] = work / f"{model}.jsonl"
+            exact[model].write_text(run([checker, "--exact", EXAMPLES / f"{model}.mps"], work, env))
+        check_comparator(work, exact)
+        compile_examples(work, env, lean)
+        check_quickstart(work, env, lean)
+        check_solutions(work, env, lean, checker)
+        if not args.no_bind:
+            check_bindings(work, env, exact)
+
+
+if __name__ == "__main__":
+    main()

@@ -37,6 +37,7 @@ impl Fixture {
             .env("RIFT_WORKER_DIR", self.temp.path())
             .env("RIFT_CODEX_PATH", env!("CARGO_BIN_EXE_rift-test-codex"))
             .env("RIFT_TEST_FIXTURES", "1")
+            .env_remove("RIFT_LEAN_PREFIX")
             .env("RIFT_DATA_DIR", self.temp.path())
             .env("RIFT_CONFIG_FILE", self.temp.path().join("config.toml"));
         command
@@ -48,7 +49,7 @@ impl Fixture {
             command.arg("solve");
         }
         if matches!(scenario, "" | "infeasible") {
-            command.env("RIFT_TEST_CODEX_SCENARIO", "joint");
+            command.env("RIFT_TEST_CODEX_SCENARIO", "await_stop");
         }
         command
             .arg(&self.model)
@@ -215,12 +216,13 @@ fn jsonl_contains_only_events_and_finishes_with_persisted_result() {
 fn an_unread_jsonl_pipe_does_not_prevent_persisting_the_result() {
     let fixture = Fixture::new();
     let mut child = fixture
-        .solve("many_bounds", 2.0, true, "jsonl")
+        .solve("many_bounds", 4.0, true, "jsonl")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(6);
+    // Includes worker/CLI preflight before the solver clock starts.
+    let deadline = Instant::now() + Duration::from_secs(12);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -345,9 +347,9 @@ fn adaptive_and_baseline_combine_verified_solution_and_global_bound() {
     assert_eq!(result.dual_source, Some(Lane::Baseline));
     assert_eq!(result.statistics.adaptive_tokens, 34);
     let calls = fs::read_to_string(trace).unwrap();
-    assert_eq!(calls.matches("thread/goal/set").count(), 4);
+    assert_eq!(calls.matches("thread/goal/set").count(), 2);
     assert!(calls.contains("turn/interrupt"));
-    assert!(result.finishes.complete());
+    assert!(result.proof_finished_ms.is_none());
     assert!(!calls.contains("turn/start"));
     let transcript = fs::read_to_string(fixture.root().join("adaptive/transcript.jsonl")).unwrap();
     let starts: Vec<_> = transcript
@@ -486,7 +488,7 @@ fn controller_stops_adaptive_at_deadline_even_if_a_goal_turn_has_already_ended()
                     .lines()
                     .filter(|line| line.ends_with("thread/goal/set"))
                     .count(),
-                4
+                2
             );
             assert!(!trace.contains("turn/interrupt"));
         }
@@ -591,7 +593,7 @@ fn observer_starts_at_seven_seconds_and_reports_without_forming_claims() {
 }
 
 #[test]
-fn observer_reports_verifier_retries_without_bound_changes_or_a_finish() {
+fn observer_reports_binding_retries_without_bound_changes_or_a_finish() {
     let fixture = Fixture::new();
     fs::write(
         fixture.temp.path().join("config.toml"),
@@ -609,10 +611,11 @@ fn observer_reports_verifier_retries_without_bound_changes_or_a_finish() {
             "--format",
             "jsonl",
             "--time-limit",
-            "5",
+            // Leave time for both subprocess submissions and the next Observer interval.
+            "10",
         ])
         .env("RIFT_TEST_SCENARIO", "limit")
-        .env("RIFT_TEST_CODEX_SCENARIO", "verifier_progress")
+        .env("RIFT_TEST_CODEX_SCENARIO", "binding_progress")
         .output()
         .unwrap();
     assert!(
@@ -627,11 +630,11 @@ fn observer_reports_verifier_retries_without_bound_changes_or_a_finish() {
         .collect();
     let checks: Vec<_> = events
         .iter()
-        .filter(|e| e["type"] == "expansion_check")
+        .filter(|e| e["type"] == "binding_updated")
         .map(|e| {
             (
-                e["check"]["revision"].as_u64().unwrap(),
-                e["check"]["status"].as_str().unwrap(),
+                e["binding"]["revision"].as_u64().unwrap(),
+                e["binding"]["status"].as_str().unwrap(),
             )
         })
         .collect();
@@ -641,16 +644,18 @@ fn observer_reports_verifier_retries_without_bound_changes_or_a_finish() {
             (1, "checking"),
             (1, "failed"),
             (2, "checking"),
-            (2, "passed")
+            (2, "failed")
         ],
         "{events:#?}"
     );
     assert!(
-        events.iter().any(|e| e["type"] == "observer_report"
-            && e["text"] == "Verifier matched the MPS on attempt 2."),
+        events
+            .iter()
+            .any(|e| e["type"] == "observer_report"
+                && e["text"] == "The second model binding failed."),
         "{events:#?}"
     );
-    assert!(!events.iter().any(|e| e["type"] == "agent_finished"));
+    assert!(!events.iter().any(|e| e["type"] == "proof_finished"));
     assert_eq!(events.last().unwrap()["status"], "time_limit");
 }
 
@@ -691,14 +696,14 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
         e["type"] == "observer_report"
             && e["text"]
                 .as_str()
-                .is_some_and(|t| t.contains("Verifier") || t.contains("验证者"))
+                .is_some_and(|t| t.contains("Effective dual 4") || t.contains("对偶界 4"))
     }));
     assert_eq!(events.last().unwrap()["result"]["dual_bound"], 4.0);
     assert_eq!(events.last().unwrap()["status"], "time_limit");
 }
 
 #[test]
-fn agents_run_without_solver_source_under_each_backend_policy() {
+fn adaptive_runs_without_solver_source_under_each_backend_policy() {
     for policy in ["open", "baseline-only", "all", "scip"] {
         let fixture = Fixture::new();
         let result = checked(
@@ -712,7 +717,9 @@ fn agents_run_without_solver_source_under_each_backend_policy() {
         );
         assert_eq!(result.status, TerminationReason::Optimal, "{policy}");
         let root = fixture.root();
-        for (agent, context) in [("adaptive", "context.md"), ("proof", "proof-context.md")] {
+        assert!(!root.join("proof").exists());
+        {
+            let (agent, context) = ("adaptive", "context.md");
             let dir = root.join(agent);
             assert!(!dir.join("workspace/highs-source").exists());
             let context = fs::read_to_string(root.join("input").join(context)).unwrap();
@@ -774,8 +781,26 @@ fn observer_skips_silent_turns_without_falling_back_to_controller_summary() {
 }
 
 #[test]
-fn both_finish_commands_close_a_live_worker_without_math_in_either_order() {
-    for scenario in ["solve_first", "proof_first"] {
+fn text_output_identifies_agent_completion_without_a_closed_gap() {
+    let f = Fixture::new();
+    let output = f
+        .solve("limit", 12., true, "text")
+        .env("RIFT_TEST_CODEX_SCENARIO", "finish")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("agent_reported | rift proof finish | gap unknown"),
+        "{text}"
+    );
+    assert!(text.trim_end().ends_with("/result.json"));
+}
+
+#[test]
+fn single_finish_stops_a_live_worker_even_without_math_or_a_passing_binding() {
+    use rift_core::{bounds::Gap, claim::TrustLevel};
+    for scenario in ["finish", "binding_finish"] {
         let f = Fixture::new();
         let result = checked(
             f.solve("limit", 12., true, "json")
@@ -785,64 +810,130 @@ fn both_finish_commands_close_a_live_worker_without_math_in_either_order() {
             0,
         );
         assert_eq!(result.status, TerminationReason::Optimal);
-        assert!(result.finishes.complete());
+        assert_eq!(
+            result.proof_finished_ms,
+            Some(result.termination.elapsed_ms)
+        );
+        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
         assert!(result.primal_bound.is_none() && result.dual_bound.is_none());
+        assert_eq!(result.gap, Gap::Unknown);
+        assert_eq!(result.binding.is_some(), scenario == "binding_finish");
         assert!(result.elapsed_seconds < 8.);
-        let events = fs::read_to_string(f.root().join("events.jsonl")).unwrap();
-        let signals: Vec<_> = events
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .filter(|e| e["type"] == "agent_finished")
-            .collect();
-        assert_eq!(signals.len(), 2, "{scenario}");
-        let (a, b) = if scenario == "solve_first" {
-            ("solve", "proof")
-        } else {
-            ("proof", "solve")
-        };
-        assert_eq!(signals[0]["agent"], a);
-        assert_eq!(signals[1]["agent"], b);
-        assert_eq!(signals[1]["elapsed_ms"], result.termination.elapsed_ms);
         let root = f.root();
-        for file in [
-            "adaptive/adaptive.md",
-            "proof/proof.md",
-            "proof/transcript.jsonl",
-            "proof/workspace/peer/PROGRESS.md",
-            "proof/workspace/peer/TOOL_RESULTS.jsonl",
-        ] {
-            assert!(root.join(file).is_file(), "{file}");
-        }
+        let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+        assert_eq!(events.matches("\"type\":\"proof_finished\"").count(), 1);
+        assert!(root.join("adaptive/adaptive.md").is_file());
+        assert!(root.join("adaptive/transcript.jsonl").is_file());
+        assert!(!root.join("proof").exists());
+        assert!(!root.join("adaptive/workspace/peer").exists());
     }
 }
 
 #[test]
-fn repeating_one_signal_never_finishes_even_after_the_baseline_solves() {
-    for scenario in ["solve_only", "proof_only"] {
+fn proof_finish_preserves_twenty_percent_gap_with_or_without_observer() {
+    use rift_core::{claim::TrustLevel, event::Lane};
+    for observe in [true, false] {
         let f = Fixture::new();
+        fs::write(
+            f.temp.path().join("config.toml"),
+            "[observer]\nstart_delay_seconds=0\n",
+        )
+        .unwrap();
+        let mut command = f.rift();
+        command
+            .arg(&f.model)
+            .args(["--no-tui", "--format", "json", "--time-limit", "10"]);
+        if !observe {
+            command.arg("--no-observer");
+        }
         let result = checked(
-            f.solve("", 8.0, true, "json")
-                .env("RIFT_TEST_CODEX_SCENARIO", scenario)
+            command
+                .env("RIFT_TEST_SCENARIO", "incumbent_hold")
+                .env("RIFT_TEST_CODEX_SCENARIO", "gap_finish")
                 .output()
                 .unwrap(),
             0,
         );
-        assert_eq!(result.status, TerminationReason::TimeLimit);
-        assert_eq!(result.primal_bound.unwrap().get(), 4.);
-        assert_eq!(result.dual_bound.unwrap().get(), 4.);
-        assert_eq!(result.finishes.solve_ms.is_some(), scenario == "solve_only");
-        assert_eq!(result.finishes.proof_ms.is_some(), scenario == "proof_only");
-        let agent = if scenario == "solve_only" {
-            "adaptive"
-        } else {
-            "proof"
-        };
-        let error =
-            fs::read_to_string(f.root().join(agent).join("workspace/wrong-role.txt")).unwrap();
-        assert!(error.contains("belongs to the other agent"));
-        let events = fs::read_to_string(f.root().join("events.jsonl")).unwrap();
-        assert_eq!(events.matches("\"type\":\"agent_finished\"").count(), 2);
+        assert_eq!(result.status, TerminationReason::Optimal);
+        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+        assert_eq!(
+            result.termination.detail.as_deref(),
+            Some("rift proof finish")
+        );
+        assert_eq!(result.primal_bound.unwrap().get(), 4.0);
+        assert_eq!(result.dual_bound.unwrap().get(), 3.2);
+        assert!((result.relative_gap.unwrap().get() - 0.2).abs() < 1e-12);
+        assert_eq!(result.primal_source, Some(Lane::Baseline));
+        assert_eq!(result.dual_source, Some(Lane::Adaptive));
+        assert_eq!(result.primal_trust, Some(TrustLevel::MiplibVerified));
+        assert_eq!(result.dual_trust, Some(TrustLevel::AgentReported));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.root().join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["observer"].is_object(), observe);
+        assert!(manifest.get("proof").is_none());
     }
+}
+
+#[test]
+#[ignore = "requires RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES, plus a working host sandbox"]
+fn real_lean_binding_rebuilds_a_frozen_source_snapshot_and_retries() {
+    use rift_core::{claim::TrustLevel, event::BindingStatus};
+    let f = Fixture::new();
+    fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
+    let result = checked(
+        f.solve("limit", 240.0, true, "json")
+            .env(
+                "RIFT_LEAN_PREFIX",
+                std::env::var_os("RIFT_LEAN_PREFIX").unwrap(),
+            )
+            .env("RIFT_TEST_CODEX_SCENARIO", "binding_real")
+            .output()
+            .unwrap(),
+        0,
+    );
+    let root = f.root();
+    let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+    let transcript = fs::read_to_string(root.join("adaptive/stderr.log")).unwrap_or_default();
+    assert_eq!(
+        result.status,
+        TerminationReason::Optimal,
+        "{events}\n{transcript}"
+    );
+    assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+    let binding = result.binding.unwrap();
+    assert_eq!(binding.status, BindingStatus::Passed);
+    assert_eq!(binding.revision, 2);
+    let receipt = |revision| -> serde_json::Value {
+        serde_json::from_slice(
+            &fs::read(root.join(format!("bindings/{revision}/receipt.json"))).unwrap(),
+        )
+        .unwrap()
+    };
+    let bad = receipt(1);
+    assert!(
+        bad["detail"].as_str().unwrap().contains("column X domain"),
+        "{bad}"
+    );
+    let good = receipt(2);
+    assert_eq!(good["verdict"], "passed");
+    assert_eq!(good["revision"], binding.revision);
+    assert_eq!(good["snapshot"], binding.snapshot.to_string());
+    assert_ne!(good["snapshot"], bad["snapshot"]);
+    assert_ne!(good["model_decl_identity"], bad["model_decl_identity"]);
+    assert_eq!(good["variable_map"], serde_json::json!([0, 1]));
+    assert_eq!(good["dependencies"].as_object().unwrap().len(), 2);
+    assert!(good["dependencies"]["Data.Parameters"].is_string());
+    assert_eq!(good["original_mps_hash"], result.model_id.to_string());
+    assert_eq!(good["session_id"], result.session_id.to_string());
+    let path = root.join(format!(
+        "artifacts/model-sources/{}.jsonl",
+        binding.snapshot
+    ));
+    assert!(path.metadata().unwrap().permissions().readonly());
+    assert_eq!(
+        rift_core::ArtifactId::of(&fs::read(path).unwrap()),
+        binding.snapshot
+    );
 }
 
 #[test]
@@ -862,7 +953,7 @@ fn highs_receives_only_improving_checked_artifacts_unless_disabled() {
             .unwrap();
         }
         let solved = checked(command.output().unwrap(), 0);
-        assert!(solved.finishes.complete(), "{mode}");
+        assert!(solved.proof_finished_ms.is_some(), "{mode}");
         assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
         assert_eq!(solved.baseline.primal_bound.unwrap().get(), 8.0);
         let root = f.root();

@@ -20,7 +20,7 @@ pub struct SessionPaths {
     pub input: PathBuf,
     pub baseline: PathBuf,
     pub adaptive: PathBuf,
-    pub proof: PathBuf,
+    pub bindings: PathBuf,
     pub observer: PathBuf,
     pub workspace: PathBuf,
     pub artifacts: PathBuf,
@@ -40,7 +40,7 @@ impl SessionPaths {
             input: root.join("input"),
             baseline: root.join("baseline"),
             adaptive: root.join("adaptive"),
-            proof: root.join("proof"),
+            bindings: root.join("bindings"),
             observer: root.join("observer"),
             workspace: root.join("adaptive").join("workspace"),
             artifacts: root.join("artifacts"),
@@ -51,8 +51,7 @@ impl SessionPaths {
             &paths.input,
             &paths.baseline,
             &paths.adaptive,
-            &paths.proof,
-            &paths.proof.join("workspace"),
+            &paths.bindings,
             &paths.observer,
             &paths.workspace,
             &paths.artifacts,
@@ -93,8 +92,6 @@ pub struct Manifest {
     pub resources: ResourceManifest,
     #[serde(default)]
     pub adaptive: Option<AdaptiveManifest>,
-    #[serde(default)]
-    pub proof: Option<AdaptiveManifest>,
     #[serde(default)]
     pub observer: Option<ObserverManifest>,
 }
@@ -162,7 +159,6 @@ impl Manifest {
                 enforcement: "none".into(),
             },
             adaptive: None,
-            proof: None,
             observer: None,
         }
     }

@@ -1,7 +1,7 @@
 use super::{Controller, Effect, FeedbackKind};
 use crate::{
     ClaimId,
-    bounds::{Finite, Gap, ObjectiveSense, relative_gap},
+    bounds::{Bound, Finite, Gap, ObjectiveSense, relative_gap},
     claim::{Claim, ClaimDisposition, ClaimRecord, TrustLevel},
     event::Lane,
     miplib::VerifiedSolution,
@@ -101,10 +101,47 @@ impl Controller {
         self.snapshot.adaptive.dual = adaptive.dual.map(|d| self.original_bound(d));
         self.snapshot.adaptive.conclusion = adaptive.conclusion();
 
+        // An Adaptive bound may improve the displayed gap, but cannot trigger
+        // Baseline's early exit. Only a checked incumbent and Baseline's own
+        // dual, in the same normalized direction, qualify.
+        if self.stop.is_none()
+            && self.baseline_conflict.is_none()
+            && let Some(termination) = self.baseline_decision(primal)
+        {
+            self.snapshot.provisional = None;
+            self.stop(termination.reason, termination.elapsed_ms, None, effects);
+            self.begin_finalization(termination, effects);
+            return;
+        }
         let decision = self.decide(primal, dual, gap);
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
+    }
+
+    fn baseline_decision(&self, primal: Option<Incumbent>) -> Option<Termination> {
+        let at = self.snapshot.elapsed_ms;
+        for (claim, reason) in [
+            (self.baseline.infeasible, TerminationReason::Infeasible),
+            (self.baseline.unbounded, TerminationReason::Unbounded),
+        ] {
+            if let Some(claim) = claim {
+                return Some(
+                    Termination::new(reason, at).supported_by(claim.trust, [claim.claim_id]),
+                );
+            }
+        }
+        let (p, d) = (primal?.bound, self.baseline.dual?);
+        // A larger crossing was already handled by the conflict check.
+        let gap = relative_gap(
+            Bound::Finite(p.value),
+            Bound::Finite(if d.value > p.value { p.value } else { d.value }),
+        );
+        let native_optimal = self.baseline.dual_is_optimal && !Self::above(p.value, d.value);
+        (gap.within(self.config.relative_gap_limit) || native_optimal).then(|| {
+            Termination::new(TerminationReason::Optimal, at)
+                .supported_by(d.trust, [p.claim_id, d.claim_id])
+        })
     }
 
     fn decide(
@@ -135,28 +172,24 @@ impl Controller {
             };
             return Some(Termination::new(reason, at));
         }
-        let infeasible = self.baseline.infeasible.or(self.adaptive.infeasible);
-        if let Some(claim) = infeasible {
+        if let Some(claim) = self.adaptive.infeasible {
             return Some(
                 Termination::new(Reason::Infeasible, at)
                     .supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let Some(claim) = self.baseline.unbounded.or(self.adaptive.unbounded) {
+        if let Some(claim) = self.adaptive.unbounded {
             return Some(
                 Termination::new(Reason::Unbounded, at).supported_by(claim.trust, [claim.claim_id]),
             );
         }
-        if let (Some(primal), Some(dual)) = (primal, dual) {
-            let compatible_optimal =
-                matches!(self.ledger[&dual.claim_id].claim, Claim::Optimal { .. })
-                    && !Self::above(primal.bound.value, dual.value);
-            if gap.within(self.config.relative_gap_limit) || compatible_optimal {
-                return Some(
-                    Termination::new(Reason::Optimal, at)
-                        .supported_by(dual.trust, [primal.bound.claim_id, dual.claim_id]),
-                );
-            }
+        if let (Some(primal), Some(dual)) = (primal, dual)
+            && gap.within(self.config.relative_gap_limit)
+        {
+            return Some(
+                Termination::new(Reason::Optimal, at)
+                    .supported_by(dual.trust, [primal.bound.claim_id, dual.claim_id]),
+            );
         }
         None
     }

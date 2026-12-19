@@ -11,7 +11,7 @@
 
 ## What is RIFT?
 
-RIFT runs a native LP/MILP solver and two Codex agents on one MPS model. Agent 1 solves the model and writes a Lean proof. Verifier (Agent 2) independently reconstructs the original rows and columns from Agent 1’s data, proves equivalence, and transfers the selected global bound, infeasibility or unboundedness theorem.
+RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches directly with authorized tools and proves bounds, infeasibility or unboundedness in Lean. It can use a HiGHS or CP-SAT result as an explicit proof premise by solving the corresponding model through Lean. The host compares the submitted model with the original MPS using exact rational arithmetic. An optional read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
 
 For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
 
@@ -54,24 +54,26 @@ rift login
 rift solve examples/first.mps
 ```
 
-The example has objective **4**. The terminal closes automatically when both agents signal completion. RIFT prints the path to `result.json`. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
+The example has objective **4**. RIFT prints the path to `result.json` when the display closes. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
 
 ## How It Works
 
 ```mermaid
 flowchart TD
   M["MPS model"] --> B["Baseline solver"]
-  M --> A["Adaptive · Agent 1"]
-  M --> P["Verifier · Agent 2"]
-  A -->|Data, proof and progress| P
-  B --> C["Controller"]
-  A -->|rift solve finish| C
-  P -->|rift proof finish| C
+  M --> A["Adaptive · search and proof"]
+  A <-->|Search| S["Authorized tools"]
+  A <-->|Solver premises| L["Lean · HiGHS or CP-SAT"]
+  A -->|Model snapshot| E["Exact MPS comparison"]
+  E -->|Binding status| C["Controller"]
+  B -->|Bounds and solutions| C
+  A -->|Reports and proof finish| C
   C <-->|Check solutions| V["MIPLIB Checker"]
-  C --> R["Result, journal, and TUI"]
+  C --> R["Result, journal and TUI"]
+  R --> O["Read-only Observer"]
 ```
 
-Both agents start in parallel. The Controller tracks solutions and bounds from Baseline and Agent 1. It begins normal shutdown as soon as both finish commands arrive, without a separate proof review. [Architecture](docs/architecture.md)
+The best verified solution from either lane can close the configured gap against Baseline's own dual bound. Baseline can also report infeasibility or unboundedness. Adaptive sends `rift proof finish` after its reports. Any of these conditions stops both lanes. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 
@@ -79,7 +81,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-RIFT uses the MIPLIB Checker to verify candidate feasibility and recompute the objective. The status `optimal` means optimal within tolerance and can depend on an Adaptive bound. Inspect `relative_gap`, `termination.trust`, `dual_trust`, and the supporting claims before relying on a global conclusion. For critical decisions, independently validate the bound or proof under your own acceptance criteria. [Result semantics and verification](docs/result-semantics.md)
+The MIPLIB Checker verifies each accepted candidate and recomputes its objective. A successful binding records agreement between a model snapshot and the original MPS. The Controller accepts Adaptive's reports without replaying its Lean proof. If `rift proof finish` arrives without enough evidence for a conclusion, the result is `optimal` with `agent_reported` trust, even if the gap is open or unknown. Inspect `proof_finished_ms`, `relative_gap`, `termination.trust`, `dual_trust` and the supporting claims before relying on a global conclusion. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

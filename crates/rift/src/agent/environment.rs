@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod linux;
 
 mod lean;
+pub(super) use lean::AGENT_API;
 
 pub const PROFILE: &str = "rift-session";
 #[cfg(test)]
@@ -156,7 +157,8 @@ impl Environment {
             ),
             ("TMPDIR".into(), string(&scratch)?),
             ("TMPPREFIX".into(), string(&scratch.join("zsh"))?),
-            ("RIFT_AGENT".into(), "solve".into()),
+            ("RIFT_AGENT".into(), "adaptive".into()),
+            ("RIFT_WORKSPACE".into(), string(&paths.workspace)?),
             report_access,
             ("RIFT_MODEL_ID".into(), model.to_string()),
             ("RIFT_PYTHON".into(), string(&python)?),

@@ -13,23 +13,27 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 pub enum ArtifactKind {
     Solution,
     Evidence,
+    ModelSource,
 }
 
 pub struct ArtifactStore {
     solutions: PathBuf,
     evidence: PathBuf,
+    sources: PathBuf,
 }
 
 impl ArtifactStore {
     pub fn new(root: &Path) -> Result<Self> {
         let solutions = root.join("solutions");
         let evidence = root.join("evidence");
-        for dir in [&solutions, &evidence] {
+        let sources = root.join("model-sources");
+        for dir in [&solutions, &evidence, &sources] {
             fs::DirBuilder::new().mode(0o700).create(dir)?;
         }
         Ok(Self {
             solutions,
             evidence,
+            sources,
         })
     }
 
@@ -37,6 +41,7 @@ impl ArtifactStore {
         match kind {
             ArtifactKind::Solution => &self.solutions,
             ArtifactKind::Evidence => &self.evidence,
+            ArtifactKind::ModelSource => &self.sources,
         }
     }
 
@@ -44,6 +49,7 @@ impl ArtifactStore {
         let name = match kind {
             ArtifactKind::Solution => format!("{id}.sol"),
             ArtifactKind::Evidence => id.to_string(),
+            ArtifactKind::ModelSource => format!("{id}.jsonl"),
         };
         self.directory(kind).join(name)
     }

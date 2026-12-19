@@ -32,8 +32,8 @@ pub struct SolveResult {
     pub solution_hash: Option<ArtifactId>,
     pub baseline: LaneResult,
     pub adaptive: LaneResult,
-    #[serde(default)]
-    pub finishes: crate::state::AgentFinishes,
+    pub proof_finished_ms: Option<u64>,
+    pub binding: Option<crate::event::ModelBinding>,
     pub statistics: SolveStatistics,
 }
 
@@ -89,7 +89,8 @@ impl SolveResult {
             solution_hash: effective.primal.map(|p| p.solution.artifact_id),
             baseline: (&snapshot.baseline).into(),
             adaptive: (&snapshot.adaptive).into(),
-            finishes: snapshot.finishes,
+            proof_finished_ms: snapshot.proof_finished_ms,
+            binding: snapshot.binding.clone(),
             statistics: snapshot.statistics,
         })
     }

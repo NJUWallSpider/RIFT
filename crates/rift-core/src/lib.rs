@@ -14,4 +14,4 @@ mod identity;
 
 pub use identity::{ArtifactId, ClaimId, EventId, ModelId, SessionId};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;

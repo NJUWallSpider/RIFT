@@ -128,6 +128,7 @@ impl Relay {
                     result => serde_json::to_value(ReportResponse {
                         request_id: id,
                         claim_id: None,
+                        binding_revision: None,
                         accepted: false,
                         trust: None,
                         effective_dual_bound: None,

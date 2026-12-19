@@ -4,8 +4,8 @@ Release archives target Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 
 
 | Platform | Architecture | Release archive |
 | --- | --- | --- |
-| macOS 15+ | `arm64` | `rift-v0.4.0-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 | `x86_64` | `rift-v0.4.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ | `arm64` | `rift-v0.5.0-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 | `x86_64` | `rift-v0.5.0-x86_64-unknown-linux-gnu.tar.gz` |
 
 Get the archive and `SHA256SUMS` from the same [GitHub release](https://github.com/NJUWallSpider/RIFT/releases). To try a development build, download the matching artifact from a successful [Native build and tests run](https://github.com/NJUWallSpider/RIFT/actions/workflows/native.yml), then extract the outer ZIP to get the archive. You can also [build from source](#build-from-source).
 
@@ -15,7 +15,7 @@ In the directory containing the release archive, set `rift_target` to your targe
 
 ```sh
 rift_target=aarch64-apple-darwin
-rift_release="rift-v0.4.0-$rift_target"
+rift_release="rift-v0.5.0-$rift_target"
 if [ -f SHA256SUMS ]; then
   grep -F "  $rift_release.tar.gz" SHA256SUMS | shasum -a 256 -c
 fi
@@ -31,7 +31,7 @@ export PATH="$PWD/bin:$PATH"
 rift --version
 ```
 
-Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, and the sample model. The version command should print `rift 0.1.0` for the archives listed above.
+Keep the extracted directory together. It contains the CLI, Checker, four solver adapters, prompts, schemas, docs, the Lean library and three sample models. The version command should print `rift 0.5.0` for the archives listed above.
 
 ## Set up runtime dependencies
 
@@ -43,7 +43,9 @@ The cache lives under `dependencies/` in the RIFT data directory. Cache paths in
 
 ## Prepare Lean
 
-With Git and elan on `PATH`, run `./lean/setup.sh` once from the extracted directory or source checkout. This prepares Lean 4.36.0 and a pinned Mathlib with its cached compiled modules. Allow several GB of disk space. Both agents reuse the same installation. The project lives in `lean/4.36.0` under the RIFT data directory.
+With Git and elan on `PATH`, run `./lean/setup.sh` once from the extracted directory or source checkout. This prepares Lean 4.36.0 and a pinned Mathlib with its cached compiled modules. Allow several GB of disk space. Adaptive and the host binding process share the pinned library. The project lives in `lean/4.36.0` under the RIFT data directory.
+
+On Linux the isolated binding process requires `/usr/bin/bwrap` from the `bubblewrap` package and permission to create a user namespace. On macOS it uses `/usr/bin/sandbox-exec`. If the platform cannot isolate the submitted Lean code, binding reports a failure. [Run the modeling tests](modeling.md#run-the-integration-tests)
 
 To reuse a matching installation, set `RIFT_LEAN_PREFIX` to the toolchain directory containing `bin/lean` and `RIFT_MATHLIB_PACKAGES` to the Lake project's `.lake/packages` directory.
 

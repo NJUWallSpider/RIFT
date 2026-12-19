@@ -45,7 +45,7 @@ refresh_hz = 10
 enabled = true
 ```
 
-Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive and Verifier share the model and reasoning effort in `[adaptive]`. Observer uses its own settings in `[observer]`. Command-line flags override the corresponding settings.
+Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive uses the model and reasoning effort in `[adaptive]`. Observer uses its own settings in `[observer]`. Command-line flags override the corresponding settings.
 
 ## Common flags
 
@@ -54,10 +54,10 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--backend highs` | Selects the Baseline solver. The native choices are `highs`, `scip`, `gurobi`, and `copt`. |
 | `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
-| `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. A relative gap at or below this value gives a provisional `optimal` conclusion. |
-| `--threads 4` | Sets the Baseline solver thread count and, on Linux, the per-track CPU allocation. |
+| `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. Baseline stops when its own dual and the best checked primal meet this tolerance. An Adaptive dual alone cannot trigger this stop. |
+| `--threads 4` | Sets the Baseline thread count, Adaptive solver thread budget and Linux per-track CPU allocation. |
 | `--agent-backends highs,cp-sat,pysat,z3` | Selects the solver interfaces available to Adaptive. |
-| `--model` and `--effort` | Select the model and reasoning effort shared by Adaptive and Verifier. Observer has `--observer-model` and `--observer-effort`. |
+| `--model` and `--effort` | Select the model and reasoning effort for Adaptive. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
 | `--format text\|json\|jsonl` | Selects text output, a final JSON object, or streamed JSON Lines. |
 | `--output result.json` | Writes an additional copy of the final JSON result. |
@@ -94,7 +94,7 @@ The policy `baseline-only` controls Adaptive's solver access. Adaptive still run
 
 `--network on` enables public network access from tools and web search. A session can record its backend policy as `advisory`. This includes restrictions on solver engines embedded in installed Python wheels, which can rely on prompt instructions. On macOS, an executable outside the allowlist may also be reachable by its absolute path. Consult the recorded environment before relying on a backend policy for isolation.
 
-Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, agents may call the installed HiGHS CLI and `highspy`. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
+Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive may call the installed HiGHS CLI and `highspy`. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
 
 ## Linux CPU limits
 
@@ -116,7 +116,7 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows current bounds, gap and separate progress for Baseline, Adaptive and Verifier (Agent 2). Verifier shows its latest message, token usage, MPS expansion check and proof finish signal. It stays visible with `--no-observer`. When enabled, Observer covers both solving and proof work. After a solve finishes, the TUI keeps the final state on screen.
+In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. A proof finish signal closes the display automatically. After other termination reasons, the final state stays on screen until you quit.
 
 | Key | Action |
 | --- | --- |

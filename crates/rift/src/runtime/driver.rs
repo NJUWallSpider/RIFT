@@ -1,4 +1,4 @@
-use super::verification::Verifier;
+use super::verification::SolutionChecks;
 use crate::{journal::Journal, tui::History};
 use anyhow::{Context, Result, bail};
 use rift_core::{
@@ -191,7 +191,7 @@ pub(super) struct Running {
     snapshots: watch::Sender<SolveSnapshot>,
     feedback: watch::Sender<Option<AdaptiveFeedback>>,
     history: Option<Arc<History>>,
-    verifier: Verifier,
+    solution_checks: SolutionChecks,
     replies: HashMap<ClaimId, oneshot::Sender<ClaimReceipt>>,
 }
 
@@ -203,7 +203,7 @@ impl Running {
         snapshots: watch::Sender<SolveSnapshot>,
         feedback: watch::Sender<Option<AdaptiveFeedback>>,
         history: Option<Arc<History>>,
-        verifier: Verifier,
+        solution_checks: SolutionChecks,
     ) -> Self {
         Self {
             controller,
@@ -212,7 +212,7 @@ impl Running {
             snapshots,
             feedback,
             history,
-            verifier,
+            solution_checks,
             replies: HashMap::new(),
         }
     }
@@ -257,12 +257,12 @@ impl Running {
                 }
                 _ = &mut deadline, if !deadline_seen => {
                     deadline_seen = true;
-                    self.verifier.cancel.cancel();
+                    self.solution_checks.cancel.cancel();
                     self.apply(Event::DeadlineReached, self.sink.clock.elapsed(), None).await?;
                 }
                 _ = cancel.cancelled(), if !cancel_seen => {
                     cancel_seen = true;
-                    self.verifier.cancel.cancel();
+                    self.solution_checks.cancel.cancel();
                     self.apply(Event::CancellationRequested, self.sink.clock.elapsed(), None).await?;
                 }
             }
@@ -274,11 +274,11 @@ impl Running {
         inbox: &mut mpsc::Receiver<Arrival>,
         tasks: &mut JoinSet<()>,
     ) -> Result<()> {
-        while !tasks.is_empty() || !self.verifier.tasks.is_empty() {
+        while !tasks.is_empty() || !self.solution_checks.tasks.is_empty() {
             tokio::select! {
                 Some(arrival) = inbox.recv() => self.arrived(arrival).await?,
                 _ = tasks.join_next(), if !tasks.is_empty() => {},
-                _ = self.verifier.tasks.join_next(), if !self.verifier.tasks.is_empty() => {},
+                _ = self.solution_checks.tasks.join_next(), if !self.solution_checks.tasks.is_empty() => {},
             }
         }
         while let Ok(arrival) = inbox.try_recv() {
@@ -312,7 +312,7 @@ impl Running {
         if let Some(reply) = respond {
             self.replies.insert(id, reply);
         }
-        while let Some(joined) = self.verifier.tasks.try_join_next() {
+        while let Some(joined) = self.solution_checks.tasks.try_join_next() {
             joined.context("verification task failed")?;
         }
         for effect in effects {
@@ -321,7 +321,8 @@ impl Running {
                     self.feedback.send_replace(Some(feedback));
                 }
                 Effect::VerifySolution { claim_id, solution } => {
-                    self.verifier.start(claim_id, solution, self.sink.clone());
+                    self.solution_checks
+                        .start(claim_id, solution, self.sink.clone());
                 }
                 Effect::ClaimChanged {
                     claim_id,

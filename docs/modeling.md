@@ -1,0 +1,101 @@
+# Modeling in Lean
+
+RIFT 0.5 uses ordinary Lean 4.36.0 functions and Mathlib. An executable `Model V` generates data for binding and solving. Its `denote` function gives a mathematical problem on functions `V → ℝ`. The same model can appear in Lean lemmas, solver calls and a binding receipt.
+
+## Choose a workflow
+
+Adaptive can use any authorized solver interface directly for exploration, finding solutions and testing ideas. Report a better candidate immediately. An independent Lean proof needs no solver call. When a Lean proof takes a HiGHS or CP-SAT result as a premise, build the model that produced that result in Lean and run the corresponding adapter. Use that actual result directly as a theorem hypothesis. For a different model, prove how the result transfers to the original.
+
+The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. The solver script runs only when requested.
+
+## Build a model
+
+In the Adaptive workspace, save the following as `BaseModel.lean`. The corresponding input is [demand.mps](../examples/demand.mps).
+
+```lean
+import RIFT
+
+open RIFT
+
+def baseModel : Model (Fin 2) where
+  index := .fin 2
+  column i := ⟨if i.val = 0 then "X" else "Y", .integer (.finite 0) (.finite 3)⟩
+  objective := ⟨.min, .var 0 + (2 : Rat) * Affine.var 1⟩
+  groups := #[Family.on (.fin 1) fun _ =>
+    ⟨"DEMAND", .ge (.var 0 + .var 1) (.const 3)⟩]
+```
+
+This minimizes `X + 2Y` subject to `X + Y ≥ 3`. The two integer variables range from 0 through 3. The optimum is 3 at `(3, 0)`. In [first.mps](../examples/first.mps), X has upper bound 2 and Y is binary. The optimum there is 4 at `(2, 1)`. The library includes [a lower-bound proof](../lean/tests/Demand.lean) and [a proof of optimality](../lean/tests/First.lean).
+
+Use `IndexSpace.fin`, `prod`, `sum`, `sigma` or `ofEquiv` for typed variable keys. `ofList` and `ofArray` take distinct keys and a proof of uniqueness, filled by `decide` for concrete lists. A `Family.on` builder generates one named constraint per index. Use `Affine.sum` over an index space, list or array to assemble sparse expressions. Use normal Lean functions to filter indices and compute coefficients. [Ranged.lean](../lean/agent/Ranged.lean) demonstrates separate input parameters, sparse keys, repeated terms, reversed column order, a ranged row and a maximization offset.
+
+## Bind the original model
+
+Inside a running Adaptive session, submit the source and poll the controller.
+
+```sh
+rift model bind --module BaseModel --decl baseModel
+rift status --json
+```
+
+The initial `accepted` response means queued. Compare `binding_revision` with `binding.revision`. Check `binding.status` and `binding.detail` for the eventual outcome. A change to a model or its inputs calls for a fresh submission. A later revision takes precedence over an older completion.
+
+The CLI collects up to 1,024 Lean source files under the workspace, with a 256 MiB limit on the encoded archive. Use plain dotted identifiers and matching source paths such as `Data/Inputs.lean` for `Data.Inputs`. Hidden directories, `tmp`, symlinks and precompiled files are skipped. Encode parameters in the submitted Lean sources. The host recompiles the transitive imports in isolation and exports a closed definition of type `Model V`. A submitted `main` cannot replace the exporter. Keep the model executable and pure. The exporter rejects unsafe or partial dependencies, unapproved axioms, foreign implementations and opaque model dependencies.
+
+Only linear models can bind to MPS. The fixed projection uses exact rationals. It combines repeated coefficients, removes exact zeros, moves row constants to the right, represents binary columns as integers in [0, 1], and splits a proper range into `:lower` and `:upper` rows. Duplicate names and suffix collisions are errors. The host compares names, domains, every nonzero coefficient, right-hand sides, sense and offset with the GMP reader's output. Original names determine identity. Use the MPS metadata's SOL aliases only when writing a candidate.
+
+The snapshot lives in `artifacts/model-sources/<hash>.jsonl`. Completed comparisons save details under `bindings/<revision>/`. The successful receipt's `variable_map[i]` is the zero-based position in the original column order of Lean column `i`. The receipt identifies the source and dependencies, declaration, toolchain, library and exact streams. The comparator makes the decision by comparing the actual data. An interrupted check can leave only the source archive and event history.
+
+## Call a solver from Lean when needed
+
+Save this as `Solve.lean` in the same workspace.
+
+```lean
+import BaseModel
+
+open RIFT
+
+def main : IO Unit := do
+  let answer ← HiGHS.solve baseModel { timeLimitMs := 30000, threads := 1 }
+  match answer with
+  | .error e => throw (IO.userError (toString e))
+  | .ok receipt =>
+    IO.println (repr receipt.raw)
+    IO.println (repr (receipt.raw.value? baseModel 0))
+    IO.println receipt.evidenceId
+```
+
+```sh
+lean -o BaseModel.olean BaseModel.lean
+lean --run Solve.lean
+```
+
+Use `CPSAT.solve` for CP-SAT. The `highs` and `cp-sat` backend permissions apply. The pinned Python adapters run in Adaptive's environment with its thread budget. Each successful call saves the input, backend model, native result and `receipt.json` under `.rift-solves/<requestId>/`. `raw.incumbent` follows the model's index order. `raw.objective` and `raw.bestBound` use the original objective direction. The rational representation of a floating-point answer captures the returned binary value. Its mathematical validity still depends on the solver and the numerical conversion.
+
+| Backend | Supported input |
+| --- | --- |
+| HiGHS | LP and MILP with continuous, integer or binary variables and linear constraints. The adapter converts exact coefficients to binary64. |
+| CP-SAT | Bounded integer or binary variables, finite unions of integer intervals, integer constraints, and integer or floating-point objectives. Boolean constraints, enforcement, all-different, element, table, intervals, scheduling, circuit and automaton are available through `Constraint`. |
+
+See [Schedule.lean](../lean/agent/Schedule.lean) for an executable schedule. CP-SAT rejects real variables, unbounded domains and fractional constraints. The adapter does not apply automatic scaling. Native restrictions on combinations and expression sizes still apply. Use optional intervals to condition scheduling tasks. A zero-length task contributes no cumulative load but still participates in `noOverlap`.
+
+## Prove and report
+
+Every `Problem` is minimization-oriented. An upper bound `U` for a maximization problem is an `IsLowerBound` of `-U` after normalization. Restore the original sign and offset for `rift report bound`. Other goals include `IsInfeasible`, `IsUnboundedBelow` and `IsOptimal`. Use `family_holds_of_feasible` and `domain_holds_of_feasible` to recover individual hypotheses. `flatten_correct` and `expand_mip_correct` establish the reusable projection results. `expand_column` preserves each original column name and assignment.
+
+A solver receipt describes a computation. To rely on a bound for a relaxation, write it as an explicit premise and apply `Relaxation.transferLowerBound`. [Proofs.lean](../lean/tests/Proofs.lean) shows this pattern and the other proof targets. Preserve the premise, its evidence and numerical assumptions. For an exact reformulation, use `ExactEquivalence` to transfer bounds, infeasibility or unboundedness.
+
+Report candidates with `rift report solution candidate.sol` and record the original-space conclusion with an evidence file. Check acceptance before sending `rift proof finish`, which ends both lanes immediately. Binding and the completion signal have distinct meanings. Read [result semantics](result-semantics.md) before interpreting `optimal`.
+
+## Run the integration tests
+
+After [setup](installation.md#prepare-lean), use the release's pinned Python and offline wheel cache. From the release directory run the following, with `deps` set to the platform-specific directory under `$RIFT_DATA_DIR/dependencies` that contains `python/` and `wheelhouse/`.
+
+```sh
+work=$(mktemp -d)
+uv venv --offline --python "$deps/python/bin/python3" "$work/venv"
+uv pip install --offline --no-index --no-deps --no-build --python "$work/venv/bin/python" "$deps"/wheelhouse/*.whl
+"$work/venv/bin/python" lean/tests/run.py
+```
+
+For a source checkout, pass `--checker /absolute/path/to/rift-solchecker`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests isolated binding. `--no-bind` skips the platform-dependent binding tests.

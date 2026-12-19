@@ -67,7 +67,11 @@ jobs:
           cmp scripts/licenses/gmp/COPYING.LESSERv3 "$release/third-party-licenses/gmp/COPYING.LESSERv3"
           cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
           test -s "$release/third-party-licenses/Rust-stdlib.html"
-          cmp examples/first.mps "$release/examples/first.mps"
+          for file in examples/{first,demand,ranged}.mps docs/modeling.md schemas/*-v3.json \
+            lean/{RIFT,Export}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
+            lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
+            cmp "$file" "$release/$file"
+          done
           mkdir "$RUNNER_TEMP/empty-path"
           if env PATH="$RUNNER_TEMP/empty-path" RIFT_DATA_DIR="$RUNNER_TEMP/missing-uv" \
             "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
@@ -139,6 +143,29 @@ jobs:
               cp -a --no-preserve=ownership /opt/rift-data-source "$RIFT_DATA_DIR"
               exec "$@"
             ' sandbox-probe "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
+      - name: Build and exercise the packaged Lean library
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install elan
+          else
+            sudo apt-get install -y elan bubblewrap
+          fi
+          "$RIFT_RELEASE/lean/setup.sh"
+          export RIFT_LEAN_PREFIX="$(cd "$RIFT_RELEASE/lean" && lean --print-prefix)"
+          export RIFT_MATHLIB_PACKAGES="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages"
+          export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
+          cargo test --locked -p rift --bin rift staged_library -- --ignored
+          if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
+            echo "::warning::Runner lacks unprivileged user namespaces for isolated binding"
+            "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py" --no-bind
+          else
+            "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py"
+            cargo test --locked -p rift --features test-fixtures --test runtime real_lean_binding -- --ignored
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cargo build --locked -p rift --bin rift
+            cargo test --locked -p rift --bin rift real_codex_uses_the_staged -- --ignored
+          fi
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rift-${{ matrix.target }}

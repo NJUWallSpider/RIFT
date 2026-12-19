@@ -15,8 +15,8 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::{
-    event::{ExpansionCheck, ExpansionStatus},
-    state::{AgentFinishes, EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot},
+    event::BindingStatus,
+    state::{EffectiveBounds, LaneStatus, SessionPhase, SolveSnapshot},
 };
 use serde_json::{Value, json};
 use std::{
@@ -136,8 +136,7 @@ impl Observer {
                     "baseline_log": self.paths.input.join("baseline.log"),
                     "adaptive_workspace": self.paths.workspace,
                     "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
-                    "proof_workspace": self.paths.proof.join("workspace"),
-                    "proof_transcript": self.paths.proof.join("transcript.jsonl"),
+                    "bindings": self.paths.bindings,
                 },
                 "log_excerpts": excerpts,
                 "snapshot": snapshot,
@@ -230,7 +229,6 @@ impl Observer {
                 _ = logs.tick() => {
                     min_elapsed = true;
                     if log_modified(&self.paths.adaptive.join("transcript.jsonl"), read_at)
-                        || log_modified(&self.paths.proof.join("transcript.jsonl"), read_at)
                         || log_modified(&self.paths.input.join("baseline.log"), read_at)
                     {
                         return Ok(Some("progress"));
@@ -371,13 +369,11 @@ async fn log_excerpts(client: &Client, paths: &SessionPaths) -> Value {
     let cwd = paths.observer.join("work");
     let baseline = paths.input.join("baseline.log");
     let adaptive = paths.adaptive.join("transcript.jsonl");
-    let proof = paths.proof.join("transcript.jsonl");
-    let (baseline, adaptive, proof) = tokio::join!(
+    let (baseline, adaptive) = tokio::join!(
         read_log(client, &cwd, &baseline),
         read_log(client, &cwd, &adaptive),
-        read_log(client, &cwd, &proof)
     );
-    json!({"baseline_log": baseline, "adaptive_transcript": adaptive, "proof_transcript": proof})
+    json!({"baseline_log": baseline, "adaptive_transcript": adaptive})
 }
 
 async fn read_log(client: &Client, cwd: &Path, path: &Path) -> Value {
@@ -429,9 +425,8 @@ struct Signature {
     bounds: EffectiveBounds,
     baseline: LaneStatus,
     adaptive: LaneStatus,
-    verifier_started: bool,
-    expansion: Option<ExpansionCheck>,
-    finishes: AgentFinishes,
+    binding: Option<(u64, BindingStatus)>,
+    proof_finished_ms: Option<u64>,
 }
 
 impl From<&SolveSnapshot> for Signature {
@@ -440,9 +435,8 @@ impl From<&SolveSnapshot> for Signature {
             bounds: state.effective,
             baseline: state.baseline.status,
             adaptive: state.adaptive.status,
-            verifier_started: state.proof_model.is_some(),
-            expansion: state.expansion,
-            finishes: state.finishes,
+            binding: state.binding.as_ref().map(|b| (b.revision, b.status)),
+            proof_finished_ms: state.proof_finished_ms,
         }
     }
 }
@@ -516,21 +510,12 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
     if current.adaptive.status != previous.adaptive.status {
         events.push(format!("adaptive_status:{:?}", current.adaptive.status));
     }
-    if current.proof_model != previous.proof_model {
-        events.push("verifier_started".into());
-    }
-    if current.expansion != previous.expansion
-        && let Some(check) = current.expansion
+    if current.binding != previous.binding
+        && let Some(binding) = &current.binding
     {
-        events.push(format!(
-            "expansion_check:{}:{:?}",
-            check.revision, check.status
-        ));
+        events.push(format!("binding:{}:{:?}", binding.revision, binding.status));
     }
-    if current.finishes.solve_ms != previous.finishes.solve_ms {
-        events.push("solve_finish".into());
-    }
-    if current.finishes.proof_ms != previous.finishes.proof_ms {
+    if current.proof_finished_ms != previous.proof_finished_ms {
         events.push("proof_finish".into());
     }
     events
@@ -577,42 +562,25 @@ fn summary(snapshot: &SolveSnapshot, language: &str) -> String {
     } else {
         format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
     };
-    if let Some(check) = snapshot.expansion {
-        let status = match check.status {
-            ExpansionStatus::Checking => pick("in progress", "核对中"),
-            ExpansionStatus::Passed => pick("matched", "一致"),
-            ExpansionStatus::Failed => pick("failed", "未通过"),
+    if let Some(binding) = &snapshot.binding {
+        let status = match binding.status {
+            BindingStatus::Checking => pick("in progress", "核对中"),
+            BindingStatus::Passed => pick("matched", "一致"),
+            BindingStatus::Failed => pick("failed", "未通过"),
+            BindingStatus::Interrupted => pick("interrupted", "已中断"),
         };
         if zh {
-            text.push_str(&format!(
-                "验证者的 MPS 展开核对 #{} {status}。",
-                check.revision
-            ));
+            text.push_str(&format!("模型绑定 #{} {status}。", binding.revision));
         } else {
-            text.push_str(&format!(
-                " Verifier MPS expansion #{} {status}.",
-                check.revision
-            ));
+            text.push_str(&format!(" Model binding #{} {status}.", binding.revision));
         }
     }
-    text.push_str(if snapshot.finishes.proof_ms.is_some() {
-        pick(
-            " Verifier reported proof completion.",
-            "验证者已发出证明完成信号。",
-        )
-    } else if snapshot.adaptive.status.has_exited() {
-        pick(
-            " Verifier stopped without a finish signal.",
-            "验证者已停止，未收到证明完成信号。",
-        )
-    } else if snapshot.proof_model.is_none() {
-        pick(" Verifier is starting.", "验证者正在启动。")
-    } else {
-        pick(
-            " Verifier has not yet reported proof completion.",
-            "验证者尚未发出证明完成信号。",
-        )
-    });
+    if snapshot.proof_finished_ms.is_some() {
+        text.push_str(pick(
+            " Adaptive reported proof completion.",
+            "自适应求解已报告证明完成。",
+        ));
+    }
     text
 }
 
@@ -651,7 +619,7 @@ fn filesystem_access(
         paths.input.as_path(),
         paths.baseline.as_path(),
         paths.adaptive.as_path(),
-        paths.proof.as_path(),
+        paths.bindings.as_path(),
     ] {
         access.insert(string(path)?, "read");
     }
@@ -694,9 +662,8 @@ mod tests {
             paths.adaptive.join("transcript.jsonl"),
             "Adaptive fixture\n",
         )?;
-        std::fs::write(paths.proof.join("transcript.jsonl"), "Verifier fixture\n")?;
-        let proof_file = paths.proof.join("workspace/Expand.lean");
-        std::fs::write(&proof_file, "def expanded := 1\n")?;
+        let receipt = paths.bindings.join("receipt.json");
+        std::fs::write(&receipt, "Binding fixture\n")?;
         std::fs::write(&workspace, "Workspace fixture\n")?;
         let install = Installation::locate_in(temp.path().join("codex-home")).await?;
         let private = install.home.join("private-fixture.txt");
@@ -714,7 +681,7 @@ mod tests {
         client.initialize().await?;
         let excerpts = log_excerpts(&client, &paths).await;
         let workspace = read_log(&client, &cwd, &workspace).await;
-        let proof = read_log(&client, &cwd, &proof_file).await;
+        let binding = read_log(&client, &cwd, &receipt).await;
         let denied = read_log(&client, &cwd, &private).await;
         client.stop().await?;
         assert_eq!(
@@ -725,8 +692,7 @@ mod tests {
             excerpts["adaptive_transcript"],
             json!({"exit_code": 0, "text": "Adaptive fixture\n"})
         );
-        assert_eq!(excerpts["proof_transcript"]["text"], "Verifier fixture\n");
-        assert_eq!(proof["text"], "def expanded := 1\n");
+        assert_eq!(binding["text"], "Binding fixture\n");
         assert_eq!(
             workspace,
             json!({"exit_code": 0, "text": "Workspace fixture\n"})
@@ -765,7 +731,7 @@ mod tests {
             paths.input.as_path(),
             paths.baseline.as_path(),
             paths.adaptive.as_path(),
-            paths.proof.as_path(),
+            paths.bindings.as_path(),
             &paths.root.join("events.jsonl"),
         ] {
             assert_eq!(

@@ -1,16 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:rift:result:2",
+  "$id": "urn:rift:result:3",
   "title": "RIFT solve result",
   "type": "object",
   "required": [
     "schema_version", "session_id", "model_id", "status", "termination", "elapsed_seconds",
     "cleanup_seconds", "objective_sense", "primal_bound", "dual_bound", "relative_gap", "gap",
     "primal_source", "dual_source", "primal_trust", "dual_trust",
-    "solution_artifact", "solution_hash", "baseline", "adaptive", "statistics"
+    "solution_artifact", "solution_hash", "baseline", "adaptive", "proof_finished_ms", "binding", "statistics"
   ],
   "properties": {
-    "schema_version": { "const": 2 },
+    "schema_version": { "const": 3 },
     "session_id": { "type": "string", "format": "uuid" },
     "model_id": { "$ref": "#/$defs/hash" },
     "status": { "$ref": "#/$defs/status" },
@@ -49,12 +49,17 @@
     "solution_hash": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
     "baseline": { "$ref": "#/$defs/lane" },
     "adaptive": { "$ref": "#/$defs/lane" },
-    "finishes": {
-      "type": "object",
-      "required": ["solve_ms", "proof_ms"],
+    "proof_finished_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
+    "binding": {
+      "type": ["object", "null"],
+      "required": ["revision", "module", "declaration", "snapshot", "status", "detail"],
       "properties": {
-        "solve_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] },
-        "proof_ms": { "oneOf": [{ "$ref": "#/$defs/unsigned" }, { "type": "null" }] }
+        "revision": { "$ref": "#/$defs/unsigned", "minimum": 1 },
+        "module": { "type": "string" },
+        "declaration": { "type": "string" },
+        "snapshot": { "$ref": "#/$defs/hash" },
+        "status": { "enum": ["checking", "passed", "failed", "interrupted"] },
+        "detail": { "type": "string" }
       }
     },
     "statistics": {

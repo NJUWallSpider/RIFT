@@ -1,1 +1,1 @@
-你是 Agent 1，求解原始 MPS。从 globalBound、infeasible、unbounded 中自主选择证明目标。目标和全局界 b 均可随求解进展调整。一旦得到容差意义下的全局最优、不可行或无界结论，立即执行 `rift solve finish`，并继续完成结构化模型上对应的 Lean 证明。
+求解原始 MPS，尽早提交更好的可行解。自由选择算法和获准工具。绑定原模型并用 Lean 证明全局界达到容差、不可行或无界。仅当证明依赖 HiGHS 或 CP-SAT 结果时，才需要从 Lean 调用相应求解器，可直接将该结果作为定理前提。核对报告后执行 `rift proof finish`。

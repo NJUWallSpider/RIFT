@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
-- Provide `RIFT.Goals` and `#check_rift_result` for agent-selected global bounds, infeasibility and unboundedness. Agent 1 can revise the goal and bound during a run.
+## [0.5.0]
+
+- Use one Adaptive agent for solving and Lean proofs. Keep the read-only Observer and native Baseline.
+- Add `RIFT.Model`, real-valued semantics, sparse expansion proofs, isolated `rift model bind` and exact rational comparison. Ship examples of global bounds, infeasibility and unboundedness.
+- Keep direct solver access for search. Add an on-demand Adaptive quick reference and explicit Lean calls to HiGHS and CP-SAT for solver premises, with per-run receipts.
+- Stop on Baseline's own qualifying bound, infeasibility or unboundedness, or on a single `rift proof finish`. Preserve the `agent_reported` fallback with the measured gap.
+- Move report and result schemas to version 3. Replace the proof session, workspace mirror, two-signal protocol and custom expansion files with immutable binding snapshots.
 - Report `optimal` when the relative gap meets the configured tolerance and preserve the measured gap.
 - Add `python-sat` to Adaptive's offline Python environment. Use the `pysat` backend for Boolean SAT solving.
 

@@ -1,4 +1,4 @@
-//! Baseline, Adaptive and Verifier activity.
+//! Baseline, Adaptive and exact model binding.
 
 use super::{
     super::{
@@ -15,21 +15,21 @@ use ratatui::{
     widgets::Paragraph,
 };
 use rift_core::{
-    event::{ExpansionStatus, Lane},
-    state::{LaneState, LaneStatus, SessionPhase},
+    event::{BindingStatus, Lane},
+    state::{LaneState, LaneStatus},
 };
 use unicode_width::UnicodeWidthStr;
 
 pub fn cards(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, columns: bool) {
     let area = if columns {
-        let [solvers, seam, proof] = Layout::horizontal([
+        let [solvers, seam, model] = Layout::horizontal([
             Constraint::Fill(2),
             Constraint::Length(5),
             Constraint::Fill(1),
         ])
         .areas(area);
         draw_seam(frame, seam, cx);
-        verifier(frame, proof, cx);
+        binding(frame, model, cx);
         solvers
     } else {
         area
@@ -103,10 +103,10 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         Lane::Adaptive => (
             p.rift,
             cx.t("Adaptive", "自适应"),
-            if cx.state.finishes.solve_ms.is_some() {
-                cx.t("solve ✓", "求解 ✓")
+            if cx.state.proof_finished_ms.is_some() {
+                cx.t("proof reported", "已报告证明完成")
             } else {
-                "Agent 1"
+                cx.t("solve + prove", "求解与证明")
             },
             cx.state
                 .adaptive_model
@@ -281,106 +281,51 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
     ]));
 }
 
-pub fn verifier(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let area = inset(area);
-    let state = cx.state;
-    let transcript = &cx.app.feeds.proof;
     let p = cx.p;
-    let stacked = area.height < 5;
-    let stopped = state.adaptive.status.has_exited()
-        || matches!(
-            state.phase,
-            SessionPhase::Finalizing | SessionPhase::Finished
-        );
-    let (status, color) = if let Some(ms) = state.finishes.proof_ms {
-        (
-            format!(
-                "{} {}",
-                cx.t("proof reported", "已报告证明完成"),
-                format::clock(ms)
-            ),
-            p.ok,
-        )
-    } else if stopped {
-        (cx.t("no finish signal", "未收到完成信号").into(), p.warning)
-    } else if state.proof_model.is_none() {
-        (cx.t("starting", "启动中").into(), p.muted)
-    } else if transcript.thinking {
-        (cx.t("thinking", "思考中").into(), p.verifier)
-    } else {
-        (cx.t("running", "运行中").into(), p.verifier)
-    };
-    let name = cx.t("Verifier", "验证者");
-    let mut title = vec![Span::styled(
-        if stacked && area.width < 80 {
-            name.into()
-        } else {
-            super::spaced(name)
-        },
-        Style::new().fg(p.verifier).add_modifier(Modifier::BOLD),
-    )];
-    let agent = Span::styled("   Agent 2", cx.muted());
-    let model = state.proof_model.as_deref().unwrap_or(&cx.app.info.agent);
-    let status = Span::styled(format!("● {status}"), Style::new().fg(color));
-    let usage = Span::styled(
-        format!("   {} tok", format::tokens(state.statistics.proof_tokens)),
-        cx.muted(),
+    let title = Span::styled(
+        cx.t("Model binding", "模型绑定"),
+        Style::new().fg(p.binding).add_modifier(Modifier::BOLD),
     );
     let mut lines = Vec::new();
-    if stacked {
-        if area.width >= 60 {
-            title.push(agent);
-        }
-        title.extend([Span::raw("   "), status, usage]);
-        if area.width >= 76 {
-            title.push(Span::styled(format!("   · {model}"), cx.muted()));
-        }
-        lines.push(Line::from(title));
+    if let Some(check) = &cx.state.binding {
+        let (status, color) = match check.status {
+            BindingStatus::Checking => (cx.t("checking", "核对中"), p.binding),
+            BindingStatus::Passed => (cx.t("matched", "一致"), p.ok),
+            BindingStatus::Failed => (cx.t("failed", "未通过"), p.warning),
+            BindingStatus::Interrupted => (cx.t("interrupted", "已中断"), p.muted),
+        };
+        lines.push(Line::from(vec![
+            title,
+            Span::styled(format!("  #{}  ", check.revision), cx.muted()),
+            Span::styled(status, Style::new().fg(color)),
+        ]));
+        lines.push(Line::styled(
+            format!("{} · {}", check.module, check.declaration),
+            cx.fg(),
+        ));
+        lines.push(Line::styled(first(&check.detail), cx.muted()));
     } else {
-        title.extend([agent, Span::styled(format!(" · {model}"), cx.muted())]);
-        lines.push(Line::from(title));
-        lines.push(Line::from(vec![status, usage]));
+        lines.push(Line::from(vec![
+            title,
+            Span::styled(cx.t("  No submission", "  尚未提交"), cx.muted()),
+        ]));
     }
-    let check = match state.expansion {
-        Some(check) => {
-            let (label, color) = match check.status {
-                ExpansionStatus::Checking if stopped => (cx.t("no result", "未返回结果"), p.muted),
-                ExpansionStatus::Checking => (cx.t("checking", "核对中"), p.verifier),
-                ExpansionStatus::Passed => (cx.t("matched", "一致"), p.ok),
-                ExpansionStatus::Failed => (cx.t("failed", "未通过"), p.warning),
-            };
-            Line::from(vec![
-                Span::styled(
-                    format!(
-                        "{} #{}  ",
-                        cx.t("MPS expansion", "MPS 展开核对"),
-                        check.revision
-                    ),
-                    cx.muted(),
+    if let Some(ms) = cx.state.proof_finished_ms {
+        lines.insert(
+            1,
+            Line::styled(
+                format!(
+                    "{} {}",
+                    cx.t("proof reported", "已报告证明完成"),
+                    format::clock(ms)
                 ),
-                Span::styled(label, Style::new().fg(color)),
-            ])
-        }
-        None => Line::styled(
-            cx.t("MPS expansion · no submission", "MPS 展开核对 · 尚未送检"),
-            cx.muted(),
-        ),
-    };
-    lines.push(check);
-    let body = Rect::new(
-        area.x,
-        area.y + lines.len() as u16,
-        area.width,
-        area.height.saturating_sub(lines.len() as u16),
-    );
-    frame.render_widget(Paragraph::new(lines), area);
-    if !transcript.message.trim().is_empty() {
-        frame.render_widget(
-            Paragraph::new(Line::styled(first(&transcript.message), cx.fg()))
-                .wrap(ratatui::widgets::Wrap { trim: true }),
-            body,
+                cx.fg(),
+            ),
         );
     }
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn first(text: &str) -> String {
@@ -422,9 +367,9 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 ),
             ];
             if lane == Lane::Adaptive {
-                if cx.state.finishes.solve_ms.is_some() {
+                if cx.state.proof_finished_ms.is_some() {
                     row.push(Span::styled(
-                        cx.t("  solve ✓", "  求解 ✓"),
+                        cx.t("  proof reported", "  已报告证明完成"),
                         Style::new().fg(p.ok),
                     ));
                 }

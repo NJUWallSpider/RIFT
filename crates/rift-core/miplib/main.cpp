@@ -104,34 +104,77 @@ void metadata(const Model& model)
     std::cout << "]}\n";
 }
 
-// Exact projection for comparison with Agent 2's Lean expand(S). Keep the
-// native solver export separate: its binary64 conversions lose decimal data.
-void sparse(const Model& model)
+// The versioned binding projection never passes through binary64. A column
+// ordinal refers to the order in this stream, not to the spelling of a SOL alias.
+void exactModel(const Model& model)
 {
-    std::cout << "O\t" << (model.objSense == Model::MINIMIZE ? "true" : "false")
-              << '\t' << model.objOffset.toString() << '\n';
+    size_t count = 0;
+    for (const Constraint* constraint : model.orderedConss)
+    {
+        const auto& row = static_cast<const LinearConstraint&>(*constraint);
+        count += row.hasLower() && row.hasUpper() && row.lhs != row.rhs ? 2 : 1;
+    }
+    std::cout << "[\"rift-linear\",1,\""
+              << (model.objSense == Model::MINIMIZE ? "min" : "max") << "\",";
+    string(model.objOffset.toString());
+    std::cout << ',' << model.numVars() << ',' << count << "]\n";
     for (const Var* v : model.orderedVars)
-        std::cout << "C\t" << model.originalName(v->name)
-                  << '\t' << (v->type == Var::CONTINUOUS ? "false" : "true")
-                  << '\t' << (v->hasLower ? v->lb.toString() : "inf")
-                  << '\t' << (v->hasUpper ? v->ub.toString() : "inf")
-                  << '\t' << v->objCoef.toString() << '\n';
+    {
+        std::cout << "[\"c\",";
+        string(model.originalName(v->name));
+        std::cout << ",\"" << (v->type == Var::CONTINUOUS ? "real" : "int") << "\",";
+        if (v->hasLower)
+            string(v->lb.toString());
+        else
+            std::cout << "null";
+        std::cout << ',';
+        if (v->hasUpper)
+            string(v->ub.toString());
+        else
+            std::cout << "null";
+        std::cout << "]\n";
+    }
+    std::cout << "[\"o\",[";
+    bool comma = false;
+    for (const Var* v : model.orderedVars)
+        if (!v->objCoef.isZero())
+        {
+            if (comma)
+                std::cout << ',';
+            std::cout << '[' << v->index << ',';
+            string(v->objCoef.toString());
+            std::cout << ']';
+            comma = true;
+        }
+    std::cout << "]]\n";
     for (const Constraint* constraint : model.orderedConss)
     {
         const auto& row = static_cast<const LinearConstraint&>(*constraint);
         auto emit = [&](const char* suffix, char op, const Rational& rhs) {
-            std::cout << "R\t" << model.originalName(row.name) << suffix
-                      << '\t' << op << '\t' << rhs.toString();
+            std::cout << "[\"r\",";
+            string(model.originalName(row.name) + suffix);
+            std::cout << ",\"" << op << "\",";
+            string(rhs.toString());
+            std::cout << ",[";
+            bool comma = false;
             for (size_t i = 0; i < row.coefs.size(); ++i)
                 if (!row.coefs[i].isZero())
-                    std::cout << '\t' << model.originalName(row.vars[i]->name)
-                              << '\t' << row.coefs[i].toString();
-            std::cout << '\n';
+                {
+                    if (comma)
+                        std::cout << ',';
+                    std::cout << '[' << row.vars[i]->index << ',';
+                    string(row.coefs[i].toString());
+                    std::cout << ']';
+                    comma = true;
+                }
+            std::cout << "]]\n";
         };
         if (row.hasLower() && row.hasUpper() && row.lhs == row.rhs)
             emit("", 'E', row.lhs);
         else
         {
+            if (!row.hasLower() && !row.hasUpper())
+                throw std::invalid_argument("unbounded row cannot be bound");
             if (row.hasLower())
                 emit(row.hasUpper() ? ":lower" : "", 'G', row.lhs);
             if (row.hasUpper())
@@ -235,7 +278,7 @@ int main(int argc, char** argv)
     }
 
     const bool inspect = argc == 3 && !std::strcmp(argv[1], "--metadata");
-    const bool exact = argc == 3 && !std::strcmp(argv[1], "--sparse");
+    const bool exact = argc == 3 && !std::strcmp(argv[1], "--exact");
     const bool exportModel = argc == 3 && !std::strcmp(argv[1], "--model");
     if (!(argc == 3 || argc == 5))
     {
@@ -252,7 +295,7 @@ int main(int argc, char** argv)
         if (inspect)
             metadata(model);
         else if (exact)
-            sparse(model);
+            exactModel(model);
         else if (exportModel)
             solverModel(model);
         else

@@ -55,8 +55,6 @@ fn serve(
     let observer = !environment.contains_key("RIFT_REPORT_SOCKET")
         && !environment.contains_key("RIFT_REPORT_MAILBOX");
     let mut report: Option<PathBuf> = None;
-    let proof = cwd.ends_with("proof/workspace");
-    let finish = if proof { "proof" } else { "solve" };
     let mut adaptive_instructions = None;
     let mut adaptive_turn = None;
     for line in io::stdin().lock().lines() {
@@ -65,8 +63,7 @@ fn serve(
             continue;
         };
         if let Some(trace) = &mut trace {
-            let agent = if proof { "proof " } else { "" };
-            trace.write_all(format!("{agent}{method}\n").as_bytes())?;
+            trace.write_all(format!("{method}\n").as_bytes())?;
         }
         let id = request["id"].clone();
         let params = &request["params"];
@@ -87,8 +84,6 @@ fn serve(
                     "Baseline log fixture"
                 } else if path.ends_with("/adaptive/transcript.jsonl") {
                     "Adaptive log fixture"
-                } else if path.ends_with("/proof/transcript.jsonl") {
-                    "Verifier log fixture"
                 } else {
                     anyhow::bail!("unexpected observer log path {path}");
                 };
@@ -96,23 +91,6 @@ fn serve(
                     &mut output,
                     json!({"id":id,"result":{"exitCode":0,"stdout":text,"stderr":""}}),
                 )?;
-            }
-            "command/exec"
-                if proof
-                    && scenario == "verifier_progress"
-                    && params["command"][2]
-                        .as_str()
-                        .is_some_and(|p| p.ends_with("/check_expand.py")) =>
-            {
-                let result = match params["command"][3].as_str() {
-                    Some("1") => {
-                        std::fs::write("expand.ready", "2")?;
-                        json!({"exitCode":1, "stdout":"FAIL. wrong coefficient", "stderr":""})
-                    }
-                    Some("2") => json!({"exitCode":0, "stdout":"PASS. data matched", "stderr":""}),
-                    _ => anyhow::bail!("unexpected expansion check"),
-                };
-                send(&mut output, json!({"id":id,"result":result}))?;
             }
             "command/exec" => send(
                 &mut output,
@@ -209,12 +187,10 @@ fn serve(
                     readable["baseline_log"].is_string()
                         && readable["adaptive_workspace"].is_string()
                         && readable["adaptive_transcript"].is_string()
-                        && readable["proof_workspace"]
+                        && readable["bindings"]
                             .as_str()
-                            .is_some_and(|p| p.ends_with("/proof/workspace"))
-                        && readable["proof_transcript"]
-                            .as_str()
-                            .is_some_and(|p| p.ends_with("/proof/transcript.jsonl"))
+                            .is_some_and(|p| p.ends_with("/bindings"))
+                        && readable.get("proof_workspace").is_none()
                         && readable["events"].is_string()
                         && readable["status"].is_string(),
                     "observer update missing readable_paths: {update_json}"
@@ -223,20 +199,20 @@ fn serve(
                 ensure!(
                     excerpts["baseline_log"]["text"] == "Baseline log fixture"
                         && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture"
-                        && excerpts["proof_transcript"]["text"] == "Verifier log fixture"
-                        && (prompt.contains("Verifier (Agent 2)")
-                            || prompt.contains("验证者（Agent 2）")),
+                        && excerpts.get("proof_transcript").is_none()
+                        && prompt.contains("snapshot.binding"),
                     "observer update missing log excerpts: {update_json}"
                 );
                 if scenario != "observer_silent" {
-                    let message = if scenario == "verifier_progress"
-                        && update_json["snapshot"]["expansion"]["status"] == "passed"
+                    let message = if scenario == "binding_progress"
+                        && update_json["snapshot"]["binding"]["revision"] == 2
+                        && update_json["snapshot"]["binding"]["status"] == "failed"
                     {
                         ensure!(
-                            update_json["snapshot"]["finishes"]["proof_ms"].is_null(),
-                            "expansion finished the proof"
+                            update_json["snapshot"]["proof_finished_ms"].is_null(),
+                            "binding triggered proof finish"
                         );
-                        "Verifier matched the MPS on attempt 2."
+                        "The second model binding failed."
                     } else {
                         "Observed solver progress."
                     };
@@ -283,25 +259,22 @@ fn serve(
                         && params["origin"] == "user"
                         && params["objective"]
                             .as_str()
-                            .is_some_and(|goal| goal.contains(&format!("rift {finish} finish")))
+                            .is_some_and(|goal| goal.contains("rift proof finish"))
                         && params.get("tokenBudget").is_none(),
                     "unexpected goal request: {params}"
                 );
                 let prompt = adaptive_instructions.as_deref().context("agent prompt")?;
                 ensure!(
-                    prompt.contains(&format!("rift {finish} finish"))
-                        && !prompt.contains("rift finish"),
+                    prompt.contains("rift proof finish") && !prompt.contains("rift finish"),
                     "wrong completion command"
                 );
                 ensure!(
-                    prompt.contains("peer/PROGRESS.md") == proof,
-                    "wrong agent role"
+                    environment["RIFT_AGENT"].as_str() == Some("adaptive")
+                        && prompt.contains("rift model bind")
+                        && !prompt.contains("rift solve finish"),
+                    "wrong agent protocol"
                 );
-                let (template, context) = if proof {
-                    ("proof.md", "proof-context.md")
-                } else {
-                    ("adaptive.md", "context.md")
-                };
+                let (template, context) = ("adaptive.md", "context.md");
                 let context_path = cwd.join("../../input").join(context).canonicalize()?;
                 let template = std::fs::read_to_string(cwd.join("..").join(template))?;
                 ensure!(
@@ -313,76 +286,112 @@ fn serve(
                         && !prompt.contains("rift report method"),
                     "expected only the current agent instructions and its context path"
                 );
-                if proof && scenario == "verifier_progress" {
-                    std::fs::write("expand.ready", "1")?;
-                }
                 if scenario == "disconnect" {
                     return Ok(());
                 }
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
                 let cli = Path::new("rift");
-                if matches!(
+                if scenario == "finish" {
+                    run_report(cli, &environment, &["proof", "finish"], true)?;
+                } else if scenario == "gap_finish" {
+                    wait_for_primal(cli, &environment)?;
+                    std::fs::write("evidence.txt", "x >= 4 implies x >= 3.2\n")?;
+                    run_report(
+                        cli,
+                        &environment,
+                        &[
+                            "report",
+                            "bound",
+                            "--value",
+                            "3.2",
+                            "--evidence",
+                            "evidence.txt",
+                        ],
+                        true,
+                    )?;
+                    run_report(cli, &environment, &["proof", "finish"], true)?;
+                } else if matches!(
                     scenario.as_str(),
-                    "solve_first" | "proof_first" | "solve_only" | "proof_only"
+                    "binding_progress" | "binding_real" | "binding_finish"
                 ) {
-                    let first = scenario.starts_with(finish);
-                    if first {
-                        run_report(cli, &environment, &[finish, "finish"], true)?;
-                        if scenario.ends_with("first") {
-                            // This app-server exits normally before the other agent reports.
-                            return Ok(());
+                    let real = scenario == "binding_real";
+                    std::fs::create_dir("Data")?;
+                    let source = format!(
+                        "import Data.Parameters\n{}",
+                        include_str!("../../../../lean/tests/Demand.lean")
+                    );
+                    std::fs::write("Demand.lean", &source)?;
+                    std::fs::write("Demand.olean", "untrusted object must be ignored")?;
+                    for revision in 1..=2 {
+                        std::fs::write("Data/Parameters.lean", format!("def tag := {revision}\n"))?;
+                        let submitted = if revision == 1 {
+                            source.replace(".finite 3", ".finite 2")
+                        } else {
+                            source.clone()
+                        };
+                        std::fs::write("Demand.lean", submitted)?;
+                        let out = command(cli, &environment)
+                            .args([
+                                "model",
+                                "bind",
+                                "--module",
+                                "Demand",
+                                "--decl",
+                                "Demand.base",
+                            ])
+                            .output()?;
+                        ensure!(
+                            out.status.success(),
+                            "model bind: {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        let reply: Value = serde_json::from_slice(&out.stdout)?;
+                        ensure!(
+                            reply["accepted"] == true && reply["binding_revision"] == revision,
+                            "invalid binding reply {reply}"
+                        );
+                        std::fs::write("Demand.lean", "this is no longer valid Lean")?;
+                        if scenario == "binding_finish" {
+                            run_report(cli, &environment, &["proof", "finish"], true)?;
+                            break;
                         }
-                        if scenario.ends_with("only") {
-                            run_report(cli, &environment, &[finish, "finish"], true)?;
-                            let wrong = if proof { "solve" } else { "proof" };
-                            let other = command(cli, &environment)
-                                .args([wrong, "finish"])
-                                .output()?;
-                            ensure!(
-                                !other.status.success(),
-                                "other role finished from this workspace"
-                            );
-                            std::fs::write(cwd.join("wrong-role.txt"), other.stderr)?;
-                        }
-                    } else if scenario.ends_with("first") {
-                        wait_for_status(&environment, |status| {
-                            status["finishes"][if proof { "solve_ms" } else { "proof_ms" }]
-                                .is_number()
-                        })?;
-                        std::thread::sleep(Duration::from_millis(300));
-                        run_report(cli, &environment, &[finish, "finish"], true)?;
+                        let expected = if real && revision == 2 {
+                            "passed"
+                        } else {
+                            "failed"
+                        };
+                        wait_for_state(
+                            &environment,
+                            Duration::from_secs(if real { 120 } else { 4 }),
+                            |s| {
+                                s["binding"]["revision"] == revision
+                                    && s["binding"]["status"] == expected
+                            },
+                        )?;
+                    }
+                    if real {
+                        run_report(cli, &environment, &["proof", "finish"], true)?;
                     }
                 } else if scenario == "inject" {
-                    if !proof {
-                        wait_for_primal(cli, &environment)?;
-                        for value in [3, 9, 6, 6, 7, 4] {
-                            std::fs::write(
-                                cwd.join("candidate.sol"),
-                                format!("=obj= {value}.000001\nx {value}\n"),
-                            )?;
-                            run_report(
-                                cli,
-                                &environment,
-                                &["report", "solution", "candidate.sol"],
-                                value >= 4,
-                            )?;
-                            if value == 6 {
-                                wait_for_status(&environment, |s| {
-                                    !s["baseline"]["dual"].is_null()
-                                })?;
-                            }
+                    wait_for_primal(cli, &environment)?;
+                    for value in [3, 9, 6, 6, 7, 4] {
+                        std::fs::write(
+                            cwd.join("candidate.sol"),
+                            format!("=obj= {value}.000001\nx {value}\n"),
+                        )?;
+                        run_report(
+                            cli,
+                            &environment,
+                            &["report", "solution", "candidate.sol"],
+                            value >= 4,
+                        )?;
+                        if value == 6 {
+                            wait_for_status(&environment, |s| !s["baseline"]["dual"].is_null())?;
                         }
-                        wait_for_status(&environment, |s| s["baseline"]["status"] == "completed")?;
                     }
-                    run_report(cli, &environment, &[finish, "finish"], true)?;
-                } else if scenario == "joint"
-                    || (proof && matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded"))
-                {
-                    if !proof {
-                        wait_for_status(&environment, |status| !status["provisional"].is_null())?;
-                    }
-                    run_report(cli, &environment, &[finish, "finish"], true)?;
+                    wait_for_status(&environment, |s| s["baseline"]["status"] == "completed")?;
+                    run_report(cli, &environment, &["proof", "finish"], true)?;
                 } else if matches!(scenario.as_str(), "cooperate" | "steer" | "unbounded") {
                     if scenario == "cooperate" {
                         goal_turn(&mut output, "turn-1", "completed")?;
@@ -411,6 +420,10 @@ fn serve(
                         .context("session directory")?;
                     ensure!(
                         context["workspace"] == "."
+                            && context["lean_api"] == "../../tools/api/README.md"
+                            && Path::new(environment["RIFT_API"].as_str().context("RIFT_API")?)
+                                .join("README.md")
+                                .is_file()
                             && context["model"]["path"] == "../../input/model.mps"
                             && context["baseline"]["log_path"] == "../../input/baseline.log"
                             && context["status"]["snapshot_path"] == "../../input/status.json"
@@ -485,9 +498,9 @@ fn serve(
                             false,
                         )?;
                     }
-                    if scenario != "steer" {
-                        run_report(cli, &environment, &["solve", "finish"], true)?;
-                    } else {
+                    if scenario == "unbounded" {
+                        run_report(cli, &environment, &["proof", "finish"], true)?;
+                    } else if scenario == "steer" {
                         goal_turn(&mut output, "turn-1", "completed")?;
                         goal_turn(&mut output, "turn-2", "inProgress")?;
                         adaptive_turn = Some("turn-2");
@@ -539,7 +552,7 @@ fn serve(
                     &["report", "bound", "--value", "4", "--evidence", "bound.txt"],
                     true,
                 )?;
-                run_report(Path::new("rift"), &environment, &["solve", "finish"], true)?;
+                run_report(Path::new("rift"), &environment, &["proof", "finish"], true)?;
             }
             "turn/interrupt" => {
                 if !observer {
@@ -625,7 +638,15 @@ fn wait_for_primal(report: &Path, env: &toml::Table) -> Result<()> {
 }
 
 fn wait_for_status(env: &toml::Table, test: impl Fn(&Value) -> bool) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(4);
+    wait_for_state(env, Duration::from_secs(4), test)
+}
+
+fn wait_for_state(
+    env: &toml::Table,
+    timeout: Duration,
+    test: impl Fn(&Value) -> bool,
+) -> Result<()> {
+    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let output = command(Path::new("rift"), env)
             .args(["status", "--json"])
@@ -633,7 +654,7 @@ fn wait_for_status(env: &toml::Table, test: impl Fn(&Value) -> bool) -> Result<(
         if output.status.success() && test(&serde_json::from_slice(&output.stdout)?) {
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(Duration::from_millis(100));
     }
     bail!("missing controller status")
 }

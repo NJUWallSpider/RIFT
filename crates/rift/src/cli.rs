@@ -21,10 +21,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Solve an LP or MILP model.
-    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Solve {
-        #[command(subcommand)]
-        command: Option<FinishCommand>,
         #[command(flatten)]
         args: Box<SolveArgs>,
     },
@@ -32,6 +29,12 @@ pub enum Command {
     Proof {
         #[command(subcommand)]
         command: FinishCommand,
+    },
+    /// Submit an immutable Lean model for comparison with this run's input.
+    #[command(hide = true)]
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
     },
     /// Download and verify RIFT's pinned runtime dependencies.
     Setup {
@@ -92,6 +95,16 @@ pub enum Command {
     SandboxProbe {
         #[command(subcommand)]
         probe: SandboxProbe,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ModelCommand {
+    Bind {
+        #[arg(long)]
+        module: String,
+        #[arg(long)]
+        decl: String,
     },
 }
 
@@ -221,7 +234,7 @@ mod tests {
             help.lines()
                 .any(|line| line.split_whitespace().next() == Some(name))
         };
-        for name in ["report", "status", "sandbox-probe"] {
+        for name in ["report", "status", "proof", "model", "sandbox-probe"] {
             assert!(!listed(name), "{name} appeared in public help");
         }
         for name in [
@@ -233,6 +246,27 @@ mod tests {
 
     #[test]
     fn internal_commands_still_parse() -> anyhow::Result<()> {
+        assert!(matches!(
+            Cli::try_parse_from([
+                "rift",
+                "model",
+                "bind",
+                "--module",
+                "Base",
+                "--decl",
+                "baseModel"
+            ])?
+            .command,
+            Some(Command::Model {
+                command: ModelCommand::Bind { .. }
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["rift", "proof", "finish"])?.command,
+            Some(Command::Proof {
+                command: FinishCommand::Finish
+            })
+        ));
         assert!(matches!(
             Cli::try_parse_from(["rift", "report", "solution", "candidate.sol"])?.command,
             Some(Command::Report {

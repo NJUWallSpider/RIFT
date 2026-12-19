@@ -7,7 +7,7 @@ pub mod resources;
 mod sandbox_tests;
 mod verification;
 
-use self::{driver::Running, verification::Verifier};
+use self::{driver::Running, verification::SolutionChecks};
 use crate::{
     agent::{
         Environment,
@@ -29,7 +29,7 @@ use rift_core::{
     bounds::{Finite, ObjectiveSense},
     claim::TrustLevel,
     controller::Controller,
-    event::{Event, FinishAgent, Lane, LaneExit, LaneExitKind},
+    event::{Event, Lane, LaneExit, LaneExitKind},
     result::SolveResult,
     state::{AdaptiveStatus, LaneState, LaneStatus, SolveSnapshot},
 };
@@ -75,23 +75,15 @@ pub async fn solve(
     };
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
     let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
-    let agent_manifest = |prompt_hash| session::AdaptiveManifest {
+    manifest.adaptive = Some(session::AdaptiveManifest {
         codex_version: codex.version.clone(),
         model: None,
         effort: config.settings.adaptive.effort.clone(),
         backend_policy: config.settings.adaptive.backends.clone(),
         network_policy: config.settings.adaptive.network.name().into(),
-        prompt_hash,
+        prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
         environment: None,
-    };
-    manifest.adaptive = Some(agent_manifest(adaptive::freeze_prompts(
-        &paths.adaptive,
-        FinishAgent::Solve,
-    )?));
-    manifest.proof = Some(agent_manifest(adaptive::freeze_prompts(
-        &paths.proof,
-        FinishAgent::Proof,
-    )?));
+    });
     if config.settings.observer.enabled {
         manifest.observer = Some(session::ObserverManifest {
             model: None,
@@ -112,7 +104,7 @@ pub async fn solve(
     let (sink, mut inbox) = EventSink::channel(clock, 64);
     let stop_verifying = cancel.child_token();
     let journal = Journal::start(paths.root.join("events.jsonl"), config.format)?;
-    let verifier = Verifier::new(
+    let solution_checks = SolutionChecks::new(
         Arc::clone(&model),
         Arc::clone(&artifacts),
         stop_verifying,
@@ -125,11 +117,11 @@ pub async fn solve(
         snapshots,
         feedback,
         history.clone(),
-        verifier,
+        solution_checks,
     );
     run.apply(Event::SessionStarted, 0, None).await?;
 
-    let socket = ReportSocket::bind()?;
+    let (socket, bindings) = ReportSocket::bind()?;
     let socket_path = socket.path().to_owned();
     let mut tasks = JoinSet::new();
     #[cfg(target_os = "linux")]
@@ -197,6 +189,7 @@ pub async fn solve(
         let stop = cancel.child_token();
         let sink = sink.clone();
         let model = model.id;
+        let source_store = Arc::clone(&artifacts);
         tasks.spawn(async move {
             let prepared = {
                 let paths = paths.clone();
@@ -223,7 +216,6 @@ pub async fn solve(
             match prepared {
                 Ok(Ok(environment)) => {
                     Adaptive {
-                        agent: FinishAgent::Solve,
                         install: codex,
                         environment,
                         paths,
@@ -235,7 +227,7 @@ pub async fn solve(
                         stop,
                         resources,
                     }
-                    .run()
+                    .run(bindings, source_store)
                     .await
                 }
                 error => {
@@ -262,7 +254,7 @@ pub async fn solve(
     }
 
     run.drive(&mut inbox, requested_cancel).await?;
-    if run.controller.snapshot().finishes.complete() {
+    if run.controller.snapshot().proof_finished_ms.is_some() {
         close_display.cancel();
     }
     sink.close_claims();
@@ -283,12 +275,6 @@ pub async fn solve(
     if let Some(adaptive) = &mut manifest.adaptive {
         adaptive.model = run.controller.snapshot().adaptive_model.clone();
         adaptive.environment = std::fs::File::open(paths.adaptive.join("environment.json"))
-            .ok()
-            .and_then(|file| serde_json::from_reader(file).ok());
-    }
-    if let Some(proof) = &mut manifest.proof {
-        proof.model = run.controller.snapshot().proof_model.clone();
-        proof.environment = std::fs::File::open(paths.proof.join("environment.json"))
             .ok()
             .and_then(|file| serde_json::from_reader(file).ok());
     }

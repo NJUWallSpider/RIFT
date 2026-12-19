@@ -9,4 +9,5 @@ license*.dat
 tmp/
 reports/
 .lake/
-/proof/__pycache__/
+__pycache__/
+.rift-solves/

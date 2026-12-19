@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
-pub(super) struct Verifier {
+pub(super) struct SolutionChecks {
     model: Arc<PreparedModel>,
     artifacts: Arc<ArtifactStore>,
     pub(super) cancel: CancellationToken,
@@ -20,7 +20,7 @@ pub(super) struct Verifier {
     pub(super) tasks: JoinSet<()>,
 }
 
-impl Verifier {
+impl SolutionChecks {
     pub(super) fn new(
         model: Arc<PreparedModel>,
         artifacts: Arc<ArtifactStore>,

@@ -28,7 +28,6 @@ pub struct LaneExit {
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     Adaptive,
-    Proof,
     Observer,
 }
 
@@ -46,33 +45,33 @@ impl TokenUsage {
     }
 }
 
-/// One attempt to compare the Lean expansion with the input MPS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExpansionCheck {
+/// A host-issued revision identifies an immutable Lean submission within this run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelBinding {
     pub revision: u64,
-    pub status: ExpansionStatus,
+    pub module: String,
+    pub declaration: String,
+    pub snapshot: ArtifactId,
+    pub status: BindingStatus,
+    pub detail: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ExpansionStatus {
+pub enum BindingStatus {
     Checking,
     Passed,
     Failed,
+    Interrupted,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
-    AgentFinished {
-        agent: FinishAgent,
-    },
-    ProofModelSelected {
-        model: String,
-    },
-    ExpansionCheck {
-        check: ExpansionCheck,
+    ProofFinished,
+    BindingUpdated {
+        binding: ModelBinding,
     },
     LaneStarted {
         lane: Lane,
@@ -125,12 +124,4 @@ pub struct EventEnvelope {
     pub elapsed_ms: u64,
     #[serde(flatten)]
     pub event: Event,
-}
-
-/// Distinct completion messages sent by the two members of Adaptive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FinishAgent {
-    Solve,
-    Proof,
 }
