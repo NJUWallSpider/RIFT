@@ -11,7 +11,7 @@
 
 ## What is RIFT?
 
-RIFT runs a native LP/MILP solver and two Codex agents on one MPS model. Agent 1 solves the model and writes a Lean proof. Verifier (Agent 2) independently reconstructs the original rows and columns from Agent 1’s data, proves equivalence, and transfers the bound.
+RIFT runs a native LP/MILP solver and two Codex agents on one MPS model. Agent 1 solves the model and writes a Lean proof. Verifier (Agent 2) independently reconstructs the original rows and columns from Agent 1’s data, proves equivalence, and transfers the selected global bound, infeasibility or unboundedness theorem.
 
 For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
 

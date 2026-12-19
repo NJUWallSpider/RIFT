@@ -8,5 +8,5 @@ license*.dat
 *.lic
 tmp/
 reports/
-/proof/.lake/
+.lake/
 /proof/__pycache__/

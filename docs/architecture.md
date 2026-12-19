@@ -28,12 +28,26 @@ The worker records submissions in `baseline/stdout.log`. A HiGHS progress row ma
 
 Adaptive runs two independent Codex sessions under the same model and effort settings. Each has its own workspace. Both share the frozen MPS, a read-only Python environment, Lean 4 and Mathlib.
 
-1. Agent 1 works in `adaptive/workspace/`. It binds the original MPS to executable Lean data, searches for a solution, submits reports and proves a bound. It sends `rift solve finish` as soon as it obtains the global conclusion and can continue writing its Lean proof.
+1. Agent 1 works in `adaptive/workspace/`. It binds the original MPS to executable Lean data, searches for a solution, submits reports and proves a global bound, infeasibility or unboundedness. It sends `rift solve finish` as soon as it obtains the global conclusion and can continue writing its Lean proof.
 2. Verifier (Agent 2) works in `proof/workspace/`. A one-way mirror under `peer/` provides code, data, compiled modules, public messages in `PROGRESS.md` and command results in `TOOL_RESULTS.jsonl`. Agent 2 implements `expand(S)`, proves both directions of feasibility and objective preservation, and imports Agent 1's actual theorem. It sends `rift proof finish` when done.
 
 Agent 2 lists sources in `expand.files` and increments the integer in `expand.ready`. RIFT recompiles these inputs in a fresh directory inside its sandbox. It compares the expanded rows and columns with the exact rational output of the MIPLIB reader and writes `expand-check-N.txt`. A ranged row with distinct endpoints becomes two rows with suffixes `:lower` and `:upper`. The feedback is advisory.
 
 RIFT uses Codex Goals to continue the task across turns. Adaptive can inspect the current status and submit candidate solutions or evidence-backed global claims. The Controller can return conflicts and revoke affected claims. [Tool and network settings](configuration.md#tool-permissions-and-remote-inference)
+
+### Lean proof goals
+
+Agent 1 chooses the goal and can revise it or its bound until proof handoff, including after `rift solve finish`. It exports the current structured theorem from `Result.lean`. For a global bound it also exports a top-level `def b : ℚ` in original objective units. The chosen bound must close the configured relative gap against a checked solution. A feasible point attaining the bound is optional.
+
+Agent 2 imports `RIFT.Goals` and the latest `Result`. The read-only Lean library defines feasibility and the objective for `RIFT.Sparse`. The final theorem `rift_result` has one of three conclusions.
+
+| Conclusion | Meaning |
+| --- | --- |
+| `RIFT.globalBound expanded b` | Every feasible objective is at least `b` for minimization or at most `b` for maximization. |
+| `RIFT.infeasible expanded` | No assignment is feasible. |
+| `RIFT.unbounded expanded` | For every real threshold, some feasible objective strictly improves on it. |
+
+Agent 2 rebuilds affected modules after revisions and runs `#check_rift_result` and `#print axioms rift_result` in Lean. The first command checks the theorem's signature, including a direct reference to `b` for a global bound. It permits explicit proof premises. Review any solver premises, the versions of the imported sources and the numerical gap separately. The Controller neither selects the target nor replays the proof.
 
 ## Controller and Checker
 

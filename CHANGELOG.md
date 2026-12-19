@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Provide `RIFT.Goals` and `#check_rift_result` for agent-selected global bounds, infeasibility and unboundedness. Agent 1 can revise the goal and bound during a run.
 - Report `optimal` when the relative gap meets the configured tolerance and preserve the measured gap.
 - Add `python-sat` to Adaptive's offline Python environment. Use the `pysat` backend for Boolean SAT solving.
 

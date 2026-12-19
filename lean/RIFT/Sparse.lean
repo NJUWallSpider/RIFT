@@ -1,3 +1,6 @@
+module
+
+@[expose] public section
 namespace RIFT
 
 /-- Original name, integrality, lower bound, upper bound and objective coefficient. -/

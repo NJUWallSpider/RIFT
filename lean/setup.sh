@@ -9,11 +9,11 @@ esac
 project="${RIFT_DATA_DIR:-$default}/lean/4.36.0"
 mkdir -p "$project/RIFT"
 cp lean-toolchain lakefile.toml lake-manifest.json "$project/"
-install -m 444 RIFT/Sparse.lean "$project/RIFT/"
+install -m 444 RIFT/*.lean "$project/RIFT/"
 cd "$project"
 if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ]; then
     lake exe cache get
 fi
 lake env lean --version
-lake build RIFT.Sparse
-printf 'import RIFT.Sparse\nimport Mathlib\n#check RIFT.Sparse\n#check Nat.add_comm\n' | lake env lean --stdin
+lake build RIFT.Goals
+printf 'import RIFT.Goals\nimport Mathlib\n#check RIFT.globalBound\n#check RIFT.infeasible\n#check RIFT.unbounded\n' | lake env lean --stdin
