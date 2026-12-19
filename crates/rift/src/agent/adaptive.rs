@@ -291,20 +291,25 @@ impl Adaptive {
         mut bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
     ) {
+        let session_id = self.snapshots.borrow().session_id;
+        let prepare = || {
+            self.environment
+                .prepare_binding(&self.paths, session_id, &self.stop, &self.resources)
+        };
+        // Warm only trusted inputs while the agent starts. No workspace file
+        // is read until the controller supplies a model-source snapshot.
+        let mut ready = Some(prepare().await);
         while let Some(mut binding) = bindings.recv().await {
             let archive = artifacts.path(ArtifactKind::ModelSource, binding.snapshot);
-            let session_id = self.snapshots.borrow().session_id;
-            let result = self
-                .environment
-                .check_binding(
-                    &self.paths,
-                    session_id,
-                    &binding,
-                    &archive,
-                    &self.stop,
-                    &self.resources,
-                )
-                .await;
+            let worker = match ready.take() {
+                Some(worker) => worker,
+                None => prepare().await,
+            };
+            let result = match worker {
+                Ok(worker) => worker.check(&binding, &archive).await,
+                Err(error) => Err(error),
+            };
+            let retry = result.is_err();
             (binding.status, binding.detail) = match result {
                 Ok(detail) => (BindingStatus::Passed, detail),
                 Err(error) => (
@@ -319,6 +324,9 @@ impl Adaptive {
                 .is_err()
             {
                 break;
+            }
+            if retry && !bindings.is_closed() && !self.stop.is_cancelled() {
+                ready = Some(prepare().await);
             }
         }
     }

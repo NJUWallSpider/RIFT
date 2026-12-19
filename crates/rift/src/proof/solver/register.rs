@@ -33,6 +33,86 @@ pub(super) fn model_key(
     format!("{:x}", hash.finalize())
 }
 
+// A checked-out worker belongs to exactly one immutable snapshot. Keep only
+// one idle worker per session. Concurrent solves can export independently.
+// Cancellation, a failed request or a different snapshot drops the sandbox.
+pub(super) struct Exporter {
+    server: Option<Server>,
+    work: tempfile::TempDir,
+    snapshot: PathBuf,
+    modules: Vec<String>,
+    started: Instant,
+}
+
+impl Exporter {
+    async fn new(snapshot: PathBuf, root: &Path) -> Result<Self> {
+        let work = tempfile::tempdir_in(root.parent().context("missing session root")?)?;
+        let dir = work.path().to_owned();
+        let archive = snapshot.clone();
+        let modules =
+            tokio::task::spawn_blocking(move || archive::unpack(&archive, &dir)).await??;
+        fs::create_dir(work.path().join("exports"))?;
+        Ok(Self {
+            server: None,
+            work,
+            snapshot,
+            modules,
+            started: Instant::now(),
+        })
+    }
+
+    fn start(&mut self, replay: &Replay, resources: &Resources) -> Result<()> {
+        if self.server.is_none() {
+            let mut cmd = Command::new(&replay.solvers.python);
+            cmd.current_dir(self.work.path())
+                .env_clear()
+                .env("RIFT_LEAN_PREFIX", &replay.prefix)
+                .env("LEAN_NUM_THREADS", "1")
+                .env("LEAN_PATH", &replay.imports)
+                .args(["-I", "-B"])
+                .arg(replay.root.join("bind.py"))
+                .arg("--serve")
+                .args(&self.modules)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(replay.root.join("export.log"))?,
+                );
+            let mut process = resources.spawn(cmd, Role::Adaptive)?;
+            let output = BufReader::new(process.child.stdout.take().context("exporter stdout")?);
+            self.server = Some(Server { process, output });
+        }
+        Ok(())
+    }
+
+    async fn export(&mut self, job: &Job) -> Result<bool> {
+        let server = self.server.as_mut().context("missing exporter")?;
+        let input = server
+            .process
+            .child
+            .stdin
+            .as_mut()
+            .context("exporter stdin")?;
+        input
+            .write_all(format!("{}\n", job.backend).as_bytes())
+            .await?;
+        input.flush().await?;
+        let mut line = String::new();
+        ensure!(
+            server.output.read_line(&mut line).await? > 0,
+            "model exporter exited, see export.log"
+        );
+        match line.trim() {
+            "ok" => Ok(false),
+            "reused" => Ok(true),
+            message => anyhow::bail!("model export failed: {message}"),
+        }
+    }
+}
+
 impl Replay {
     pub(super) async fn register(
         &self,
@@ -41,10 +121,24 @@ impl Replay {
         resources: &Resources,
     ) -> Result<Binding> {
         let started = Instant::now();
-        let archive = job.snapshot.clone();
-        let dir = home.to_owned();
-        let modules =
-            tokio::task::spawn_blocking(move || archive::unpack(&archive, &dir)).await??;
+        // Archive paths are content-addressed by the host. Never carry a
+        // resident environment across module changes. Retire it well before
+        // the sandbox's cumulative CPU limit.
+        let cached = self.solvers.exporter.lock().unwrap().take();
+        let mut exporter = match cached
+            .filter(|e| e.snapshot == job.snapshot && e.started.elapsed() < Duration::from_secs(90))
+        {
+            Some(w) => w,
+            None => Exporter::new(job.snapshot.clone(), &self.root).await?,
+        };
+        // Only the trusted library is loaded until the first backend line,
+        // which is sent after successful kernel registration.
+        let reused_exporter = exporter.server.is_some();
+        if self.solvers.threads > 1 {
+            exporter.start(self, resources)?;
+        }
+        let dir = exporter.work.path();
+        let modules = &exporter.modules;
         let snapshot_hash = job
             .snapshot
             .file_stem()
@@ -64,7 +158,7 @@ impl Replay {
             .filter(|b| b.snapshot_hash == snapshot_hash)
             .map(|b| (b.declaration_roots.clone(), b.declarations_hash.clone()))
             .collect();
-        let request = json!({"goal":"", "modules":modules, "directory":home, "model":job.term,
+        let request = json!({"goal":"", "modules":modules, "directory":dir, "model":job.term,
             "cachedRoots": known.keys().collect::<Vec<_>>()});
         let line = tokio::time::timeout(Duration::from_secs(180), self.kernel(request, resources))
             .await??;
@@ -77,13 +171,13 @@ impl Replay {
             "incomplete kernel registration"
         );
         let declaration_roots: Vec<String> =
-            serde_json::from_slice(&fs::read(home.join(".roots"))?)?;
+            serde_json::from_slice(&fs::read(dir.join(".roots"))?)?;
         let cached = known.get(&declaration_roots);
         let declarations_hash = match cached {
             Some(hash) => hash.clone(),
-            None => sha(&home.join(".deps-0"))?,
+            None => sha(&dir.join(".deps-0"))?,
         };
-        let application_hash = sha(&home.join(".model-0"))?;
+        let application_hash = sha(&dir.join(".model-0"))?;
         let library_hash = self.solvers.library_hash.clone();
         let key = model_key(
             &library_hash,
@@ -94,22 +188,21 @@ impl Replay {
         let registration_ms = elapsed(started);
         let start = Instant::now();
         fs::create_dir(home.join("exports"))?;
-        let mut cmd = Command::new(&self.solvers.python);
-        cmd.current_dir(home)
-            .env_clear()
-            .env("RIFT_LEAN_PREFIX", &self.prefix)
-            .env("LEAN_NUM_THREADS", job.options["threads"].to_string())
-            .env("LEAN_PATH", &self.imports)
-            .args(["-I", "-B"])
-            .arg(self.root.join("bind.py"))
-            .arg("--solve")
-            .arg(&job.backend)
-            .args(&modules);
-        let (status, out, err) = capture_with(cmd, Duration::from_secs(360), |cmd| {
-            resources.spawn(cmd, Role::Adaptive)
-        })
-        .await?;
-        ensure!(status.success(), "model export failed: {out}{err}");
+        exporter.start(self, resources)?;
+        let reused_body = tokio::time::timeout(Duration::from_secs(360), exporter.export(job))
+            .await
+            .context("model export timed out")??;
+        let dir = exporter.work.path();
+        let input = dir.join("exports/model.jsonl");
+        ensure!(input.symlink_metadata()?.is_file(), "invalid model output");
+        fs::rename(input, home.join("exports/model.jsonl"))?;
+        if cached.is_none() {
+            fs::remove_file(dir.join(".deps-0"))?;
+        }
+        for f in [".model-0", ".roots", ".native"] {
+            fs::remove_file(dir.join(f))?;
+        }
+        *self.solvers.exporter.lock().unwrap() = Some(exporter);
         let binding = Binding {
             model_key: key,
             library_hash,
@@ -122,7 +215,8 @@ impl Replay {
             expansion_ms: elapsed(start),
         };
         let mut entry = serde_json::to_vec(&json!({"requestId": job.id, "backend": job.backend,
-            "sessionId": self.solvers.session, "binding": binding}))?;
+            "sessionId": self.solvers.session, "binding": binding,
+            "reusedExporter": reused_exporter, "reusedLinearBody": reused_body}))?;
         entry.push(b'\n');
         fs::OpenOptions::new()
             .create(true)

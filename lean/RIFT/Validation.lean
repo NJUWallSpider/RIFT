@@ -140,6 +140,22 @@ def flatten (m : Model V) : Except ModelError (FlatModel m.index.size) :=
   | .ok _ => .ok f
   | .error e => .error e
 
+-- Column functions may decode a large product index or look up exact data.
+-- Evaluate them once for validation, lowering and the wire encoder, without
+-- introducing a concrete array into any proof about the model.
+def flattenCached (m : Model V) : Except ModelError (FlatModel m.index.size) :=
+  let cols := Vector.ofFn m.reindex.column
+  let f := { m.reindex with column := fun i => cols[i.val] }
+  match validateFlat f with
+  | .ok _ => .ok f
+  | .error e => .error e
+
+@[csimp] theorem flatten_cached : @flatten = @flattenCached := by
+  funext V m
+  have h : (fun i : Fin m.index.size => (Vector.ofFn m.reindex.column)[i.val]) =
+      m.reindex.column := by funext i; simp
+  simp only [flatten, flattenCached, h]
+
 theorem flatten_eq (m : Model V) (f : FlatModel m.index.size) (h : flatten m = .ok f) :
     m.reindex = f := by
   simp only [flatten] at h

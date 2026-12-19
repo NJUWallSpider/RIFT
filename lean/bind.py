@@ -9,6 +9,7 @@ import resource
 import stat
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from tempfile import TemporaryDirectory
 TOOLS = Path(__file__).resolve().parent
 IDENT = re.compile(r"[^\W\d][\w']*(?:\.[^\W\d][\w']*)*")
 RATIONAL = re.compile(r"-?[0-9]+(?:/[1-9][0-9]*)?")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_FILES = 1024
 
 
@@ -39,8 +41,10 @@ def identity(value):
 
 @lru_cache(maxsize=100000)
 def rational(text):
-    require(type(text) is str and RATIONAL.fullmatch(text), f"expected exact fraction, got {text!r}")
-    return Fraction(text)
+    if type(text) is not str or not RATIONAL.fullmatch(text):
+        raise ValueError(f"expected exact fraction, got {text!r}")
+    num, _, den = text.partition("/")
+    return int(num) if not den or den == "1" else Fraction(int(num), int(den))
 
 
 def bound(text):
@@ -48,7 +52,7 @@ def bound(text):
 
 
 def valid_name(name):
-    return type(name) is str and name and all(ord(c) >= 32 and ord(c) != 127 for c in name)
+    return type(name) is str and name and not CONTROL.search(name)
 
 
 def record(stream, tag, size):
@@ -64,11 +68,14 @@ def terms(pairs, names):
     for pair in pairs:
         require(type(pair) is list and len(pair) == 2, "malformed term")
         i, q = pair
-        require(type(i) is int and 0 <= i < len(names), f"invalid column index {i}")
+        if type(i) is not int or not 0 <= i < len(names):
+            raise ValueError(f"invalid column index {i}")
         key = names[i]
-        require(key not in result, f"duplicate term for column {key}")
+        if key in result:
+            raise ValueError(f"duplicate term for column {key}")
         result[key] = rational(q)
-        require(result[key], f"zero term for column {key}")
+        if not result[key]:
+            raise ValueError(f"zero term for column {key}")
     return result
 
 
@@ -104,7 +111,8 @@ def compare(original, expanded):
         order = {name: i for i, name in enumerate(columns)}
         for key, value in columns.items():
             require(key in actual, f"missing column {key}")
-            require(actual[key] == value, f"column {key} domain: MPS={value}, Lean={actual[key]}")
+            if actual[key] != value:
+                raise ValueError(f"column {key} domain: MPS={value}, Lean={actual[key]}")
             if costs.get(key, 0) != weights.get(key, 0):
                 raise ValueError(f"column {key} objective: MPS={costs.get(key, 0)}, Lean={weights.get(key, 0)}")
         for key in actual:
@@ -163,7 +171,7 @@ def unpack(archive, source, lookup, roots):
     return files
 
 
-def sandbox(prefix, readable, writable):
+def sandbox(prefix, readable, writable, executable=None):
     """Fail closed when the platform cannot isolate Lean elaboration and execution."""
     if sys.platform == "darwin":
         profile = ['(version 1)', '(deny default)', '(import "dyld-support.sb")',
@@ -177,6 +185,8 @@ def sandbox(prefix, readable, writable):
         for p in readable:
             profile.append(f'(allow file-read* file-test-existence (subpath {json.dumps(str(p), ensure_ascii=False)}))')
         profile.append(f'(allow process-exec (subpath {json.dumps(str(prefix / "bin"))}))')
+        if executable is not None:
+            profile.append(f'(allow process-exec (literal {json.dumps(str(executable), ensure_ascii=False)}))')
         if writable:
             profile.append(f'(allow file-write* file-read* (subpath {json.dumps(str(writable))}))')
         return ["/usr/bin/sandbox-exec", "-p", "\n".join(profile)]
@@ -202,31 +212,60 @@ def limit():
         resource.setrlimit(resource.RLIMIT_AS, (32 << 30, 32 << 30))
 
 
-def run_lean(prefix, roots, source, artifacts, args, *, writable=None, output=None):
+@contextmanager
+def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=None,
+             serve=False, waiting=False, threads=None):
     harness = TOOLS / "Export.lean"
     readable = [prefix, *roots, source, artifacts, harness]
-    cmd = sandbox(prefix, readable, writable)
-    threads = str(min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
-    cmd += [str(prefix / "bin/lean"), "-s", "131072", "-M", "4096", "-j", threads, *args]
+    # The native executable is host-installed. It runs either a single
+    # isolated compiler or the fixed exporter, never both in one process.
+    native = None
+    binary = Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export"))
+    if args[:2] == ["--run", str(harness)] and binary.is_file():
+        native = binary.resolve(strict=True)
+        readable.append(native)
+    cmd = sandbox(prefix, readable, writable, native)
+    threads = str(threads or min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
+    if native:
+        cmd += [str(native), *args[2:]]
+    else:
+        cmd += [str(prefix / "bin/lean"), "-s", "131072", "-M", "4096", "-j", threads, *args]
     env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
+           "LEAN_SYSROOT": str(prefix),
            "PATH": str(prefix / "bin"), "LANG": "en_US.UTF-8", "LEAN_NUM_THREADS": threads}
     # Keep Lean's temporary files (including bv_decide certificates) inside the sandbox.
     if writable:
         env["TMPDIR"] = str(writable)
+    if serve:
+        limit()
+        os.execve(cmd[0], cmd, env)
     with (Path.cwd() / "compile.log").open("ab") as log:
         start = log.tell()
-        result = subprocess.run(cmd, cwd=source, env=env, preexec_fn=limit,
-                                stdin=subprocess.DEVNULL, stdout=output or log, stderr=log,
-                                timeout=360, check=False)
-    if result.returncode:
-        with Path("compile.log").open("rb") as log:
-            log.seek(0, os.SEEK_END)
-            log.seek(max(start, log.tell() - 2400))
-            detail = log.read().decode(errors="replace")
-        raise ValueError(f"Lean exited {result.returncode}. {detail}")
+        with subprocess.Popen(cmd, cwd=source, env=env, preexec_fn=limit,
+                              stdin=subprocess.PIPE if waiting else subprocess.DEVNULL,
+                              stdout=output or log, stderr=log) as result:
+            def finish(args=None):
+                ready = (json.dumps(args) + "\n").encode() if waiting else None
+                result.communicate(input=ready, timeout=360)
+                if result.returncode:
+                    with Path("compile.log").open("rb") as errors:
+                        errors.seek(0, os.SEEK_END)
+                        errors.seek(max(start, errors.tell() - 2400))
+                        detail = errors.read().decode(errors="replace")
+                    raise ValueError(f"Lean exited {result.returncode}. {detail}")
+            try:
+                yield finish
+            finally:
+                if result.poll() is None:
+                    result.kill()
 
 
-def rebuild(prefix, roots, source, lookup, built, files, module):
+def run_lean(*args, **kwargs):
+    with lean_job(*args, **kwargs) as finish:
+        finish()
+
+
+def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
     compiled = {}
     visiting = set()
 
@@ -239,7 +278,7 @@ def rebuild(prefix, roots, source, lookup, built, files, module):
         rel = module_path(name)
         file = str(rel.with_suffix(".lean"))
         with Path("imports.txt").open("w+") as out:
-            run_lean(prefix, roots, source, lookup, ["--deps", file], output=out)
+            run_lean(prefix, roots, source, lookup, ["--deps", file], output=out, threads=threads)
             out.seek(0)
             deps = [Path(row.rstrip("\n")) for row in out]
         for path in deps:
@@ -249,9 +288,22 @@ def rebuild(prefix, roots, source, lookup, built, files, module):
                 require(any(path.is_relative_to(root) for root in roots),
                         f"unknown import {path}")
         # No workspace .olean, shared object, or stale compilation output is loaded.
-        with TemporaryDirectory(dir=Path.cwd()) as tmp:
-            obj = Path(tmp) / "Module.olean"
-            run_lean(prefix, roots, source, built, ["-o", str(obj), file], writable=Path(tmp))
+        with ExitStack() as scope:
+            obj = None
+            if warm:
+                finish, candidate = warm.pop(0)
+                try:
+                    finish([name, file, str(candidate)])
+                    if candidate.is_file():
+                        obj = candidate
+                except (ValueError, BrokenPipeError):
+                    # The normal frontend gives full diagnostics on failure.
+                    pass
+            if obj is None:
+                tmp = Path(scope.enter_context(TemporaryDirectory(dir=Path.cwd())))
+                obj = tmp / "Module.olean"
+                run_lean(prefix, roots, source, built, ["-o", str(obj), file],
+                         writable=tmp, threads=threads)
             dest = built / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             for ext in (".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig"):
@@ -267,10 +319,8 @@ def rebuild(prefix, roots, source, lookup, built, files, module):
     return compiled
 
 
-def bind(archive, module, decl, original, receipt):
-    receipt.update(model_snapshot_hash=digest(archive), exact_original_hash=digest(original))
-    module_path(module)
-    module_path(decl)
+def bind(original, receipt, submission):
+    receipt["exact_original_hash"] = digest(original)
     prefix = Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True)
     roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
              if p and Path(p).is_absolute()]
@@ -289,40 +339,79 @@ def bind(archive, module, decl, original, receipt):
     source, lookup, built = [Path.cwd() / s for s in ("source", "lookup", "built")]
     for p in (source, lookup, built):
         p.mkdir()
-    files = unpack(archive, source, lookup, roots)
-    compiled = rebuild(prefix, roots, source, lookup, built, files, module)
-    receipt["dependencies"] = compiled
-    receipt["model_decl_identity"] = identity({k: receipt[k] for k in (
-        "toolchain", "lean_version", "mathlib_revision", "library_manifest_hash",
-        "declaration_name", "module", "dependencies")})
+    budget = int(os.environ.get("LEAN_NUM_THREADS", "2"))
+    harness = ["--run", str(TOOLS / "Export.lean")]
     expanded = Path("expanded.jsonl")
-    with expanded.open("xb") as out:
-        run_lean(prefix, roots, source, built,
-                 ["--run", str(TOOLS / "Export.lean"), module, decl, *compiled], output=out)
+    with ExitStack() as scope:
+        out = scope.enter_context(expanded.open("xb"))
+        export = None
+        if budget > 1:
+            export = scope.enter_context(lean_job(prefix, roots, source, built,
+                [*harness, "--wait"], output=out, waiting=True, threads=1))
+        warm = []
+
+        def preload(flag):
+            tmp = Path(scope.enter_context(TemporaryDirectory(dir=Path.cwd())))
+            compiler = scope.enter_context(lean_job(prefix, roots, source, built,
+                [*harness, flag], writable=tmp, waiting=True, threads=1))
+            warm.append((compiler, tmp / "Module.olean"))
+
+        if submission is None and Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export")).is_file():
+            preload("--compile")
+        # Only the host can write this pipe. No agent source is available to
+        # either sandbox before the controller receives the frozen archive.
+        if submission is None:
+            archive, module, decl, revision, snapshot = json.loads(input())
+            receipt.update(revision=revision, snapshot=snapshot)
+        else:
+            archive, module, decl = submission
+        receipt.update(module=module, declaration_name=decl, model_snapshot_hash=digest(Path(archive)))
+        module_path(module)
+        module_path(decl)
+        files = unpack(Path(archive), source, lookup, roots)
+        # A single-module submission never needs a second Lean environment.
+        if warm and len(files) > 1 and budget > 1:
+            preload("--compile-after")
+        compiled = rebuild(prefix, roots, source, lookup, built, files, module,
+                           min(2, max(1, budget - 1)), warm)
+        receipt["dependencies"] = compiled
+        receipt["model_decl_identity"] = identity({k: receipt[k] for k in (
+            "toolchain", "lean_version", "mathlib_revision", "library_manifest_hash",
+            "declaration_name", "module", "dependencies")})
+        args = [module, decl, *compiled]
+        if export:
+            export(args)
+        else:
+            run_lean(prefix, roots, source, built, [*harness, *args], output=out, threads=1)
     receipt["expanded_exact_hash"] = digest(expanded)
-    receipt.update(compare(original, expanded))
+    matched = None
+    if submission is None:
+        print("COMPARE", flush=True)
+        matched = json.loads(input())
+    receipt.update(matched or compare(original, expanded))
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--solve":
+    if sys.argv[1] in ("--solve", "--serve"):
         home = Path.cwd()
         roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
                  if p and Path(p).is_absolute()]
         run_lean(Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True), roots, home, home,
-                 ["--run", str(TOOLS / "Export.lean"), *sys.argv[1:]], writable=home / "exports")
+                 ["--run", str(TOOLS / "Export.lean"), *sys.argv[1:]], writable=home / "exports",
+                 serve=sys.argv[1] == "--serve")
         sys.exit(0)
-    archive, module, declaration, reference = sys.argv[1:]
+    prepared = sys.argv[1] == "--prepare"
+    reference = sys.argv[-1]
     receipt = {"version": 1, "session_id": os.environ["RIFT_SESSION_ID"],
                "original_mps_hash": os.environ["RIFT_MODEL_ID"],
-               "revision": int(os.environ["RIFT_BINDING_REVISION"]),
+               "revision": int(os.environ.get("RIFT_BINDING_REVISION", "0")),
                "snapshot": os.environ.get("RIFT_SOURCE_SNAPSHOT"),
                "toolchain": os.environ["RIFT_TOOLCHAIN"],
                "mathlib_revision": os.environ["RIFT_MATHLIB_REVISION"],
                "library_manifest_hash": os.environ["RIFT_LIBRARY_HASH"],
-               "validation_method": "exact-rational-v1",
-               "module": module, "declaration_name": declaration}
+               "validation_method": "exact-rational-v1"}
     try:
-        bind(Path(archive), module, declaration, Path(reference), receipt)
+        bind(Path(reference), receipt, None if prepared else sys.argv[1:-1])
         receipt["verdict"] = "passed"
         print(f"PASS: {receipt['columns']} columns, {receipt['rows']} rows")
     except Exception as error:

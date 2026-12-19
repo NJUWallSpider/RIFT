@@ -1,8 +1,9 @@
+mod compare;
 use super::{Environment, string};
 use crate::{
     config::SolveConfig,
     runtime::{
-        process::{capture, capture_with},
+        process::{ManagedProcess, capture},
         resources::{Resources, Role},
     },
     session::{self, SessionPaths},
@@ -13,9 +14,13 @@ use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    process::Stdio,
     time::Duration,
 };
-use tokio::process::Command;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+};
 use tokio_util::sync::CancellationToken;
 
 const TOOLCHAIN: &str = include_str!("../../../../../lean/lean-toolchain");
@@ -213,6 +218,23 @@ async fn stage_modules(
             fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o444))?;
         }
     }
+    // Never link native code from a submission or from a different library
+    // build. The hard link pins this session's executable across reinstalls.
+    let exporter = project.join(".lake/build/bin/rift-export");
+    if reuse
+        && project.join(".rift-native").is_file()
+        && fs::read_to_string(project.join("Export.lean"))
+            .is_ok_and(|s| s == include_str!("../../../../../lean/Export.lean"))
+        && exporter.symlink_metadata().is_ok_and(|m| m.is_file())
+    {
+        // Cross-device installations retain the interpreter fallback.
+        let _ = fs::hard_link(
+            exporter,
+            root.parent()
+                .context("missing tool root")?
+                .join("rift-export"),
+        );
+    }
     Ok(imports)
 }
 
@@ -306,15 +328,13 @@ impl Environment {
         .map(Some)
     }
 
-    pub(crate) async fn check_binding(
+    pub(crate) async fn prepare_binding(
         &self,
         paths: &SessionPaths,
         session_id: SessionId,
-        binding: &ModelBinding,
-        archive: &Path,
         stop: &CancellationToken,
         resources: &Resources,
-    ) -> Result<String> {
+    ) -> Result<BindingWorker> {
         let prefix = self
             .environment
             .get("RIFT_LEAN_PREFIX")
@@ -333,8 +353,9 @@ impl Environment {
             })
             .await??;
         }
-        let dir = paths.bindings.join(binding.revision.to_string());
-        fs::create_dir(&dir)?;
+        let dir = tempfile::Builder::new()
+            .prefix(".binding-")
+            .tempdir_in(&paths.bindings)?;
         let manifest: serde_json::Value = serde_json::from_str(LAKE_MANIFEST)?;
         let mathlib = manifest["packages"]
             .as_array()
@@ -345,35 +366,89 @@ impl Environment {
             .context("Mathlib revision")?;
         let mut command = Command::new(&self.base_python);
         command
-            .current_dir(&dir)
+            .current_dir(dir.path())
             .env_clear()
             .env("RIFT_LEAN_PREFIX", prefix)
             .env("LEAN_PATH", &self.environment["LEAN_PATH"])
             .env("LEAN_NUM_THREADS", &self.environment["LEAN_NUM_THREADS"])
             .env("RIFT_SESSION_ID", session_id.to_string())
             .env("RIFT_MODEL_ID", &self.environment["RIFT_MODEL_ID"])
-            .env("RIFT_BINDING_REVISION", binding.revision.to_string())
-            .env("RIFT_SOURCE_SNAPSHOT", binding.snapshot.to_string())
             .env("RIFT_TOOLCHAIN", TOOLCHAIN.trim())
             .env("RIFT_LIBRARY_HASH", library_hash())
             .env("RIFT_MATHLIB_REVISION", mathlib)
             .arg("-I")
             .arg(self.tools_root.join("bind.py"))
-            .arg(archive)
-            .arg(&binding.module)
-            .arg(&binding.declaration)
-            .arg(original);
-        let (status, out, err) = capture_with(command, Duration::from_secs(420), |cmd| {
-            resources.spawn(cmd, Role::Adaptive)
+            .arg("--prepare")
+            .arg(&original)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(dir.path().join("host.log"))?);
+        Ok(BindingWorker {
+            process: resources.spawn(command, Role::Adaptive)?,
+            dir,
+            original,
         })
-        .await?;
-        ensure!(
-            status.success() && out.starts_with("PASS:"),
-            "{} {}",
-            out.trim(),
-            err.trim()
+    }
+}
+
+/// Single submission only. Dropping an idle worker also kills its sandboxed
+/// children and removes the unpublished directory.
+pub(crate) struct BindingWorker {
+    process: ManagedProcess,
+    dir: tempfile::TempDir,
+    original: PathBuf,
+}
+
+impl BindingWorker {
+    pub(crate) async fn check(mut self, binding: &ModelBinding, archive: &Path) -> Result<String> {
+        let revision = self.original.with_file_name(binding.revision.to_string());
+        let result = tokio::time::timeout(Duration::from_secs(420), self.run(binding, archive))
+            .await
+            .context("binding timed out")?;
+        ensure!(!revision.exists(), "binding revision already exists");
+        fs::rename(self.dir.path(), revision)?;
+        result
+    }
+
+    async fn run(&mut self, binding: &ModelBinding, archive: &Path) -> Result<String> {
+        let child = &mut self.process.child;
+        let mut input = child.stdin.take().context("binding stdin")?;
+        let mut lines = BufReader::new(child.stdout.take().context("binding stdout")?).lines();
+        let request = (
+            archive,
+            &binding.module,
+            &binding.declaration,
+            binding.revision,
+            binding.snapshot.to_string(),
         );
-        Ok(out.trim().into())
+        let mut message = serde_json::to_vec(&request)?;
+        message.push(b'\n');
+        input.write_all(&message).await?;
+        let mut line = lines.next_line().await?.context("binding worker exited")?;
+        if line == "COMPARE" {
+            let original = self.original.clone();
+            let expanded = self.dir.path().join("expanded.jsonl");
+            let reply = tokio::task::spawn_blocking(move || {
+                let mut bytes = serde_json::to_vec(&compare::match_files(&original, &expanded))?;
+                bytes.push(b'\n');
+                Ok::<_, serde_json::Error>(bytes)
+            })
+            .await??;
+            input.write_all(&reply).await?;
+            line = lines
+                .next_line()
+                .await?
+                .context("missing binding verdict")?;
+        }
+        drop(input);
+        let mut detail = line;
+        while let Some(next) = lines.next_line().await? {
+            detail.push('\n');
+            detail.push_str(&next);
+        }
+        let status = self.process.wait().await?;
+        ensure!(status.success() && detail.starts_with("PASS:"), "{detail}");
+        Ok(detail)
     }
 }
 

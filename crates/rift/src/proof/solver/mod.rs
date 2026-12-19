@@ -179,6 +179,7 @@ impl Record {
 }
 
 pub(crate) struct Service {
+    exporter: Mutex<Option<register::Exporter>>,
     session: SessionId,
     python: PathBuf,
     root: PathBuf,
@@ -198,6 +199,7 @@ impl Service {
         library_hash: String,
     ) -> Self {
         Self {
+            exporter: Mutex::default(),
             session,
             python,
             root,

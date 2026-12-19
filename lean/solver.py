@@ -44,17 +44,32 @@ def number(x):
 @lru_cache(maxsize=65536)
 def rational(s):
     require(isinstance(s, str), "expected a rational string")
+    # The wire encoder sends normalized numerator/denominator pairs. Avoid
+    # Fraction's general decimal parser for the common exact representation.
+    num, slash, den = s.partition("/")
+    if slash and den.isdecimal() and num.removeprefix("-").isdecimal():
+        return Fraction(int(num), int(den))
     return Fraction(s)
 
 
+@lru_cache(maxsize=65536)
 def floating(s):
-    q = rational(s)
-    x = float(q)
+    # CPython performs correctly rounded integer division directly. The
+    # canonical wire has already reduced these fractions in Lean.
+    require(isinstance(s, str), "expected a rational string")
+    num, slash, den = s.partition("/")
+    if slash and den.isdecimal() and num.removeprefix("-").isdecimal():
+        q = int(num)
+        x = q / int(den)
+    else:
+        q = rational(s)
+        x = float(q)
     require(math.isfinite(x), "non-finite coefficient")
     require(x or not q, f"binary64 underflow for {s}")
     return x
 
 
+@lru_cache(maxsize=65536)
 def integer(s):
     q = rational(s)
     require(q.denominator == 1 and -(2**63) <= q.numerator < 2**63,
@@ -216,7 +231,8 @@ def highs(stream, cfg, folder):
 
     def finite_bound(value, name):
         x = floating(value)
-        require(abs(x) < infinite_bound, f"HiGHS would treat a finite bound on {name} as infinite")
+        if abs(x) >= infinite_bound:
+            raise ValueError(f"HiGHS would treat a finite bound on {name} as infinite")
         return x
 
     lp = hs.HighsLp()
@@ -229,11 +245,13 @@ def highs(stream, cfg, folder):
     for i, q in costs:
         require(0 <= i < n, "bad objective column")
         objective[i] = floating(q)
-        require(abs(objective[i]) < infinite_cost, f"HiGHS infinite cost for {columns[i][0]}")
+        if abs(objective[i]) >= infinite_cost:
+            raise ValueError(f"HiGHS infinite cost for {columns[i][0]}")
     lp.col_cost_ = objective
     lower, upper, types = [], [], []
     for name, kind, lo, hi in columns:
-        require(kind in ("int", "real"), f"unsupported HiGHS domain for {name}")
+        if kind not in ("int", "real"):
+            raise ValueError(f"unsupported HiGHS domain for {name}")
         types.append(hs.HighsVarType.kInteger if kind == "int" else hs.HighsVarType.kContinuous)
         lower.append(-hs.kHighsInf if lo is None else finite_bound(lo, name))
         upper.append(hs.kHighsInf if hi is None else finite_bound(hi, name))
@@ -244,13 +262,15 @@ def highs(stream, cfg, folder):
     names, lhs, rhs, starts, indices, values = [], [], [], [0], [], []
     for _ in range(m):
         name, relation, b, terms = record(stream, "r")
-        require(relation in ("E", "G", "L"), f"invalid relation in {name}")
+        if relation not in ("E", "G", "L"):
+            raise ValueError(f"invalid relation in {name}")
         names.append(name)
         bound = finite_bound(b, name)
         lhs.append(-hs.kHighsInf if relation == "L" else bound)
         rhs.append(hs.kHighsInf if relation == "G" else bound)
         for i, k in terms:
-            require(0 <= i < n, f"bad column in {name}")
+            if not 0 <= i < n:
+                raise ValueError(f"bad column in {name}")
             indices.append(i)
             values.append(floating(k))
         starts.append(len(indices))

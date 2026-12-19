@@ -51,6 +51,9 @@ def configure(project):
                   RIFT_MODEL_BACKENDS="highs,cpSat", RIFT_SOLVER_THREADS="2")
     config.pop("RIFT_SOLVER_ARTIFACTS", None)
     config.pop("RIFT_SOLVER_SERVICE", None)
+    native = project / ".lake/build/bin/rift-export"
+    if (project / ".rift-native").is_file() and native.is_file():
+        config["RIFT_EXPORT_BIN"] = str(native)
     return config, Path(prefix) / "bin/lean"
 
 
@@ -188,15 +191,24 @@ def check_comparator(work, exact):
 
 
 def check_bindings(work, env, exact):
-    def submit(tag, files, module, decl, model="demand", error=None):
+    def submit(tag, files, module, decl, model="demand", error=None, *, prepared=False):
         folder = work / tag
         folder.mkdir()
         archive = folder / "archive.jsonl"
         archive.write_text("".join(json.dumps(item) + "\n" for item in sorted(files.items())))
         settings = {**env, "RIFT_SESSION_ID": "test-session",
                     "RIFT_MODEL_ID": bind.digest(EXAMPLES / f"{model}.mps")}
-        run([sys.executable, "-I", LIBRARY / "bind.py", archive, module, decl, exact[model]],
-            folder, settings, success=error is None)
+        cmd = [sys.executable, "-I", LIBRARY / "bind.py"]
+        if prepared:
+            request = [str(archive), module, decl, 1, "snapshot"]
+            proc = subprocess.run([*cmd, "--prepare", exact[model]], cwd=folder, env=settings,
+                                  input=json.dumps(request) + "\nnull\n", text=True,
+                                  capture_output=True, timeout=420)
+            assert (proc.returncode == 0) == (error is None), (proc.stdout, proc.stderr)
+            if not error:
+                assert proc.stdout.startswith("COMPARE\nPASS:"), proc.stdout
+        else:
+            run([*cmd, archive, module, decl, exact[model]], folder, settings, success=error is None)
         receipt = json.loads((folder / "receipt.json").read_text())
         assert receipt["revision"] == 1 and receipt["toolchain"] == env["RIFT_TOOLCHAIN"]
         assert receipt["model_snapshot_hash"] == bind.digest(archive)
@@ -215,7 +227,10 @@ def check_bindings(work, env, exact):
     first = (HERE / "First.lean").read_text()
     ranged = (API / "Ranged.lean").read_text()
     api = {"BaseModel": (API / "BaseModel.lean").read_text()}
-    submit("ApiBinding", api, "BaseModel", "baseModel")
+    api_receipt = submit("ApiBinding", api, "BaseModel", "baseModel")
+    linked = {**api, "Linked": "import BaseModel\ndef instanceModel := baseModel\n"}
+    linked_receipt = submit("PreparedLinked", linked, "Linked", "instanceModel", prepared=True)
+    assert linked_receipt["expanded_exact_hash"] == api_receipt["expanded_exact_hash"]
     submit("ApiBuilder", api, "BaseModel", "build", error="expected a closed")
     accepted = submit("Demand", {"Demand": demand}, "Demand", "Demand.base")
     # Sparse index membership uses a native proof of Nodup, as in binpack.
@@ -233,9 +248,15 @@ def candidate := (fun (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x)
 """
     checked = submit("NativeChecks", {"Demand": checks}, "Demand", "candidate")
     assert checked["expanded_exact_hash"] == accepted["expanded_exact_hash"]
-    submit("First", {"Demand": demand, "First": first}, "First", "First.base", "first")
+    pair = {"Demand": demand, "First": first}
+    ordinary = submit("First", pair, "First", "First.base", "first")
+    prepared = submit("Prepared", pair, "First", "First.base", "first", prepared=True)
+    for key in ("dependencies", "model_decl_identity", "expanded_exact_hash", "variable_map"):
+        assert ordinary[key] == prepared[key], key
     submit("Ranged", {"Ranged": ranged}, "Ranged", "Ranged.base", "ranged")
     submit("Cross", {"Demand": demand}, "Demand", "Demand.base", "first", "column X domain")
+    submit("PreparedCross", {"Demand": demand}, "Demand", "Demand.base", "first",
+           "column X domain", prepared=True)
     # No user-defined entry point or initialization should run in the export process.
     extra = demand + '\ninitialize IO.println "unexpected initializer"\n' \
         'def main : IO Unit := IO.println "unexpected main"\n'
@@ -262,6 +283,48 @@ def candidate := (fun (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x)
            "def candidate := Demand.base", "Lean exited")
     submit("Shadow", {"RIFT.Wire": demand}, "RIFT.Wire", "Demand.base", error="cannot shadow")
     submit("Traversal", {"../path": demand}, "Demand", "Demand.base", error="invalid Lean name")
+
+
+def check_export_worker(work, env, lean):
+    """A changed column can share the body. Changed rows and objectives cannot."""
+    folder = work / "batch"
+    folder.mkdir()
+    (folder / "exports").mkdir()
+    (folder / "Batch.lean").write_text("""import RIFT
+open RIFT
+def batch (cap rhs price : Nat) : Model (Fin 2) where
+  index := .fin 2
+  column i := ⟨if cap = 0 then "x" else s!"x{i.val}", .integer (.finite 0) (.finite cap)⟩
+  objective := ⟨.min, (price : Rat) * Affine.var 0⟩
+  groups := #[Family.on (.fin 1) fun _ => ⟨"row", .ge (.var 1) (.const rhs)⟩]
+def main : IO Unit := do
+  for (c,r,p) in [(1,2,3), (4,2,3), (4,5,3), (4,5,6)] do
+    Wire.exportModel (batch c r p)
+""")
+    run([lean, "-o", "Batch.olean", "Batch.lean"], folder, env)
+    expected = run([lean, "--run", "Batch.lean"], folder, env).splitlines(keepends=True)
+    assert len(expected) == 20
+    (folder / ".native").write_text("[]")
+    cmd = [sys.executable, "-I", "-B", LIBRARY / "bind.py", "--serve", "Batch"]
+    with subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as worker:
+        def submit(args):
+            expr = {"const": {"name": "batch", "levels": []}}
+            for n in args:
+                expr = {"app": {"fn": expr, "arg": {"nat": {"value": n}}}}
+            (folder / ".model-0").write_text(json.dumps(expr))
+            print("highs", file=worker.stdin, flush=True)
+            return worker.stdout.readline().strip()
+
+        for i, args in enumerate([(1, 2, 3), (4, 2, 3), (4, 5, 3), (4, 5, 6)]):
+            response = submit(args)
+            assert response == ("reused" if i == 1 else "ok"), response
+            assert (folder / "exports/model.jsonl").read_text() == "".join(expected[5*i:5*i+5])
+        # Even a cache hit must validate all newly constructed columns.
+        assert "duplicateName" in submit((0, 5, 6))
+        worker.stdin.close()
+        assert worker.wait(timeout=60) == 0
+    print("Checked worker output, shared linear rows and cache invalidation.", flush=True)
 
 
 def check_lp_dual():
@@ -305,6 +368,7 @@ def main():
         check_replay(work, env, lean, run)
         check_solutions(work, env, lean, checker)
         if not args.no_bind:
+            check_export_worker(work, env, lean)
             check_bindings(work, env, exact)
 
 

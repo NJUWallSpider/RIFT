@@ -45,6 +45,8 @@ The cache lives under `dependencies/` in the RIFT data directory. Cache paths in
 
 With Git and elan on `PATH`, run `./lean/setup.sh` once from the extracted directory or source checkout. This prepares Lean 4.36.0 and a pinned Mathlib with its cached compiled modules. Allow several GB of disk space. Adaptive and the host binding process share the pinned library. The project lives in `lean/4.36.0` under the RIFT data directory.
 
+Setup also builds the native `rift-export` executable. Rerun `./lean/setup.sh` after updating the RIFT Lean library or exporter to refresh it. If a matching native build is unavailable, RIFT uses the pinned Lean interpreter. The agent uses the same commands in either case.
+
 On Linux the isolated binding process requires `/usr/bin/bwrap` from the `bubblewrap` package and permission to create a user namespace. On macOS it uses `/usr/bin/sandbox-exec`. If the platform cannot isolate the submitted Lean code, binding reports a failure. [Run the modeling tests](modeling.md#run-the-integration-tests)
 
 To reuse a matching installation, set `RIFT_LEAN_PREFIX` to the toolchain directory containing `bin/lean` and `RIFT_MATHLIB_PACKAGES` to the Lake project's `.lake/packages` directory.
