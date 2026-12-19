@@ -664,14 +664,16 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
     let fixture = Fixture::new();
     fs::write(
         fixture.temp.path().join("config.toml"),
-        "[observer]\nstart_delay_seconds=0\n",
+        "[observer]\nstart_delay_seconds=0\nmin_interval_seconds=1\n",
     )
     .unwrap();
     let output = fixture
         .rift()
         .arg("solve")
         .arg(&fixture.model)
-        .args(["--no-tui", "--format", "jsonl", "--time-limit", "1.5"])
+        // Startup may fail before the worker publishes its bound. Allow the next
+        // progress summary to include it in either startup order.
+        .args(["--no-tui", "--format", "jsonl", "--time-limit", "4"])
         .env("RIFT_TEST_SCENARIO", "bound_hold")
         .env("RIFT_TEST_CODEX_SCENARIO", "observer_error")
         .output()
@@ -687,17 +689,15 @@ fn observer_failure_uses_deterministic_reports_and_preserves_solver_progress() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert!(
-        events
-            .iter()
-            .any(|event| event["type"] == "observer_report"
-                && event["source"] == "controller_summary")
+        events.iter().any(|e| {
+            e["type"] == "observer_report"
+                && e["source"] == "controller_summary"
+                && e["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Effective dual 4") || t.contains("对偶界 4"))
+        }),
+        "{events:#?}"
     );
-    assert!(events.iter().any(|e| {
-        e["type"] == "observer_report"
-            && e["text"]
-                .as_str()
-                .is_some_and(|t| t.contains("Effective dual 4") || t.contains("对偶界 4"))
-    }));
     assert_eq!(events.last().unwrap()["result"]["dual_bound"], 4.0);
     assert_eq!(events.last().unwrap()["status"], "time_limit");
 }
