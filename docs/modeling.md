@@ -6,7 +6,7 @@ RIFT 0.5 uses ordinary Lean 4.36.0 functions and Mathlib. An executable `Model V
 
 Adaptive can use any authorized solver interface directly for exploration, finding solutions and testing ideas. Report a better candidate immediately. An independent Lean proof needs no solver call. When a Lean proof takes a HiGHS or CP-SAT result as a premise, build the model that produced that result in Lean and run the corresponding adapter. Use that actual result directly as a theorem hypothesis. For a different model, prove how the result transfers to the original.
 
-The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. The solver script runs only when requested.
+The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. [Transfer.lean](../lean/agent/Transfer.lean) shows how to transfer a lower bound from a relaxation with a cheaper objective. Compiling the examples alone never starts a solver.
 
 ## Build a model
 

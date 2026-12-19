@@ -402,6 +402,11 @@ fn serve(
                     let context_md = std::fs::read_to_string(&context_path)
                         .with_context(|| format!("read {}", context_path.display()))?;
                     let context = extract_fenced_json(&context_md)?;
+                    ensure!(
+                        context["time_limit_ms"].as_u64().is_some_and(|ms| ms > 0)
+                            && context_md.contains("$RIFT_SOLVER_THREADS"),
+                        "missing solve budget in Adaptive context"
+                    );
                     for forbidden in [
                         "schema_version",
                         "cpu_threads",

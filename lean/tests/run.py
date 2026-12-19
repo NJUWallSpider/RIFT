@@ -66,17 +66,25 @@ def compile_examples(work, env, lean):
 def check_quickstart(work, env, lean):
     folder = work / "quickstart"
     folder.mkdir()
-    for name in ("BaseModel.lean", "Proof.lean", "Solve.lean"):
+    for name in ("BaseModel.lean", "Proof.lean", "Solve.lean", "Transfer.lean"):
         (folder / name).write_bytes((API / name).read_bytes())
     run([lean, "-o", "BaseModel.olean", "BaseModel.lean"], folder, env)
     proof = run([lean, "Proof.lean"], folder, env)
     assert "sorryAx" not in proof and "fromSolver (h : IsLowerBound baseModel.denote 3)" in proof
+    transfer = run([lean, "Transfer.lean"], folder, env)
+    assert "sorryAx" not in transfer and "originalBound (h : IsLowerBound relaxed.denote 3)" in transfer
     assert not (folder / ".rift-solves").exists()
+    hashes = {}
     for backend in ("highs", "cp-sat"):
         out = run([lean, "--run", "Solve.lean", backend], folder, env)
         receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
         assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
-    print("Checked Adaptive quickstart, independent proof and both solver premises.", flush=True)
+        hashes[backend] = receipt["modelHash"]
+    out = run([lean, "--run", "Transfer.lean"], folder, env)
+    receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
+    assert receipt["solver"] == "cpSat" and receipt["modelHash"] != hashes["cp-sat"]
+    assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
+    print("Checked Adaptive quickstart, direct proof, both solvers and bound transfer.", flush=True)
 
 
 def check_solutions(work, env, lean, checker):

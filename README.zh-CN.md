@@ -2,7 +2,9 @@
 
 **在求解过程中设计算法的混合整数规划工具**
 
-RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。Adaptive 可直接使用授权工具求解，用 Lean 绑定原始 MPS 并证明全局界、不可行或无界。只有在证明中使用 HiGHS 或 CP-SAT 结果作为前提时，才需要在 Lean 中建立相应模型并调用求解器。[Agent API 速查与示例](lean/agent/README.md)宿主负责精确比较模型数据。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
+RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。Adaptive 可直接使用授权工具求解，用 Lean 绑定原始 MPS 并证明全局界、不可行或无界。只有在证明中使用 HiGHS 或 CP-SAT 结果作为前提时，才需要在 Lean 中建立相应模型并调用求解器。宿主负责精确比较模型数据。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
+
+参阅 [Agent API 速查与示例](lean/agent/README.md)，了解如何独立证明、使用求解器前提，或将松弛模型的界传回原问题。
 
 HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且刷新全局最好目标值的 Adaptive 解注入正在运行的 Baseline，供其剪枝。单次关闭用 `--no-inject-solutions`，长期关闭可在配置文件的 `[solver]` 下设置 `inject_solutions = false`。
 

@@ -38,6 +38,10 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
         include_str!("../../../../../lean/agent/Solve.lean"),
     ),
     (
+        "Transfer.lean",
+        include_str!("../../../../../lean/agent/Transfer.lean"),
+    ),
+    (
         "Ranged.lean",
         include_str!("../../../../../lean/agent/Ranged.lean"),
     ),

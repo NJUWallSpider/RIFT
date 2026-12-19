@@ -401,6 +401,7 @@ impl Adaptive {
             "python_environment": self.environment.python_context(path),
             "readable_roots": [path(&self.paths.input), path(&self.environment.tools_root)],
             "network_policy": self.config.settings.adaptive.network,
+            "time_limit_ms": self.config.budget.time_limit.as_millis(),
             "relative_gap": self.config.gap_limit,
         });
         let context_path = self.paths.input.join("context.md");

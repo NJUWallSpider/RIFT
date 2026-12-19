@@ -169,19 +169,20 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                 environment.probe_command_until(&client, Path::new("/bin/sh"), &["-ec", r#"
                     test -s "$RIFT_API/README.md"
                     python -c 'import highspy, os; h = highspy.Highs(); h.silent(); assert h.readModel(os.environ["RIFT_SOURCE"]) == highspy.HighsStatus.kOk; h.run(); assert h.getObjectiveValue() == 0'
-                    for name in BaseModel Proof Solve; do cat "$RIFT_API/$name.lean" > "$name.lean"; done
+                    for name in BaseModel Proof Solve Transfer; do cat "$RIFT_API/$name.lean" > "$name.lean"; done
                     test -w BaseModel.lean
                     lean -o BaseModel.olean BaseModel.lean
                     lean Proof.lean
                     test ! -e .rift-solves
                     lean --run Solve.lean highs
                     lean --run Solve.lean cp-sat
+                    lean --run Transfer.lean
                     rift model bind --module BaseModel --decl baseModel
                 "#], true, 180_000).await?;
                 let binding = tokio::time::timeout(Duration::from_secs(3), bindings.recv())
                     .await?.context("model submission did not reach the host")?;
                 anyhow::ensure!(binding.module == "BaseModel" && binding.declaration == "baseModel");
-                anyhow::ensure!(std::fs::read_dir(paths.workspace.join(".rift-solves"))?.count() == 2);
+                anyhow::ensure!(std::fs::read_dir(paths.workspace.join(".rift-solves"))?.count() == 3);
                 for path in [environment.tools_root.join("solver.py"), environment.tools_root.join("lean/RIFT.olean"), environment.tools_root.join("api/README.md")] {
                     environment.probe(&client, &["sandbox-probe", "write", path.to_str().unwrap()], false).await?;
                 }
