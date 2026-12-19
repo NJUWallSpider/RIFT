@@ -227,6 +227,12 @@ def candidate : Model (Fin 2) := { Demand.base with
 """
     native = submit("NativeIndex", {"Demand": demand, "Sparse": sparse}, "Sparse", "candidate")
     assert native["expanded_exact_hash"] == accepted["expanded_exact_hash"]
+    checks = "import Std.Tactic.BVDecide\n" + demand + """
+def candidate := (fun (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x)
+    (_ : 1 + 2 = (3 : Nat)) => Demand.base) (by intro x y; bv_decide) (by decide +native)
+"""
+    checked = submit("NativeChecks", {"Demand": checks}, "Demand", "candidate")
+    assert checked["expanded_exact_hash"] == accepted["expanded_exact_hash"]
     submit("First", {"Demand": demand, "First": first}, "First", "First.base", "first")
     submit("Ranged", {"Ranged": ranged}, "Ranged", "Ranged.base", "ranged")
     submit("Cross", {"Demand": demand}, "Demand", "Demand.base", "first", "column X domain")

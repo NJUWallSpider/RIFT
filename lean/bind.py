@@ -210,6 +210,9 @@ def run_lean(prefix, roots, source, artifacts, args, *, writable=None, output=No
     cmd += [str(prefix / "bin/lean"), "-s", "131072", "-M", "4096", "-j", threads, *args]
     env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
            "PATH": str(prefix / "bin"), "LANG": "en_US.UTF-8", "LEAN_NUM_THREADS": threads}
+    # Keep Lean's temporary files (including bv_decide certificates) inside the sandbox.
+    if writable:
+        env["TMPDIR"] = str(writable)
     with (Path.cwd() / "compile.log").open("ab") as log:
         start = log.tell()
         result = subprocess.run(cmd, cwd=source, env=env, preexec_fn=limit,
