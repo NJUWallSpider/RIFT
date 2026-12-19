@@ -272,6 +272,9 @@ fn serve(
                     environment["RIFT_AGENT"].as_str() == Some("adaptive")
                         && prompt.contains("rift proof finish ./olean")
                         && prompt.contains("RIFT.Goal")
+                        && ["native_decide", "decide +native", "bv_decide"]
+                            .iter()
+                            .all(|s| prompt.contains(s))
                         && ["sorry", "admit", "sorryAx", "自设公理"]
                             .iter()
                             .all(|s| prompt.contains(s)
@@ -508,7 +511,23 @@ fn serve(
                 let proof = &feedback["snapshot"]["proof"];
                 send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
                 let body = match feedback["kind"].as_str() {
-                    Some("proof_goal") => "by sorry",
+                    Some("proof_goal") => {
+                        let api = Path::new(environment["RIFT_API"].as_str().context("RIFT_API")?);
+                        let src = api.join(format!("../lean/RIFTGoal/G{}.lean", proof["goal_id"]));
+                        ensure!(std::fs::read_to_string(&src)?.contains("def RIFT.Goal"));
+                        ensure!(src.metadata()?.permissions().readonly());
+                        wait_for_state(&environment, Duration::from_secs(120), |s| {
+                            s["proof"]["goal_id"] == proof["goal_id"]
+                                && s["proof"]["status"] == "awaiting_proof"
+                        })?;
+                        ensure!(
+                            src.with_extension("olean")
+                                .metadata()?
+                                .permissions()
+                                .readonly()
+                        );
+                        "by sorry"
+                    }
                     Some("proof_rejected") => {
                         ensure!(
                             proof["last_error"].as_str().is_some_and(|e| e
@@ -516,7 +535,12 @@ fn serve(
                                 && e.contains("sorryAx")),
                             "wrong diagnostic {proof}"
                         );
-                        "by intro x hx; exact le_trans (by norm_num) (direct x hx)"
+                        "by
+  have bits : ∀ x y : BitVec 8, x &&& (x ||| y) = x := by intro x y; bv_decide
+  have n : 1 + 2 = (3 : Nat) := by decide +native
+  intro x hx
+  exact (fun (_ : 1 + 2 = (3 : Nat)) (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x) =>
+    le_trans (by norm_num) (direct x hx)) n bits"
                     }
                     _ => bail!("unexpected Replay feedback {feedback}"),
                 };
@@ -524,7 +548,7 @@ fn serve(
                 std::fs::write(
                     "Final.lean",
                     format!(
-                        "import Proof\nimport {module}\ntheorem solution : RIFT.Goal baseModel.denote := {body}\n"
+                        "import Proof\nimport {module}\nimport Std.Tactic.BVDecide\ntheorem solution : RIFT.Goal baseModel.denote := {body}\n"
                     ),
                 )?;
                 compile(&environment, "Final")?;

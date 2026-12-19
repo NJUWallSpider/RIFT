@@ -98,7 +98,7 @@ Every `Problem` is minimization-oriented. An upper bound `U` for a maximization 
 
 A [`Relaxation P Q`](../lean/RIFT/Relation.lean) maps feasible points of `P` to feasible points of `Q` without increasing the objective. Given `h : Relaxation P Q`, use `h.transferLowerBound hb` or `h.transferInfeasible hi` to carry a lower bound or infeasibility from `Q` back to `P`. For the reverse direction, establish `Relaxation Q P`. [Proofs.lean](../lean/tests/Proofs.lean) shows both kinds of conclusions. You can also prove the connection directly.
 
-Report candidates with `rift report solution candidate.sol`. Use `rift report bound --value VALUE`, `rift report infeasible` or `rift report unbounded` for mathematical claims. Retract a mistake with `rift report retract <claim_id>`. A report can trigger a new proof goal. Check `proof.module` in `rift status --json`.
+Report candidates with `rift report solution candidate.sol`. Use `rift report bound --value VALUE`, `rift report infeasible` or `rift report unbounded` for mathematical claims. Retract a mistake with `rift report retract <claim_id>`. A report can trigger a new proof goal. Read the source as soon as you receive the goal. RIFT compiles it in the background. Once `proof.status` in `rift status --json` reaches `awaiting_proof`, import `proof.module`.
 
 For the demand example with zero relative tolerance, a checked objective of 3 and a matching bound, the following `Final.lean` uses [Proof.lean](../lean/agent/Proof.lean). Replace `RIFTGoal.G3` with the current module.
 
@@ -116,7 +116,7 @@ for m in BaseModel Proof Final; do lean -o "olean/$m.olean" "$m.lean" || exit 1;
 rift proof finish ./olean
 ```
 
-Submit the complete custom module tree, including any `.olean.private` and `.olean.server` files. Keep trusted libraries and generated goals outside it. The final theorem and all its dependencies must be free of `sorry`, `admit`, `sorryAx` and unauthorized axioms. Check `proof.status` and `proof.last_error` for the Replay verdict. Correct rejected submissions and recompile before retrying. Read [result semantics](result-semantics.md) for the scope of verification.
+Submit the complete custom module tree, including any `.olean.private` and `.olean.server` files. Keep trusted libraries and generated goals outside it. The final theorem and all its dependencies must be free of `sorry`, `admit`, `sorryAx` and unauthorized axioms. You may use `native_decide`, `decide +native` and `bv_decide` (import `Std.Tactic.BVDecide`). Replay records and trusts their native checks without rerunning them. Check `proof.status` and `proof.last_error` for the Replay verdict. Correct rejected submissions and recompile before retrying. Read [result semantics](result-semantics.md) for the scope of verification.
 
 ## Run the integration tests
 

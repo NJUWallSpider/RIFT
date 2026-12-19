@@ -52,7 +52,7 @@ The Controller tracks bounds and claims, revokes contradictory Adaptive reports 
 
 ## Independent Lean Replay
 
-The Controller generates a read-only `RIFTGoal.Gn` module for each distinct active goal. The same compiled artifact is visible to the agent and the host checker. A change of target or a withdrawal invalidates earlier submissions. `rift proof finish ./olean` freezes the agent’s compiled modules under `artifacts/proofs/<hash>.bin`. The response confirms receipt. The controller continues to process candidates, reports, cancellation and deadlines.
+The Controller generates a read-only `RIFTGoal.Gn` module for each distinct active goal. The agent receives one notification as soon as the `.lean` source is available. Compilation runs in parallel with kernel preload. On success, RIFT atomically publishes the read-only `.olean` for both the agent and the host, then changes `preparing` to `awaiting_proof` without another notification. Compilation failures trigger feedback. A change of target or a withdrawal invalidates earlier submissions. `rift proof finish ./olean` freezes the agent’s compiled modules under `artifacts/proofs/<hash>.bin`. The response confirms receipt. The controller continues to process candidates, reports, cancellation and deadlines.
 
 A resident Lean process preloads trusted RIFT and Mathlib dependencies. Its import path excludes the agent workspace. For each attempt it adds the current host goal to a clean trusted environment, reads the submitted objects as data, rejects missing dependencies and duplicate declarations, and replays the custom mathematical declarations together through `Lean.Kernel.Environment.replay`. It checks the complete type of `theorem solution` against `RIFT.Goal baseModel.denote` by kernel definitional equality. It traverses the theorem’s dependencies to audit axioms. It never runs submitted tactics or replays solver calls.
 
@@ -60,7 +60,7 @@ The controller matches the goal ID, attempt and snapshot hash before using a ver
 
 ## Observer and terminal UI
 
-Observer uses its own read-only Codex session. It can inspect the Baseline log, Adaptive transcript and workspace, binding receipts and Controller events. It can report model or proof progress even with unchanged bounds. The TUI shows both lanes and the latest binding with or without Observer. The journal distinguishes `binding_updated`, `proof_goal_ready`, `proof_submitted` and `replay_completed`. Observer has no vote in any termination or trust decision. JSON and JSON Lines carry the same final provenance.
+Observer uses its own read-only Codex session. It can inspect the Baseline log, Adaptive transcript and workspace, binding receipts and Controller events. It can report model or proof progress even with unchanged bounds. The TUI shows both lanes and the latest binding with or without Observer. The journal distinguishes `binding_updated`, `proof_goal_published`, `proof_goal_ready`, `proof_submitted` and `replay_completed`. Observer has no vote in any termination or trust decision. JSON and JSON Lines carry the same final provenance.
 
 ## Repository map
 

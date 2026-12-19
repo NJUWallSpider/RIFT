@@ -8,7 +8,7 @@
 - `rift report infeasible` 报不可行
 - `rift report unbounded` 报无界
 
-用 `rift report retract <claim_id>` 撤回错误报告。RIFT 根据已核验解和界或定性结论自动派发目标，见 `rift status --json` 的 `proof`。可提前证明通用结论，收到目标后再写入口。假设 `proof.module` 为 `RIFTGoal.G3`，且 `Proof.lean` 中的 `direct` 恰好证明所需下界，则 `Final.lean` 可写成
+用 `rift report retract <claim_id>` 撤回错误报告。RIFT 根据已核验解和界或定性结论自动派发目标，见 `rift status --json` 的 `proof`。收到目标即可查看源码、写证明。RIFT 自动编译目标，`proof.status` 从 `preparing` 变为 `awaiting_proof` 后即可导入。假设 `proof.module` 为 `RIFTGoal.G3`，且 `Proof.lean` 中的 `direct` 恰好证明所需下界，则 `Final.lean` 可写成
 
 ```lean
 import Proof
@@ -16,7 +16,7 @@ import RIFTGoal.G3
 theorem solution : RIFT.Goal baseModel.denote := direct
 ```
 
-用实际模块名替换 `RIFTGoal.G3`。`unfold RIFT.Goal` 可查看目标。更强的界可用传递性放宽。最大化已转为最小化。`solution` 必须无前提。正式证明及其全部依赖禁用 `sorry`、`admit`、`sorryAx`、自设公理和任何绕过检查的手段。提交前用 `#print axioms solution` 自查。Replay 只验收提交的 Lean 模型，绑定和求解器回执均不提供证明前提。
+用实际模块名替换 `RIFTGoal.G3`，对应源码为 `$RIFT_API/../lean/RIFTGoal/G3.lean`。`unfold RIFT.Goal` 可查看目标。更强的界可用传递性放宽。最大化已转为最小化。`solution` 必须无前提。正式证明及其全部依赖禁用 `sorry`、`admit`、`sorryAx`、自设公理和任何绕过检查的手段。可选 `native_decide`、`decide +native` 或 `bv_decide`（`import Std.Tactic.BVDecide`）。Replay 信任并记录这些策略生成的计算公理，不重算。提交前用 `#print axioms solution` 自查。Replay 只验收提交的 Lean 模型，绑定和求解器回执均不提供证明前提。
 
 ```sh
 mkdir -p olean

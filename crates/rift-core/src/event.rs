@@ -69,9 +69,15 @@ pub enum BindingStatus {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SessionStarted,
+    ReplayPreloaded {
+        preload_ms: u64,
+    },
+    ProofGoalPublished {
+        goal_id: u64,
+        source_ms: u64,
+    },
     ProofGoalReady {
         goal_id: u64,
-        preload_ms: u64,
         goal_ms: u64,
     },
     ProofGoalFailed {

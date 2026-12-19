@@ -126,9 +126,12 @@ impl Run {
     fn submission(&mut self) -> Event {
         let goal_id = self.controller.snapshot().proof.id().unwrap();
         if self.controller.snapshot().proof.status == ProofStatus::Preparing {
+            self.event(Event::ProofGoalPublished {
+                goal_id,
+                source_ms: 1,
+            });
             self.event(Event::ProofGoalReady {
                 goal_id,
-                preload_ms: 7,
                 goal_ms: 2,
             });
         }
@@ -748,6 +751,88 @@ fn failed_replay_allows_retry_but_ignores_late_results() {
     run.event(success);
     run.finish(TerminationReason::Infeasible);
     assert_eq!(run.controller.snapshot().proof.attempts, 2);
+}
+
+#[test]
+fn publish_once_before_compilation_and_ignore_stale_objects() {
+    let mut run = Run::min();
+    let claim = run.claim(Lane::Adaptive, Claim::Infeasible);
+    let goal_id = run.controller.snapshot().proof.id().unwrap();
+    let published = Event::ProofGoalPublished {
+        goal_id,
+        source_ms: 1,
+    };
+    let ready = Event::ProofGoalReady {
+        goal_id,
+        goal_ms: 42,
+    };
+    let notified = |effects: &[Effect]| {
+        effects.iter().any(|e| {
+            matches!(e,
+        Effect::NotifyAdaptive { feedback } if feedback.kind == FeedbackKind::ProofGoal)
+        })
+    };
+    assert!(notified(&run.event(published.clone())));
+    assert!(!notified(&run.event(published.clone())));
+    run.event(Event::ProofSubmitted {
+        goal_id,
+        snapshot: artifact(),
+    });
+    assert!(!run.controller.snapshot().proof.accepts());
+    assert_eq!(run.controller.snapshot().proof.attempts, 0);
+    run.event(Event::ReplayPreloaded { preload_ms: 7 });
+    run.claim(Lane::Adaptive, Claim::Retract { claim_id: claim });
+    run.claim(Lane::Adaptive, Claim::Infeasible);
+    assert!(!notified(&run.event(published)));
+    assert!(!notified(&run.event(ready)));
+    let proof = &run.controller.snapshot().proof;
+    assert!(proof.source_ms.is_none() && proof.goal_ms.is_none());
+    assert_eq!(proof.preload_ms, Some(7));
+    let goal_id = proof.id().unwrap();
+    assert!(notified(&run.event(Event::ProofGoalPublished {
+        goal_id,
+        source_ms: 0
+    })));
+    let effects = run.event(Event::ProofGoalReady {
+        goal_id,
+        goal_ms: 13,
+    });
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::NotifyAdaptive { .. }))
+    );
+    assert!(run.controller.snapshot().proof.accepts());
+}
+
+#[test]
+fn failed_background_compilation_reports_error_and_blocks_submission() {
+    let mut run = Run::min();
+    run.claim(Lane::Adaptive, Claim::Infeasible);
+    let goal_id = run.controller.snapshot().proof.id().unwrap();
+    run.event(Event::ProofGoalPublished {
+        goal_id,
+        source_ms: 1,
+    });
+    let effects = run.event(Event::ProofGoalFailed {
+        goal_id,
+        error: "goal_error".into(),
+    });
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::NotifyAdaptive { feedback }
+        if feedback.kind == FeedbackKind::ProofRejected))
+    );
+    run.event(Event::ProofGoalReady {
+        goal_id,
+        goal_ms: 42,
+    });
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Rejected
+    );
+    assert!(!run.controller.snapshot().proof.accepts());
 }
 
 #[test]

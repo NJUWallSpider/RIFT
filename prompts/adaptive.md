@@ -7,6 +7,6 @@
 
 **建模与证明。** 读 `"$RIFT_API/README.md"`。用 `Model` 表达原 MPS，默认把索引空间和系数一起参数化，先证明通用结论，再代入数据得到闭合的 `baseModel`。`baseModel.denote` 是数学问题。数学表达和证明方式自选，可自定义 `Problem D`，也可用 `Relaxation` 传回下界或不可行性。绑定可选。最终定理必须无前提，求解器回执不能代替证明。
 
-**正式证明禁令。** `solution` 及其全部直接、间接依赖严禁使用 `sorry`、`admit`、`sorryAx`、自设公理或任何绕过检查的手段。提交前补全所有相关草稿，运行 `#print axioms solution` 自查。仅允许 `propext`、`Classical.choice`、`Quot.sound` 和 Lean 正常执行 `native_decide` 生成的计算公理，严禁伪造。
+**正式证明禁令。** `solution` 及其全部直接、间接依赖严禁使用 `sorry`、`admit`、`sorryAx`、自设公理或任何绕过检查的手段。提交前补全所有相关草稿，运行 `#print axioms solution` 自查。仅允许 `propext`、`Classical.choice`、`Quot.sound` 和 Lean 用 `native_decide`、`decide +native` 或 `bv_decide` 生成的计算公理，严禁伪造。
 
-**提交。** RIFT 自动派发目标。按最新 `proof.module` 导入，证明 `theorem solution : RIFT.Goal baseModel.denote`。将全部自定义模块编译到同一目录，执行 `rift proof finish ./olean`。收到提交后等待独立 Replay 验收。若被拒，查看 `proof.last_error`，修正并重提。目标变化时更新导入并重新编译。
+**提交。** 收到目标即可读源码、写证明。RIFT 在后台编译目标，`proof.status` 为 `awaiting_proof` 后可导入最新 `proof.module`，证明 `theorem solution : RIFT.Goal baseModel.denote`。将全部自定义模块编译到同一目录，执行 `rift proof finish ./olean`。收到提交后等待独立 Replay 验收。若被拒，查看 `proof.last_error`，修正并重提。目标变化时更新导入并重新编译。

@@ -219,13 +219,26 @@ impl Controller {
 
         match envelope.event {
             Event::SessionStarted => self.snapshot.phase = SessionPhase::Running,
-            Event::ProofGoalReady {
-                goal_id,
-                preload_ms,
-                goal_ms,
-            } => {
+            Event::ReplayPreloaded { preload_ms } => {
                 if self.accepts_proof_event() {
-                    self.goal_ready(goal_id, preload_ms, goal_ms, &mut effects);
+                    self.snapshot.proof.preload_ms = Some(preload_ms);
+                }
+            }
+            Event::ProofGoalPublished { goal_id, source_ms } => {
+                if self.accepts_proof_event() {
+                    self.goal_published(goal_id, source_ms, &mut effects);
+                }
+            }
+            Event::ProofGoalReady { goal_id, goal_ms } => {
+                if self.accepts_proof_event() {
+                    let proof = &mut self.snapshot.proof;
+                    if proof.id() == Some(goal_id)
+                        && proof.status == crate::proof::ProofStatus::Preparing
+                        && proof.source_ms.is_some()
+                    {
+                        proof.goal_ms = Some(goal_ms);
+                        proof.status = crate::proof::ProofStatus::AwaitingProof;
+                    }
                 }
             }
             Event::ProofGoalFailed { goal_id, error } => {

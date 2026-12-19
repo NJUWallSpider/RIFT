@@ -19,6 +19,7 @@ use rift_core::{
 use std::{
     ffi::OsString,
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -39,8 +40,6 @@ pub(crate) struct Replay {
     prefix: PathBuf,
     root: PathBuf,
     imports: OsString,
-    server: Option<Server>,
-    preload_ms: u64,
 }
 
 fn elapsed(start: Instant) -> u64 {
@@ -75,8 +74,6 @@ impl Replay {
             prefix: prefix.into(),
             root,
             imports,
-            server: None,
-            preload_ms: 0,
         })
     }
 
@@ -92,8 +89,7 @@ impl Replay {
         cmd
     }
 
-    async fn preload(&mut self, resources: &Resources) -> Result<()> {
-        let start = Instant::now();
+    async fn preload(&self, resources: &Resources) -> Result<Server> {
         let mut cmd = self.lean();
         cmd.arg("--run")
             .arg(self.root.join("Replay.lean"))
@@ -110,32 +106,50 @@ impl Replay {
         let mut line = String::new();
         tokio::time::timeout(Duration::from_secs(120), output.read_line(&mut line)).await??;
         ensure!(line.trim() == "ready", "Lean Replay startup failed: {line}");
-        self.server = Some(Server { process, output });
-        self.preload_ms = elapsed(start);
-        Ok(())
+        Ok(Server { process, output })
     }
 
-    async fn prepare_goal(&self, goal: &ProofGoal, resources: &Resources) -> Result<()> {
+    async fn prepare_goal(
+        &self,
+        goal: &ProofGoal,
+        resources: &Resources,
+        sink: &EventSink,
+    ) -> Result<()> {
+        let start = Instant::now();
         let dir = self.root.join("lean/RIFTGoal");
         fs::create_dir_all(&dir)?;
         let name = format!("G{}", goal.goal_id);
         let src = dir.join(format!("{name}.lean"));
-        let dest = dir.join(format!("{name}.olean"));
-        fs::write(&src, source(goal))?;
-        fs::set_permissions(&src, fs::Permissions::from_mode(0o444))?;
+        // Publish each file only after it is complete and read-only. Lean may
+        // leave a partial object on failure or when the goal is withdrawn.
+        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+        file.write_all(source(goal).as_bytes())?;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o444))?;
+        file.persist(&src)?;
+        sink.event(Event::ProofGoalPublished {
+            goal_id: goal.goal_id,
+            source_ms: elapsed(start),
+        })
+        .await?;
+
+        let staging = tempfile::tempdir_in(&dir)?;
+        let output = staging.path().join(format!("{name}.olean"));
         let mut cmd = self.lean();
-        cmd.arg("-o").arg(&dest).arg(&src);
+        cmd.arg("-o").arg(&output).arg(&src);
         let (status, out, err) = capture_with(cmd, Duration::from_secs(120), |cmd| {
             resources.spawn(cmd, Role::Adaptive)
         })
         .await?;
         ensure!(status.success(), "goal compilation: {out}{err}");
-        fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
+        fs::set_permissions(&output, fs::Permissions::from_mode(0o444))?;
+        fs::rename(output, src.with_extension("olean"))?;
         Ok(())
     }
 
     async fn check(
-        &mut self,
+        &self,
+        worker: &mut Option<Server>,
         goal: &ProofGoal,
         artifact: PathBuf,
         resources: &Resources,
@@ -146,14 +160,14 @@ impl Replay {
             Ok::<_, anyhow::Error>((dir, names))
         })
         .await??;
-        if self.server.is_none() {
-            self.preload(resources).await?;
+        if worker.is_none() {
+            *worker = Some(self.preload(resources).await?);
         }
         let mut request = serde_json::to_vec(
             &serde_json::json!({"goal":goal.module,"directory":dir.path(),"modules":modules}),
         )?;
         request.push(b'\n');
-        let server = self.server.as_mut().context("missing Replay process")?;
+        let server = worker.as_mut().context("missing Replay process")?;
         let input = server
             .process
             .child
@@ -182,7 +196,8 @@ impl Replay {
     }
 
     async fn replay(
-        &mut self,
+        &self,
+        worker: &mut Option<Server>,
         goal: &ProofGoal,
         snapshot: ArtifactId,
         artifacts: &ArtifactStore,
@@ -190,13 +205,16 @@ impl Replay {
     ) -> ReplayOutcome {
         let start = Instant::now();
         let path = artifacts.path(ArtifactKind::Proof, snapshot);
-        let result =
-            tokio::time::timeout(Duration::from_secs(180), self.check(goal, path, resources)).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(180),
+            self.check(worker, goal, path, resources),
+        )
+        .await;
         let mut outcome = match result {
             Ok(Ok(outcome)) => outcome,
             failed => {
                 // Discard a process with a potentially unread or out-of-sync reply.
-                self.server = None;
+                *worker = None;
                 let error = match failed {
                     Err(_) => "replay_timeout: exceeded 180 seconds".into(),
                     Ok(Err(e)) => format!("replay_error: {e:#}").chars().take(2000).collect(),
@@ -212,16 +230,93 @@ impl Replay {
         outcome
     }
 
+    // Source publication and compilation do not depend on the resident
+    // kernel being warm. Both workers stop with the session.
     pub(crate) async fn serve(
-        mut self,
-        mut view: watch::Receiver<SolveSnapshot>,
+        self,
+        view: watch::Receiver<SolveSnapshot>,
         sink: EventSink,
         artifacts: &ArtifactStore,
         resources: &Resources,
     ) {
-        if let Err(e) = self.preload(resources).await {
-            eprintln!("Replay preload: {e:#}");
+        tokio::select! {
+            _ = self.goals(view.clone(), &sink, resources) => {}
+            _ = self.submissions(view, &sink, artifacts, resources) => {}
         }
+    }
+
+    async fn goals(
+        &self,
+        mut view: watch::Receiver<SolveSnapshot>,
+        sink: &EventSink,
+        resources: &Resources,
+    ) {
+        let mut dispatched = None;
+        loop {
+            let goal = {
+                let state = view.borrow_and_update();
+                if state.phase != SessionPhase::Running {
+                    return;
+                }
+                state.proof.goal.clone().filter(|g| {
+                    state.proof.status == ProofStatus::Preparing && dispatched != Some(g.goal_id)
+                })
+            };
+            if let Some(goal) = goal {
+                let goal_id = goal.goal_id;
+                dispatched = Some(goal_id);
+                let start = Instant::now();
+                let result = tokio::select! {
+                    biased;
+                    _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(goal_id)) => continue,
+                    result = self.prepare_goal(&goal, resources, sink) => result,
+                };
+                let event = match result {
+                    Ok(()) => Event::ProofGoalReady {
+                        goal_id,
+                        goal_ms: elapsed(start),
+                    },
+                    Err(e) => Event::ProofGoalFailed {
+                        goal_id,
+                        error: format!("goal_error: {e:#}").chars().take(2000).collect(),
+                    },
+                };
+                if sink.event(event).await.is_err() {
+                    return;
+                }
+            }
+            if view.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    async fn submissions(
+        &self,
+        mut view: watch::Receiver<SolveSnapshot>,
+        sink: &EventSink,
+        artifacts: &ArtifactStore,
+        resources: &Resources,
+    ) {
+        let start = Instant::now();
+        let mut worker = match self.preload(resources).await {
+            Ok(server) => {
+                if sink
+                    .event(Event::ReplayPreloaded {
+                        preload_ms: elapsed(start),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                Some(server)
+            }
+            Err(e) => {
+                eprintln!("Replay preload: {e:#}");
+                None
+            }
+        };
         let mut dispatched = None;
         loop {
             let proof = {
@@ -231,57 +326,32 @@ impl Replay {
                 }
                 s.proof.clone()
             };
-            if let Some(goal) = &proof.goal {
-                let key = (goal.goal_id, proof.status, proof.attempts);
-                if dispatched != Some(key)
-                    && matches!(
-                        proof.status,
-                        ProofStatus::Preparing | ProofStatus::Replaying
-                    )
-                {
-                    dispatched = Some(key);
-                    let id = goal.goal_id;
-                    let start = Instant::now();
-                    let action = async {
-                        if let Some(snapshot) = proof.snapshot {
-                            let outcome = self.replay(goal, snapshot, artifacts, resources).await;
-                            Event::ReplayCompleted {
-                                goal_id: id,
-                                attempt: proof.attempts,
-                                snapshot,
-                                outcome,
-                            }
-                        } else {
-                            match self.prepare_goal(goal, resources).await {
-                                Ok(()) => Event::ProofGoalReady {
-                                    goal_id: id,
-                                    preload_ms: self.preload_ms,
-                                    goal_ms: elapsed(start),
-                                },
-                                Err(e) => Event::ProofGoalFailed {
-                                    goal_id: id,
-                                    error: format!("goal_error: {e:#}")
-                                        .chars()
-                                        .take(2000)
-                                        .collect(),
-                                },
-                            }
-                        }
-                    };
-                    let event = tokio::select! {
-                        biased;
-                        _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(id)) => {
-                            // A cancelled request may still write a reply. Never reuse its stream.
-                            if proof.snapshot.is_some() {
-                                self.server = None;
-                            }
-                            continue;
-                        }
-                        event = action => event,
-                    };
-                    if sink.event(event).await.is_err() {
-                        return;
+            if let (Some(goal), Some(snapshot)) = (&proof.goal, proof.snapshot)
+                && proof.status == ProofStatus::Replaying
+                && dispatched != Some(proof.attempts)
+            {
+                dispatched = Some(proof.attempts);
+                let goal_id = goal.goal_id;
+                let outcome = tokio::select! {
+                    biased;
+                    _ = view.wait_for(|s| s.phase != SessionPhase::Running || s.proof.id() != Some(goal_id)) => {
+                        // A cancelled request may still write a reply. Never reuse its stream.
+                        worker = None;
+                        continue;
                     }
+                    outcome = self.replay(&mut worker, goal, snapshot, artifacts, resources) => outcome,
+                };
+                if sink
+                    .event(Event::ReplayCompleted {
+                        goal_id,
+                        attempt: proof.attempts,
+                        snapshot,
+                        outcome,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
                 }
             }
             if view.changed().await.is_err() {

@@ -64,6 +64,7 @@ pub struct ProofState {
     pub snapshot: Option<ArtifactId>,
     pub last_error: Option<String>,
     pub preload_ms: Option<u64>,
+    pub source_ms: Option<u64>,
     pub goal_ms: Option<u64>,
     pub replay: Option<ReplayOutcome>,
     pub native_decide_recomputed: bool,

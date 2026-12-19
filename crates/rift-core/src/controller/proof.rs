@@ -68,27 +68,23 @@ impl Controller {
             },
             goal,
             attempts: old.attempts,
+            preload_ms: old.preload_ms,
             ..Default::default()
         };
     }
 
-    pub(super) fn goal_ready(
-        &mut self,
-        id: u64,
-        preload_ms: u64,
-        goal_ms: u64,
-        effects: &mut Vec<Effect>,
-    ) {
+    pub(super) fn goal_published(&mut self, id: u64, source_ms: u64, effects: &mut Vec<Effect>) {
         let proof = &mut self.snapshot.proof;
-        if proof.id() != Some(id) || proof.status != ProofStatus::Preparing {
+        if proof.id() != Some(id)
+            || proof.status != ProofStatus::Preparing
+            || proof.source_ms.is_some()
+        {
             return;
         }
-        proof.status = ProofStatus::AwaitingProof;
-        proof.preload_ms = Some(preload_ms);
-        proof.goal_ms = Some(goal_ms);
+        proof.source_ms = Some(source_ms);
         let module = &proof.goal.as_ref().unwrap().module;
         let msg = format!(
-            "Goal {id} ready. Import {module} and submit theorem solution : RIFT.Goal baseModel.denote via rift proof finish ./olean."
+            "Read goal {id} at \"$RIFT_API/../lean/RIFTGoal/G{id}.lean\" now. When proof.status is awaiting_proof, import {module} and submit theorem solution : RIFT.Goal baseModel.denote via rift proof finish ./olean."
         );
         effects.push(self.feedback(FeedbackKind::ProofGoal, msg, vec![], vec![]));
     }

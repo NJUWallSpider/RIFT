@@ -876,6 +876,22 @@ fn real_lean_replay_rejects_then_accepts_via_steering_without_a_binding() {
     assert!(result.binding.is_none());
     assert_eq!(result.proof.status, ProofStatus::Verified);
     assert_eq!(result.proof.attempts, 2);
+    assert!(result.proof.source_ms.unwrap() <= result.proof.goal_ms.unwrap());
+    assert!(result.proof.preload_ms.is_some());
+    let replay = result.proof.replay.as_ref().unwrap();
+    assert_eq!(replay.native_axiom_count, 2);
+    for tactic in ["decide", "bv_decide"] {
+        assert!(
+            replay
+                .native_axioms
+                .iter()
+                .any(|a| a.contains(&format!("._native.{tactic}.")))
+        );
+    }
+    let published = events.find("\"type\":\"proof_goal_published\"").unwrap();
+    let ready = events.find("\"type\":\"proof_goal_ready\"").unwrap();
+    assert!(published < ready);
+    assert_eq!(events.matches("\"kind\":\"proof_goal\"").count(), 1);
     assert_eq!(result.dual_bound.unwrap().get(), 2.97);
     assert_eq!(result.adaptive.dual_bound.unwrap().get(), 3.);
     assert_eq!(result.relative_gap.unwrap().get(), 0.01);

@@ -249,11 +249,15 @@ impl Timeline {
                     None,
                 ));
             }
-            "proof_goal_ready" | "proof_submitted" | "replay_completed" | "proof_goal_failed" => {
+            "proof_goal_published"
+            | "proof_submitted"
+            | "replay_completed"
+            | "proof_goal_failed" => {
                 let (severity, label) = match event["type"].as_str() {
-                    Some("proof_goal_ready") => {
-                        (Severity::Info, self.t("Proof goal ready", "证明目标就绪"))
-                    }
+                    Some("proof_goal_published") => (
+                        Severity::Info,
+                        self.t("Proof goal published", "已发布证明目标"),
+                    ),
                     Some("proof_submitted") => {
                         (Severity::Info, self.t("Proof submitted", "已提交证明"))
                     }

@@ -64,6 +64,7 @@
         "snapshot": { "oneOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
         "last_error": { "type": ["string", "null"] },
         "preload_ms": { "$ref": "#/$defs/optionalTime" },
+        "source_ms": { "$ref": "#/$defs/optionalTime" },
         "goal_ms": { "$ref": "#/$defs/optionalTime" },
         "native_decide_recomputed": { "const": false },
         "replay": {

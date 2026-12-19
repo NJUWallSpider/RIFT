@@ -83,7 +83,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the Lean kernel verified the current goal for the submitted model. Replay does not establish agreement with the original MPS, accept external solver premises or recompute `native_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
+The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the Lean kernel verified the current goal for the submitted model. Replay does not establish agreement with the original MPS, accept external solver premises or recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

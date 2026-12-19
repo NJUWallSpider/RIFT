@@ -71,6 +71,15 @@ def check_replay(work, env, lean, run):
             (f"theorem solution : {ty} := by sorry", "sorryAx"),
             (f"theorem draft : {ty} := by admit\ntheorem solution : {ty} := draft", "sorryAx"),
             (f"axiom forged : {ty}\ntheorem solution : {ty} := forged", "forbidden_axiom"),
+            ("axiom fake._native.bv_decide.ax_1_1 : decide True = true\n"
+             f"theorem solution : {ty} := (fun (_ : decide True = true) => direct) "
+             "fake._native.bv_decide.ax_1_1", "forbidden_axiom"),
+            ("axiom fake._native.decide.ax_1_1 : false = true\n"
+             f"theorem solution : {ty} := (fun (_ : false = true) => direct) "
+             "fake._native.decide.ax_1_1", "forbidden_axiom"),
+            ("axiom fake._native.other.ax_1_1 : decide True = true\n"
+             f"theorem solution : {ty} := (fun (_ : decide True = true) => direct) "
+             "fake._native.other.ax_1_1", "forbidden_axiom"),
             (f"theorem solution (h : {ty}) : {ty} := h", "goal_mismatch"),
             (f"def solution : {ty} := direct", "missing_theorem"),
             ("theorem solution : RIFT.IsLowerBound baseModel.denote 2 := by\n"
@@ -82,18 +91,26 @@ def check_replay(work, env, lean, run):
         ]:
             compile_module("Test", header + source + "\n")
             replay("BaseModel", "Proof", "Test", error=error)
-        # Restore a clean attempt, using a tactic, extra official imports and a
-        # native_decide fact on the proof path. An unrelated axiom is harmless.
+        # Restore a clean attempt, using a tactic, extra official imports and
+        # native checks on the proof path. An unrelated axiom is harmless.
         compile_module("Test", header + """import Mathlib.Data.Fintype.Pigeonhole
+import Std.Tactic.BVDecide
 axiom unused : False
 macro "checkprice" : tactic => `(tactic| native_decide)
 theorem flag : 1 + 2 = (3 : Nat) := by checkprice
+theorem nativePrice : 3 + 4 = (7 : Nat) := by decide +native
+theorem bits (x y : BitVec 8) : x &&& (x ||| y) = x := by bv_decide
 theorem solution : RIFT.Goal baseModel.denote := by
-  exact (fun (_ : 1 + 2 = (3 : Nat)) => direct) flag
+  exact (fun (_ : 1 + 2 = (3 : Nat)) (_ : 3 + 4 = (7 : Nat))
+    (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x) => direct) flag nativePrice bits
 """)
         for _ in range(2):
             result = replay("BaseModel", "Proof", "Test")
-            assert len(result["native_axioms"]) == 1, result
+            checks = result["native_axioms"]
+            assert len(checks) == 3 and {n.split(".")[-2] for n in checks} == {
+                "native_decide", "decide", "bv_decide"
+            }, result
+        print("Recorded native checks", checks, flush=True)
         compile_module("Parts", "module\npublic import RIFT\npublic def one := 1\n")
         replay(*multi, "Parts")
         (folder / "Parts.olean.private").unlink()
@@ -117,4 +134,4 @@ theorem solution : RIFT.Goal baseModel.denote := by
         replay(*multi)
         worker.stdin.close()
         assert worker.wait(timeout=60) == 0
-    print("Checked Replay isolation, imports, entry type, native_decide, axiom closure and retry.", flush=True)
+    print("Checked Replay isolation, imports, entry type, native checks, axiom closure and retry.", flush=True)
