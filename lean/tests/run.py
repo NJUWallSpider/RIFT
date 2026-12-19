@@ -71,8 +71,12 @@ def check_quickstart(work, env, lean):
     run([lean, "-o", "BaseModel.olean", "BaseModel.lean"], folder, env)
     proof = run([lean, "Proof.lean"], folder, env)
     assert "sorryAx" not in proof and "fromSolver (h : IsLowerBound baseModel.denote 3)" in proof
-    transfer = run([lean, "Transfer.lean"], folder, env)
+    transfer = run([lean, "-o", "Transfer.olean", "Transfer.lean"], folder, env)
     assert "sorryAx" not in transfer and "originalBound (h : IsLowerBound relaxed.denote 3)" in transfer
+    assert "boundFromCutoff (h : IsInfeasible cutoff.denote)" in transfer
+    (folder / "LargeTransfer.lean").write_bytes((HERE / "LargeTransfer.lean").read_bytes())
+    large = run([lean, "LargeTransfer.lean"], folder, env)
+    assert "sorryAx" not in large and "LargeTransfer.costs" in large
     assert not (folder / ".rift-solves").exists()
     hashes = {}
     for backend in ("highs", "cp-sat"):
@@ -84,7 +88,11 @@ def check_quickstart(work, env, lean):
     receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
     assert receipt["solver"] == "cpSat" and receipt["modelHash"] != hashes["cp-sat"]
     assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
-    print("Checked Adaptive quickstart, direct proof, both solvers and bound transfer.", flush=True)
+    out = run([lean, "--run", "Transfer.lean", "cutoff"], folder, env)
+    cutoff = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
+    assert cutoff["solver"] == "cpSat" and cutoff["modelHash"] != receipt["modelHash"]
+    assert cutoff["raw"]["status"] == "infeasibleReported"
+    print("Checked Adaptive quickstart, direct proof, both solvers, bound and cutoff transfers.", flush=True)
 
 
 def check_solutions(work, env, lean, checker):
