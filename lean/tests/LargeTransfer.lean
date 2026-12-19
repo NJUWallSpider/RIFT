@@ -1,4 +1,4 @@
-import Transfer
+import RIFT
 
 open RIFT
 
@@ -18,14 +18,7 @@ noncomputable def contribution (c : GridKey → Rat) (x : Assignment GridKey) (i
 theorem dotProjected (c : GridKey → Rat) (x : Assignment GridKey) :
     (Affine.sum sites (fun i => Affine.var i)).eval (contribution c x) =
       (score c).eval x := by
-  unfold score
-  apply evalSumEq
-  intro i
-  exact (affine_eval_var i _).trans
-    (evalSum sites x (fun j => c (i, j) * Affine.var (i, j))
-      (fun j => (c (i, j) : ℝ) * x (i, j))
-      (fun j => (affine_eval_mul (c (i, j)) _ x).trans
-        (congrArg ((c (i, j) : ℝ) * ·) (affine_eval_var (i, j) x)))).symm
+  simp only [score, row, affine_eval_sum, affine_eval_var, affine_eval_mul, contribution]
 
 def weights : Array Rat := (Array.range (231 * 231)).map fun i => ((i * 3 + 17 : Nat) : Rat) / 100
 def price (p : GridKey) := weights[p.1.val * 231 + p.2.val]!
@@ -38,10 +31,17 @@ def compact : Model Site where
   column i := ⟨s!"t{i.val}", .real (.finite 0) .posInf⟩
   objective := ⟨.min, Affine.sum sites fun i => Affine.var i⟩
 
+private theorem objective_min {V : Type} (m : Model V) (f : Affine V)
+    (h : m.objective = ⟨.min, f⟩) (x : Assignment V) : m.denote.objective x = f.eval x := by
+  change m.objective.eval x = _
+  rw [h]
+  rfl
+
 theorem costs (x : Assignment GridKey) :
-    compact.denote.objective (contribution price x) = detailed.denote.objective x :=
-  minCostEq compact detailed (Affine.sum sites fun i => Affine.var i) (score price)
-    rfl rfl (contribution price x) x (dotProjected price x)
+    compact.denote.objective (contribution price x) = detailed.denote.objective x := by
+  rw [objective_min compact (Affine.sum sites fun i => Affine.var i) rfl,
+    objective_min detailed (score price) rfl]
+  exact dotProjected price x
 
 #print axioms costs
 end LargeTransfer

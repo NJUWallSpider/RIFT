@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,14 +50,16 @@ def configure(project):
 
 
 def compile_examples(work, env, lean):
-    for name in ["Demand", "First", "Ranged", "Schedule", "Proofs", "Checks", "Solve", "CP"]:
+    for name in ["Demand", "First", "Ranged", "Schedule", "Proofs", "LargeTransfer",
+                 "Checks", "Solve", "CP"]:
         source = name + ".lean"
         location = API if name in ("Ranged", "Schedule") else HERE
         (work / source).write_bytes((location / source).read_bytes())
         out = run([lean, "-s", "131072", "-o", name + ".olean", source], work, env)
-        if name == "Proofs":
+        if name in ("Proofs", "LargeTransfer"):
+            checks = (work / source).read_text().count("#print axioms ")
             reports = [line for line in out.splitlines() if "depends on axioms" in line]
-            assert len(reports) >= 10 and all(
+            assert len(reports) == checks > 0 and all(
                 line.endswith("[propext, Classical.choice, Quot.sound]") for line in reports), out
         assert "warning:" not in out, out
     assert not (work / ".rift-solves").exists(), "compilation triggered solver IO"
@@ -66,33 +69,26 @@ def compile_examples(work, env, lean):
 def check_quickstart(work, env, lean):
     folder = work / "quickstart"
     folder.mkdir()
-    for name in ("BaseModel.lean", "Proof.lean", "Solve.lean", "Transfer.lean"):
+    for name in ("BaseModel.lean", "Proof.lean", "Solve.lean"):
         (folder / name).write_bytes((API / name).read_bytes())
     run([lean, "-o", "BaseModel.olean", "BaseModel.lean"], folder, env)
     proof = run([lean, "Proof.lean"], folder, env)
     assert "sorryAx" not in proof and "fromSolver (h : IsLowerBound baseModel.denote 3)" in proof
-    transfer = run([lean, "-o", "Transfer.olean", "Transfer.lean"], folder, env)
-    assert "sorryAx" not in transfer and "originalBound (h : IsLowerBound relaxed.denote 3)" in transfer
-    assert "boundFromCutoff (h : IsInfeasible cutoff.denote)" in transfer
-    (folder / "LargeTransfer.lean").write_bytes((HERE / "LargeTransfer.lean").read_bytes())
-    large = run([lean, "LargeTransfer.lean"], folder, env)
-    assert "sorryAx" not in large and "LargeTransfer.costs" in large
+    guide = (API / "README.md").read_text()
+    snippets = re.findall(r"^```lean\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    assert snippets, "missing Lean examples in the Adaptive quick reference"
+    for i, snippet in enumerate(snippets):
+        source = folder / f"Example{i}.lean"
+        source.write_text(snippet)
+        example = run([lean, source.name], folder, env)
+        assert "warning:" not in example, example
     assert not (folder / ".rift-solves").exists()
-    hashes = {}
-    for backend in ("highs", "cp-sat"):
+    for backend, solver in (("highs", "highs"), ("cp-sat", "cpSat")):
         out = run([lean, "--run", "Solve.lean", backend], folder, env)
         receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
+        assert receipt["solver"] == solver
         assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
-        hashes[backend] = receipt["modelHash"]
-    out = run([lean, "--run", "Transfer.lean"], folder, env)
-    receipt = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
-    assert receipt["solver"] == "cpSat" and receipt["modelHash"] != hashes["cp-sat"]
-    assert receipt["raw"]["bestBound"] == "3/1" and receipt["raw"]["status"] == "optimalReported"
-    out = run([lean, "--run", "Transfer.lean", "cutoff"], folder, env)
-    cutoff = json.loads((folder / out.splitlines()[-1] / "receipt.json").read_text())
-    assert cutoff["solver"] == "cpSat" and cutoff["modelHash"] != receipt["modelHash"]
-    assert cutoff["raw"]["status"] == "infeasibleReported"
-    print("Checked Adaptive quickstart, direct proof, both solvers, bound and cutoff transfers.", flush=True)
+    print("Checked Adaptive quickstart, direct proof, both solvers and both relaxation theorems.", flush=True)
 
 
 def check_solutions(work, env, lean, checker):

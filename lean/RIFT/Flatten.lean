@@ -67,15 +67,6 @@ def Model.reindex (m : Model V) : FlatModel m.index.size where
   objective := ⟨m.objective.sense, m.objective.expr.rename m.index.encode⟩
   rows := m.rows.map fun r => ⟨r.name, r.con.rename m.index.encode⟩
 
-def Model.encodeAssignment (m : Model V) (x : Assignment V) : Assignment (Fin m.index.size) :=
-  x ∘ m.index.decode
-
-def Model.decodeAssignment (m : Model V) (x : Assignment (Fin m.index.size)) : Assignment V :=
-  x ∘ m.index.encode
-
-@[simp] theorem Model.column_value (m : Model V) (x : Assignment V) (v : V) :
-    m.encodeAssignment x (m.index.encode v) = x v := by simp [encodeAssignment]
-
 @[simp] theorem Model.original_name (m : Model V) (v : V) :
     (m.reindex.column (m.index.encode v)).name = (m.column v).name := by simp [reindex]
 
@@ -92,18 +83,5 @@ theorem Model.reindex_feasible (m : Model V) (y : Assignment (Fin m.index.size))
 theorem Model.reindex_objective (m : Model V) (y : Assignment (Fin m.index.size)) :
     m.reindex.denote.objective y = m.denote.objective (m.decodeAssignment y) := by
   simp [FlatModel.denote, Model.denote, Model.reindex, Objective.eval, decodeAssignment]
-
-def Model.reindexEquiv (m : Model V) : ExactEquivalence m.denote m.reindex.denote where
-  forward := m.encodeAssignment
-  backward := m.decodeAssignment
-  forward_feasible x hx := by
-    rw [reindex_feasible, show m.decodeAssignment (m.encodeAssignment x) = x by
-      funext v; exact m.column_value x v]
-    exact hx
-  backward_feasible y := (m.reindex_feasible y).mp
-  forward_objective x := by
-    rw [reindex_objective, show m.decodeAssignment (m.encodeAssignment x) = x by
-      funext v; exact m.column_value x v]
-  backward_objective y := (m.reindex_objective y).symm
 
 end RIFT

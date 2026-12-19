@@ -221,23 +221,23 @@ theorem expand_reindex (m : Model V) (l : LinearModel m.index.size)
     rw [flatten_eq m f hf]
     simpa [expandMIP, hf, Except.bind] using h
 
-noncomputable def expandEquiv (m : Model V) (l : LinearModel m.index.size) (h : expandMIP m = .ok l) :
-    ExactEquivalence m.denote l.denote :=
-  let equiv := m.reindex.toLinear_correct l (expand_reindex m l h)
-  m.reindexEquiv.trans
-    ⟨id, id, fun x => (equiv x).1.mpr, fun x => (equiv x).1.mp,
-      fun x => (equiv x).2.1, fun x => (equiv x).2.1.symm⟩
-
 /-- Original column names and values survive all the way to the exported linear model. -/
 theorem expand_column (m : Model V) (l : LinearModel m.index.size) (h : expandMIP m = .ok l)
     (x : Assignment V) (v : V) :
     (l.column (m.index.encode v)).name = (m.column v).name ∧
-      (expandEquiv m l h).forward x (m.index.encode v) = x v := by
+      m.encodeAssignment x (m.index.encode v) = x v := by
   have eq := m.reindex.toLinear_correct l (expand_reindex m l h) (m.encodeAssignment x)
   exact ⟨(eq.2.2 _).trans (m.original_name v), m.column_value x v⟩
 
 theorem expand_mip_correct (m : Model V) (l : LinearModel m.index.size)
-    (h : expandMIP m = .ok l) : Nonempty (ExactEquivalence m.denote l.denote) :=
-  ⟨expandEquiv m l h⟩
+    (h : expandMIP m = .ok l) :
+    (∀ x, (l.denote.feasible (m.encodeAssignment x) ↔ m.denote.feasible x) ∧
+      l.denote.objective (m.encodeAssignment x) = m.denote.objective x) ∧
+    (∀ y, (l.denote.feasible y ↔ m.denote.feasible (m.decodeAssignment y)) ∧
+      l.denote.objective y = m.denote.objective (m.decodeAssignment y)) := by
+  apply Internal.projection_correct m l.denote
+  intro y
+  have eq := m.reindex.toLinear_correct l (expand_reindex m l h) y
+  exact ⟨eq.1.trans (m.reindex_feasible y), eq.2.1.trans (m.reindex_objective y)⟩
 
 end RIFT

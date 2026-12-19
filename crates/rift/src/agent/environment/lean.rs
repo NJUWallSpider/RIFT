@@ -38,10 +38,6 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
         include_str!("../../../../../lean/agent/Solve.lean"),
     ),
     (
-        "Transfer.lean",
-        include_str!("../../../../../lean/agent/Transfer.lean"),
-    ),
-    (
         "Ranged.lean",
         include_str!("../../../../../lean/agent/Ranged.lean"),
     ),
@@ -64,6 +60,10 @@ const MODULES: &[(&str, &str)] = &[
     (
         "RIFT/Problem",
         include_str!("../../../../../lean/RIFT/Problem.lean"),
+    ),
+    (
+        "RIFT/Relation",
+        include_str!("../../../../../lean/RIFT/Relation.lean"),
     ),
     (
         "RIFT/Model",

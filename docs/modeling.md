@@ -6,7 +6,7 @@ RIFT 0.5 uses ordinary Lean 4.36.0 functions and Mathlib. An executable `Model V
 
 Adaptive can use any authorized solver interface directly for exploration, finding solutions and testing ideas. Report a better candidate immediately. An independent Lean proof needs no solver call. When a Lean proof takes a HiGHS or CP-SAT result as a premise, build the model that produced that result in Lean and run the corresponding adapter. Use that actual result directly as a theorem hypothesis. For a different model, prove how the result transfers to the original.
 
-The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. [Transfer.lean](../lean/agent/Transfer.lean) shows how to transfer a lower bound from a relaxation with a cheaper objective. Compiling the examples alone never starts a solver.
+The [Adaptive quick reference](../lean/agent/README.md) is staged read-only at `$RIFT_API/README.md` in each session. [BaseModel.lean](../lean/agent/BaseModel.lean), [Proof.lean](../lean/agent/Proof.lean) and [Solve.lean](../lean/agent/Solve.lean) form a runnable example. The proof file shows an independent argument and a theorem with an explicit solver premise. Compiling the examples alone never starts a solver.
 
 ## Build a model
 
@@ -83,9 +83,9 @@ See [Schedule.lean](../lean/agent/Schedule.lean) for an executable schedule. CP-
 
 ## Prove and report
 
-Every `Problem` is minimization-oriented. An upper bound `U` for a maximization problem is an `IsLowerBound` of `-U` after normalization. Restore the original sign and offset for `rift report bound`. Other goals include `IsInfeasible`, `IsUnboundedBelow` and `IsOptimal`. Use `family_holds_of_feasible` and `domain_holds_of_feasible` to recover individual hypotheses. `flatten_correct` and `expand_mip_correct` establish the reusable projection results. `expand_column` preserves each original column name and assignment.
+Every `Problem` is minimization-oriented. An upper bound `U` for a maximization problem is an `IsLowerBound` of `-U` after normalization. Restore the original sign and offset for `rift report bound`. Other goals include `IsInfeasible`, `IsUnboundedBelow` and `IsOptimal`. Use `family_holds_of_feasible` and `domain_holds_of_feasible` to recover individual hypotheses. For the fixed exporter, `flatten_correct` and `expand_mip_correct` prove that encoding and decoding assignments preserve feasibility and objective values. `expand_column` preserves each original column name and value.
 
-A solver receipt describes a computation. To rely on a bound for a relaxation, write it as an explicit premise and apply `Relaxation.transferLowerBound`. [Proofs.lean](../lean/tests/Proofs.lean) shows this pattern and the other proof targets. Preserve the premise, its evidence and numerical assumptions. For an exact reformulation, use `ExactEquivalence` to transfer bounds, infeasibility or unboundedness.
+To use a solver conclusion about `Q`, keep it as an explicit premise with its evidence and numerical assumptions. A [`Relaxation P Q`](../lean/RIFT/Relation.lean) maps feasible points of `P` to feasible points of `Q` without increasing the objective. Given `h : Relaxation P Q`, use `h.transferLowerBound hb` or `h.transferInfeasible hi` to carry a lower bound or infeasibility from `Q` back to `P`. For the reverse direction, establish `Relaxation Q P`. [Proofs.lean](../lean/tests/Proofs.lean) shows both kinds of conclusions. You can also prove the connection directly.
 
 Report candidates with `rift report solution candidate.sol` and record the original-space conclusion with an evidence file. Check acceptance before sending `rift proof finish`, which ends both lanes immediately. Binding and the completion signal have distinct meanings. Read [result semantics](result-semantics.md) before interpreting `optimal`.
 

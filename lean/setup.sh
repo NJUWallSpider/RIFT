@@ -19,6 +19,13 @@ if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ]; then
 fi
 lake env lean --version
 lake build RIFT
-printf 'import RIFT\n#check RIFT.expand_mip_correct\n#check RIFT.HiGHS.solve\n#check RIFT.CPSAT.solve\n' | lake env lean --stdin
+lake env lean --stdin <<'LEAN'
+import RIFT
+#check RIFT.expand_mip_correct
+#check RIFT.Relaxation.transferLowerBound
+#check RIFT.Relaxation.transferInfeasible
+#check RIFT.HiGHS.solve
+#check RIFT.CPSAT.solve
+LEAN
 # Reuse only a complete build. The host also checks each embedded source before copying.
 touch .rift-built

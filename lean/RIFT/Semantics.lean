@@ -204,4 +204,36 @@ theorem family_holds_iff_forall (m : Model V) (x : Assignment V) :
     exact h g hg i
 
 end
+
+/- The fixed exporter numbers the columns using the model's index space. -/
+def Model.encodeAssignment (m : Model V) (x : Assignment V) : Assignment (Fin m.index.size) :=
+  x ∘ m.index.decode
+
+def Model.decodeAssignment (m : Model V) (y : Assignment (Fin m.index.size)) : Assignment V :=
+  y ∘ m.index.encode
+
+@[simp] theorem Model.column_value (m : Model V) (x : Assignment V) (v : V) :
+    m.encodeAssignment x (m.index.encode v) = x v := by simp [encodeAssignment]
+
+@[simp] theorem Model.decode_encodeAssignment (m : Model V) (x : Assignment V) :
+    m.decodeAssignment (m.encodeAssignment x) = x := by
+  funext v
+  exact m.column_value x v
+
+@[simp] theorem Model.encode_decodeAssignment (m : Model V) (y : Assignment (Fin m.index.size)) :
+    m.encodeAssignment (m.decodeAssignment y) = y := by
+  funext i
+  simp [encodeAssignment, decodeAssignment]
+
+/-- Checking every numbered assignment also covers every original assignment. -/
+theorem Internal.projection_correct (m : Model V) (q : Problem (Assignment (Fin m.index.size)))
+    (decoded : ∀ y, (q.feasible y ↔ m.denote.feasible (m.decodeAssignment y)) ∧
+      q.objective y = m.denote.objective (m.decodeAssignment y)) :
+    (∀ x, (q.feasible (m.encodeAssignment x) ↔ m.denote.feasible x) ∧
+      q.objective (m.encodeAssignment x) = m.denote.objective x) ∧
+    (∀ y, (q.feasible y ↔ m.denote.feasible (m.decodeAssignment y)) ∧
+      q.objective y = m.denote.objective (m.decodeAssignment y)) := by
+  refine ⟨fun x => ?_, decoded⟩
+  simpa only [Model.decode_encodeAssignment] using decoded (m.encodeAssignment x)
+
 end RIFT

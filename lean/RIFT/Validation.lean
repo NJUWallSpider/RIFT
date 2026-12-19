@@ -145,17 +145,15 @@ theorem flatten_eq (m : Model V) (f : FlatModel m.index.size) (h : flatten m = .
   simp only [flatten] at h
   split at h <;> simp_all
 
-def flattenEquiv (m : Model V) (f : FlatModel m.index.size) (h : flatten m = .ok f) :
-    ExactEquivalence m.denote f.denote :=
-  (flatten_eq m f h) ▸ m.reindexEquiv
-
 theorem flatten_correct (m : Model V) (f : FlatModel m.index.size) (h : flatten m = .ok f) :
-    Nonempty (ExactEquivalence m.denote f.denote) ∧ f.WellFormed := by
-  refine ⟨⟨flattenEquiv m f h⟩, ?_⟩
+    ((∀ x, (f.denote.feasible (m.encodeAssignment x) ↔ m.denote.feasible x) ∧
+      f.denote.objective (m.encodeAssignment x) = m.denote.objective x) ∧
+    (∀ y, (f.denote.feasible y ↔ m.denote.feasible (m.decodeAssignment y)) ∧
+      f.denote.objective y = m.denote.objective (m.decodeAssignment y))) ∧ f.WellFormed := by
+  rw [← flatten_eq m f h]
+  refine ⟨Internal.projection_correct m _ fun y => ⟨m.reindex_feasible y, m.reindex_objective y⟩, ?_⟩
   simp only [flatten] at h
   split at h <;> try contradiction
-  next hv =>
-    cases h
-    exact validateFlat_sound _ hv
+  next hv => exact validateFlat_sound _ hv
 
 end RIFT
