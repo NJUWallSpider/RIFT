@@ -87,6 +87,16 @@ def compact : Model Site where
   column i := ⟨s!"t{i.val}", .real (.finite 0) .posInf⟩
   objective := ⟨.min, Affine.sum sites fun i => Affine.var i⟩
 
+-- Check both senses directly on the concrete objective. A generic lemma would
+-- hide kernel reduction of the 231 × 231 terms during definitional equality.
+theorem minObjective (x : Assignment GridKey) :
+    detailed.denote.objective x = (score price).eval x := rfl
+
+-- Use tactic-mode rfl here so elaborating the negation does not force the sum.
+theorem maxObjective (x : Assignment GridKey) :
+    (detailed.withObjective ⟨.max, score price⟩).denote.objective x =
+      -(score price).eval x := by rfl
+
 theorem sameModel : baseModel = detailed := rfl
 theorem sameReduced : reduced sites = compact := rfl
 theorem costs (x : Assignment GridKey) :
@@ -99,6 +109,8 @@ theorem transfer {L : ℝ} (hb : IsLowerBound compact.denote L) :
 
 theorem lower : IsLowerBound baseModel.denote 0 := transfer (reducedBound sites)
 
+#print axioms minObjective
+#print axioms maxObjective
 #print axioms sameModel
 #print axioms sameReduced
 #print axioms costsFor

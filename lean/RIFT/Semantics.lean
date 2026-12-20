@@ -30,7 +30,8 @@ def Domain.denote : Domain → ℝ → Prop
 def Affine.eval (a : Affine V) (x : Assignment V) : ℝ :=
   a.constant + (a.terms.toList.map fun t => (t.2 : ℝ) * x t.1).sum
 
-def normalizeSense : Sense → ℝ → ℝ
+-- Unfold the sense before the kernel tries to reduce a large concrete Affine.eval.
+abbrev normalizeSense : Sense → ℝ → ℝ
   | .min, v => v
   | .max, v => -v
 
