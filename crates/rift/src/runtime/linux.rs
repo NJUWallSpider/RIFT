@@ -1,8 +1,8 @@
 //! Linux CPU placement. Every lane process is pinned to its own cores with
 //! `sched_setaffinity`, and descendants inherit the mask. When the cgroup
 //! root is writable, the whole job also runs in a child cgroup whose
-//! `cpu.max` covers the cores of both lanes. Any cgroup failure is silent and
-//! leaves affinity as the only limit.
+//! `cpu.max` covers the cores of both lanes. CPU quotas are best effort.
+//! An explicit memory budget requires a working job cgroup.
 
 use super::resources::Role;
 use anyhow::{Context, Result, ensure};
@@ -28,16 +28,17 @@ pub struct Placement {
 }
 
 impl Placement {
-    pub fn new(id: rift_core::SessionId, threads: u32) -> Self {
+    pub fn new(id: rift_core::SessionId, threads: u32, memory_bytes: Option<u64>) -> Result<Self> {
         let cores = lane_cores(threads).ok();
-        let cgroup = cores
-            .is_some()
-            .then(|| {
-                let quota = u64::from(threads) * 2;
-                Cgroup::create(&cgroup_root().ok()?, id, quota).ok()
-            })
-            .flatten();
-        Self { cores, cgroup }
+        let create = || Cgroup::create(&cgroup_root()?, id, u64::from(threads) * 2, memory_bytes);
+        let cgroup = if memory_bytes.is_some() {
+            Some(create().context(
+                "enforcing the solve memory limit requires delegated cgroup v2 CPU and memory controllers",
+            )?)
+        } else {
+            cores.as_ref().and_then(|_| create().ok())
+        };
+        Ok(Self { cores, cgroup })
     }
 
     pub fn enforcement(&self) -> &'static str {
@@ -98,38 +99,54 @@ struct Cgroup {
 impl Cgroup {
     /// Create `rift-<id>` under `parent`, cap it at `cpus` cores and move
     /// this process into it so every lane shares the quota.
-    fn create(parent: &Path, id: rift_core::SessionId, cpus: u64) -> Result<Self> {
+    fn create(
+        parent: &Path,
+        id: rift_core::SessionId,
+        cpus: u64,
+        memory_bytes: Option<u64>,
+    ) -> Result<Self> {
         let controllers = fs::read_to_string(parent.join("cgroup.controllers"))
             .with_context(|| format!("read {}", parent.display()))?;
-        ensure!(
-            controllers.split_whitespace().any(|name| name == "cpu"),
-            "the cpu controller is not delegated to {}",
-            parent.display()
-        );
+        let required: &[&str] = if memory_bytes.is_some() {
+            &["cpu", "memory"]
+        } else {
+            &["cpu"]
+        };
+        for &name in required {
+            ensure!(
+                controllers.split_whitespace().any(|c| c == name),
+                "the {name} controller is not delegated to {}",
+                parent.display()
+            );
+        }
         vacate(parent)?;
         let subtree = parent.join("cgroup.subtree_control");
-        if !fs::read_to_string(&subtree)?
-            .split_whitespace()
-            .any(|name| name == "cpu")
-        {
-            fs::write(&subtree, "+cpu")
-                .with_context(|| format!("enable cpu in {}", subtree.display()))?;
+        let enabled = fs::read_to_string(&subtree)?;
+        for &name in required {
+            if !enabled.split_whitespace().any(|c| c == name) {
+                fs::write(&subtree, format!("+{name}"))
+                    .with_context(|| format!("enable {name} in {}", subtree.display()))?;
+            }
         }
         // Read after `vacate`, which may have moved this process.
         let previous = writable(&current()?.join("cgroup.procs"))?;
         let root = parent.join(format!("rift-{id}"));
         fs::create_dir(&root).with_context(|| format!("create {}", root.display()))?;
         let mut group = Self { root, previous };
-        group.configure(cpus)?;
+        group.configure(cpus, memory_bytes)?;
         Ok(group)
     }
 
-    fn configure(&mut self, cpus: u64) -> Result<()> {
+    fn configure(&mut self, cpus: u64, memory_bytes: Option<u64>) -> Result<()> {
         fs::write(
             self.root.join("cpu.max"),
             format!("{} {PERIOD_US}", cpus * PERIOD_US),
         )
         .context("write cpu.max")?;
+        if let Some(bytes) = memory_bytes {
+            fs::write(self.root.join("memory.max"), bytes.to_string())
+                .context("write memory.max")?;
+        }
         fs::write(self.root.join("cgroup.procs"), "0").context("join the job cgroup")?;
         Ok(())
     }
@@ -261,7 +278,7 @@ pub fn diagnose() -> Vec<(&'static str, String)> {
         Err(error) => format!("unavailable ({error:#}); only CPU affinity applies"),
         Ok(root) => {
             let id = rift_core::SessionId(uuid::Uuid::new_v4());
-            match Cgroup::create(&root, id, u64::from(threads) * 2) {
+            match Cgroup::create(&root, id, u64::from(threads) * 2, None) {
                 Ok(group) => {
                     drop(group);
                     format!("writable, cpu.max enabled ({source} {})", root.display())
@@ -300,7 +317,7 @@ mod tests {
 
     #[tokio::test]
     async fn lanes_are_pinned_to_separate_cores() -> Result<()> {
-        let placement = Placement::new(rift_core::SessionId(uuid::Uuid::new_v4()), 1);
+        let placement = Placement::new(rift_core::SessionId(uuid::Uuid::new_v4()), 1, None)?;
         let [baseline, agents] = placement.cores.context("affinity")?;
         let mask = "grep Cpus_allowed_list /proc/self/status";
         let read = |text: String| {
@@ -321,12 +338,35 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires a delegated cgroup v2 subtree with cpu and memory"]
+    async fn solve_memory_budget_is_shared_by_both_lanes() -> Result<()> {
+        let id = rift_core::SessionId(uuid::Uuid::new_v4());
+        let root = cgroup_root()?.join(format!("rift-{id}"));
+        let bytes = 8192_u64 << 20;
+        let placement = Placement::new(id, 1, Some(bytes))?;
+        assert_eq!(
+            fs::read_to_string(root.join("memory.max"))?.trim(),
+            bytes.to_string()
+        );
+        for role in [Role::Baseline, Role::Adaptive, Role::Observer] {
+            let child = output(&placement, role, "cat /proc/self/cgroup").await?;
+            assert!(child.trim().ends_with(&format!("/rift-{id}")), "{child}");
+        }
+        drop(placement);
+        assert!(!root.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
     #[ignore = "requires RIFT_CGROUP_ROOT to name a writable delegated cgroup v2 subtree"]
     async fn job_cgroup_caps_cpu_and_is_removed() -> Result<()> {
         let id = rift_core::SessionId(uuid::Uuid::new_v4());
         let root = cgroup_root()?.join(format!("rift-{id}"));
-        let placement = Placement::new(id, 2);
+        let placement = Placement::new(id, 2, None)?;
         assert_eq!(placement.enforcement(), "cgroup");
+        if root.join("memory.max").exists() {
+            assert_eq!(fs::read_to_string(root.join("memory.max"))?.trim(), "max");
+        }
         assert_eq!(
             fs::read_to_string(root.join("cpu.max"))?.trim(),
             "400000 100000"

@@ -109,6 +109,8 @@ pub struct BaselineManifest {
 pub struct ResourceManifest {
     /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit_mib: Option<std::num::NonZeroU32>,
     /// `cgroup`, `affinity` or `none`.
     pub enforcement: String,
 }
@@ -156,6 +158,7 @@ impl Manifest {
             baseline,
             resources: ResourceManifest {
                 threads: config.budget.threads,
+                memory_limit_mib: config.budget.memory_limit_mib,
                 enforcement: "none".into(),
             },
             adaptive: None,

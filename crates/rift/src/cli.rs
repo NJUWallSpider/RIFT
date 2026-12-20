@@ -155,6 +155,9 @@ pub struct SolveArgs {
     pub no_inject_solutions: bool,
     #[arg(long)]
     pub threads: Option<u32>,
+    /// Shared solve memory cap in MiB (Linux, requires delegated cgroup v2).
+    #[arg(long)]
+    pub memory_limit_mib: Option<std::num::NonZeroU32>,
     #[arg(long)]
     pub agent_backends: Option<BackendPolicy>,
     #[arg(long, value_enum)]

@@ -229,6 +229,8 @@ impl Default for ObserverSettings {
 pub struct ResourceSettings {
     /// Baseline solver threads. Adaptive gets the same number of cores.
     pub threads: Option<u32>,
+    /// Shared by all processes of this solve. Omit to inherit host limits.
+    pub memory_limit_mib: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -266,6 +268,7 @@ pub struct ResourceBudget {
     pub time_limit: Duration,
     /// Cores for each of the Baseline and Adaptive lanes.
     pub threads: u32,
+    pub memory_limit_mib: Option<std::num::NonZeroU32>,
 }
 
 impl Settings {
@@ -294,6 +297,7 @@ impl Settings {
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
         self.resources.threads = args.threads.or(self.resources.threads);
+        self.resources.memory_limit_mib = args.memory_limit_mib.or(self.resources.memory_limit_mib);
         self.ui.theme = args.theme.unwrap_or(self.ui.theme);
         self.ui.language = args.language.unwrap_or(self.ui.language);
         let format = args.format.unwrap_or_default();
@@ -330,6 +334,7 @@ impl Settings {
         let budget = ResourceBudget {
             time_limit,
             threads,
+            memory_limit_mib: self.resources.memory_limit_mib,
         };
         Ok(SolveConfig {
             mps: args.mps.context("provide an MPS model path")?,
@@ -364,6 +369,38 @@ mod tests {
     use super::*;
     use crate::cli::Cli;
     use clap::Parser;
+
+    #[test]
+    fn memory_limit_is_opt_in_and_overridable() -> Result<()> {
+        let args = || Cli::try_parse_from(["rift", "test.mps"]).unwrap().solve;
+        assert_eq!(
+            Settings::default().resolve(args())?.budget.memory_limit_mib,
+            None
+        );
+        let file: Settings = toml::from_str("[resources]\nmemory_limit_mib=512")?;
+        assert_eq!(
+            file.clone()
+                .resolve(args())?
+                .budget
+                .memory_limit_mib
+                .unwrap()
+                .get(),
+            512
+        );
+        let with_limit =
+            |value| Cli::try_parse_from(["rift", "test.mps", "--memory-limit-mib", value]);
+        assert_eq!(
+            file.resolve(with_limit("8192")?.solve)?
+                .budget
+                .memory_limit_mib
+                .unwrap()
+                .get(),
+            8192
+        );
+        assert!(with_limit("0").is_err());
+        assert!(toml::from_str::<Settings>("[resources]\nmemory_limit_mib=0").is_err());
+        Ok(())
+    }
 
     #[test]
     fn pysat_is_allowed_by_default_and_independent_of_cp_sat() {

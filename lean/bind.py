@@ -203,13 +203,18 @@ def sandbox(prefix, readable, writable, executable=None):
 
 
 def limit():
+    # Memory is shared across the solve. Inherit its resource policy here,
+    # including any tighter limits already applied by the host.
     for key, value in [(resource.RLIMIT_CPU, 300), (resource.RLIMIT_FSIZE, 2 << 30),
                        (resource.RLIMIT_CORE, 0)]:
         _, hard = resource.getrlimit(key)
         cap = value if hard == resource.RLIM_INFINITY else min(hard, value)
         resource.setrlimit(key, (cap, cap))
-    if sys.platform == "linux":
-        resource.setrlimit(resource.RLIMIT_AS, (32 << 30, 32 << 30))
+
+
+def native_exporter():
+    binary = Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export"))
+    return binary.resolve(strict=True) if binary.is_file() else None
 
 
 @contextmanager
@@ -219,17 +224,15 @@ def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=No
     readable = [prefix, *roots, source, artifacts, harness]
     # The native executable is host-installed. It runs either a single
     # isolated compiler or the fixed exporter, never both in one process.
-    native = None
-    binary = Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export"))
-    if args[:2] == ["--run", str(harness)] and binary.is_file():
-        native = binary.resolve(strict=True)
+    native = native_exporter() if args[:2] == ["--run", str(harness)] else None
+    if native:
         readable.append(native)
     cmd = sandbox(prefix, readable, writable, native)
     threads = str(threads or min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
     if native:
         cmd += [str(native), *args[2:]]
     else:
-        cmd += [str(prefix / "bin/lean"), "-s", "131072", "-M", "4096", "-j", threads, *args]
+        cmd += [str(prefix / "bin/lean"), "-s", "131072", "-j", threads, *args]
     env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
            "LEAN_SYSROOT": str(prefix),
            "PATH": str(prefix / "bin"), "LANG": "en_US.UTF-8", "LEAN_NUM_THREADS": threads}
@@ -320,6 +323,7 @@ def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
 
 
 def bind(original, receipt, submission):
+    receipt["exporter"] = "native" if native_exporter() else "interpreter"
     receipt["exact_original_hash"] = digest(original)
     prefix = Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True)
     roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
@@ -356,7 +360,7 @@ def bind(original, receipt, submission):
                 [*harness, flag], writable=tmp, waiting=True, threads=1))
             warm.append((compiler, tmp / "Module.olean"))
 
-        if submission is None and Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export")).is_file():
+        if submission is None and receipt["exporter"] == "native":
             preload("--compile")
         # Only the host can write this pipe. No agent source is available to
         # either sandbox before the controller receives the frozen archive.

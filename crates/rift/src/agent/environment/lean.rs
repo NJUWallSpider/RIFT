@@ -12,7 +12,8 @@ use anyhow::{Context, Result, ensure};
 use rift_core::{SessionId, event::ModelBinding, miplib::SolutionChecker};
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
+    io::Seek,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -162,13 +163,71 @@ fn lean_installation() -> Result<(PathBuf, PathBuf, PathBuf)> {
     Ok((prefix, project, packages))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub(crate) enum Exporter {
+    NativeLink,
+    NativeCopy,
+    Interpreter { reason: &'static str },
+}
+
+fn copy_exporter(mut source: fs::File, dest: &Path) -> Result<()> {
+    // The source may be replaced by a concurrent reinstall. Copy and hash
+    // the same open file, then read back the staged bytes before publication.
+    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().context("missing tool root")?)?;
+    std::io::copy(&mut source, &mut tmp)?;
+    source.rewind()?;
+    tmp.rewind()?;
+    let digest = |file: &mut fs::File| -> std::io::Result<_> {
+        Ok(blake3::Hasher::new().update_reader(file)?.finalize())
+    };
+    ensure!(
+        digest(&mut source)? == digest(tmp.as_file_mut())?,
+        "native exporter copy failed integrity check"
+    );
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o500))?;
+    tmp.persist_noclobber(dest)?;
+    Ok(())
+}
+
+fn pin_exporter(source: &Path, dest: &Path) -> Result<Exporter> {
+    let metadata = source.symlink_metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.mode() & 0o111 != 0 && metadata.len() != 0,
+        "invalid native exporter: {}",
+        source.display()
+    );
+    let file = fs::File::open(source)?;
+    let same_file = |m: fs::Metadata| m.dev() == metadata.dev() && m.ino() == metadata.ino();
+    ensure!(
+        same_file(file.metadata()?),
+        "native exporter changed while opening"
+    );
+    match fs::hard_link(source, dest) {
+        Ok(()) => {
+            ensure!(
+                same_file(dest.symlink_metadata()?),
+                "native exporter changed while linking"
+            );
+            Ok(Exporter::NativeLink)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e.into()),
+        Err(e) => {
+            copy_exporter(file, dest)
+                .with_context(|| format!("copy native exporter after hard link failed ({e})"))?;
+            Ok(Exporter::NativeCopy)
+        }
+    }
+}
+
 async fn stage_modules(
     prefix: &Path,
     project: &Path,
     packages: &Path,
     root: &Path,
     threads: u32,
-) -> Result<String> {
+) -> Result<(String, Exporter)> {
     let mut imports = vec![root.to_owned(), prefix.join("lib/lean")];
     for entry in fs::read_dir(packages)? {
         let lib = entry?.path().join(".lake/build/lib/lean");
@@ -220,22 +279,29 @@ async fn stage_modules(
     }
     // Never link native code from a submission or from a different library
     // build. The hard link pins this session's executable across reinstalls.
-    let exporter = project.join(".lake/build/bin/rift-export");
-    if reuse
-        && project.join(".rift-native").is_file()
-        && fs::read_to_string(project.join("Export.lean"))
-            .is_ok_and(|s| s == include_str!("../../../../../lean/Export.lean"))
-        && exporter.symlink_metadata().is_ok_and(|m| m.is_file())
+    let exporter = if !reuse {
+        Exporter::Interpreter {
+            reason: "library rebuilt",
+        }
+    } else if !project.join(".rift-native").is_file() {
+        Exporter::Interpreter {
+            reason: "native exporter not installed",
+        }
+    } else if fs::read_to_string(project.join("Export.lean"))?
+        != include_str!("../../../../../lean/Export.lean")
     {
-        // Cross-device installations retain the interpreter fallback.
-        let _ = fs::hard_link(
-            exporter,
-            root.parent()
-                .context("missing tool root")?
-                .join("rift-export"),
-        );
-    }
-    Ok(imports)
+        Exporter::Interpreter {
+            reason: "exporter source mismatch",
+        }
+    } else {
+        let source = project.join(".lake/build/bin/rift-export");
+        let dest = root
+            .parent()
+            .context("missing tool root")?
+            .join("rift-export");
+        tokio::task::spawn_blocking(move || pin_exporter(&source, &dest)).await??
+    };
+    Ok((imports, exporter))
 }
 
 impl Environment {
@@ -287,7 +353,7 @@ impl Environment {
             return Ok(());
         }
         let (prefix, project, packages) = lean_installation()?;
-        let imports = stage_modules(
+        let (imports, exporter) = stage_modules(
             &prefix,
             &project,
             &packages,
@@ -295,6 +361,7 @@ impl Environment {
             threads,
         )
         .await?;
+        self.exporter = Some(exporter);
         self.access.insert(string(&prefix)?, "read");
         self.access.insert(string(&packages)?, "read");
         let path = format!("{}/bin:{}", string(&prefix)?, self.environment["PATH"]);
@@ -452,13 +519,64 @@ impl BindingWorker {
     }
 }
 
+#[test]
+fn native_exporter_is_pinned_without_overwriting_other_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let src = dir.path().join("installed");
+    let link = dir.path().join("link");
+    let copy = dir.path().join("copy");
+    fs::write(&src, b"trusted exporter")?;
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(pin_exporter(&src, &link)?, Exporter::NativeLink);
+    assert_eq!(src.metadata()?.ino(), link.metadata()?.ino());
+    copy_exporter(fs::File::open(&src)?, &copy)?;
+    assert_ne!(src.metadata()?.ino(), copy.metadata()?.ino());
+    assert_eq!(copy.metadata()?.mode() & 0o777, 0o500);
+    fs::remove_file(&src)?;
+    fs::write(&src, b"new version")?;
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
+    assert!(pin_exporter(&src, &link).is_err());
+    assert!(copy_exporter(fs::File::open(&src)?, &copy).is_err());
+    assert_eq!(fs::read(&link)?, b"trusted exporter");
+    assert_eq!(fs::read(&copy)?, b"trusted exporter");
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&src, &alias)?;
+    let dest = dir.path().join("invalid");
+    assert!(pin_exporter(&alias, &dest).is_err());
+    // Simulate a truncated copy. Readback must fail before publication.
+    let mut short = fs::File::open(&src)?;
+    short.seek_relative(1)?;
+    assert!(copy_exporter(short, &dest).is_err());
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_exporter_survives_cross_device_staging() -> Result<()> {
+    let dest = tempfile::tempdir()?;
+    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+        return Ok(());
+    };
+    if other.path().metadata()?.dev() == dest.path().metadata()?.dev() {
+        return Ok(());
+    }
+    let src = other.path().join("installed");
+    let staged = dest.path().join("rift-export");
+    fs::write(&src, b"native exporter")?;
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(pin_exporter(&src, &staged)?, Exporter::NativeCopy);
+    assert_eq!(fs::read(&staged)?, fs::read(&src)?);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Lean 4.36.0 and cached Mathlib"]
 async fn staged_library_compiles_models_and_proofs() -> Result<()> {
     let (prefix, project, packages) = lean_installation()?;
     let work = tempfile::tempdir()?;
     let root = work.path().join("tools/lean");
-    let imports = stage_modules(&prefix, &project, &packages, &root, 2).await?;
+    let (imports, _) = stage_modules(&prefix, &project, &packages, &root, 2).await?;
     for &(name, _) in MODULES {
         for ext in ["lean", "olean", "ir"] {
             assert!(

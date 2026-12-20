@@ -211,6 +211,7 @@ def check_bindings(work, env, exact):
             run([*cmd, archive, module, decl, exact[model]], folder, settings, success=error is None)
         receipt = json.loads((folder / "receipt.json").read_text())
         assert receipt["revision"] == 1 and receipt["toolchain"] == env["RIFT_TOOLCHAIN"]
+        assert receipt["exporter"] == ("native" if env.get("RIFT_EXPORT_BIN") else "interpreter")
         assert receipt["model_snapshot_hash"] == bind.digest(archive)
         assert receipt["exact_original_hash"] == bind.digest(exact[model])
         if error:

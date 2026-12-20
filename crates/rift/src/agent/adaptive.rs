@@ -170,6 +170,7 @@ impl Adaptive {
                 &self.paths.adaptive.join("environment.json"),
                 &json!({
                     "filesystem": "restricted",
+                    "exporter": self.environment.exporter,
                     "network": self.config.settings.adaptive.network,
                     "backend_policy_advisory": self.environment.backend_policy_advisory(),
                     "report_transport": if cfg!(target_os = "linux") { "linux_mailbox_to_unix" } else { "unix" },

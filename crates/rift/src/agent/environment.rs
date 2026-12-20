@@ -48,6 +48,7 @@ pub struct Environment {
     #[cfg(test)]
     pub report: PathBuf,
     pub tools_root: PathBuf,
+    pub exporter: Option<lean::Exporter>,
     pub allowed_backends: Vec<AllowedBackend>,
     pub wheelhouse: Option<Wheelhouse>,
     uv: PathBuf,
@@ -214,6 +215,7 @@ impl Environment {
             #[cfg(test)]
             report,
             tools_root: root,
+            exporter: None,
             allowed_backends,
             wheelhouse,
             uv,

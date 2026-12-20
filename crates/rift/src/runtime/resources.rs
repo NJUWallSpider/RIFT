@@ -11,22 +11,32 @@ pub enum Role {
     Observer,
 }
 
-/// CPU placement on Linux. Baseline and Adaptive
-/// each get `threads` cores. macOS has no limits beyond the solver's thread
-/// count.
+/// CPU placement and optional shared memory budget for the whole solve.
 pub struct Resources {
     #[cfg(target_os = "linux")]
     placement: super::linux::Placement,
 }
 
 impl Resources {
-    pub fn prepare(id: SessionId, threads: u32) -> Arc<Self> {
+    pub fn prepare(id: SessionId, budget: crate::config::ResourceBudget) -> Result<Arc<Self>> {
         #[cfg(not(target_os = "linux"))]
-        let _ = (id, threads);
-        Arc::new(Self {
+        {
+            let _ = id;
+            anyhow::ensure!(
+                budget.memory_limit_mib.is_none(),
+                "a memory limit requires Linux with delegated cgroup v2"
+            );
+        }
+        Ok(Arc::new(Self {
             #[cfg(target_os = "linux")]
-            placement: super::linux::Placement::new(id, threads),
-        })
+            placement: super::linux::Placement::new(
+                id,
+                budget.threads,
+                budget
+                    .memory_limit_mib
+                    .map(|mib| u64::from(mib.get()) << 20),
+            )?,
+        }))
     }
 
     /// `cgroup`, `affinity` or `none`, recorded in the session manifest.

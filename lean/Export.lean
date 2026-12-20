@@ -163,7 +163,6 @@ private unsafe def compileOne (dependent : Bool) : IO Unit := do
 
 public unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
-  Lean.Internal.setMaxMemory (4096 * 1024 * 1024)
   Lean.Internal.setThreadStackSize (131072 * 1024)
   if args == ["--compile"] then return ← compileOne false
   if args == ["--compile-after"] then return ← compileOne true

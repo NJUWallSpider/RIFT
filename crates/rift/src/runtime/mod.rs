@@ -57,7 +57,7 @@ pub async fn solve(
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
     let _cleanup = cancel.clone().drop_guard();
-    let resources = Resources::prepare(id, config.budget.threads);
+    let resources = Resources::prepare(id, config.budget)?;
     let paths = SessionPaths::create(
         &data_dir()?,
         id,

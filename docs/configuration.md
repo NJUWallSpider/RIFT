@@ -56,6 +56,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
 | `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. Baseline stops when its own dual and the best checked primal meet this tolerance. An Adaptive dual alone cannot trigger this stop. |
 | `--threads 4` | Sets the Baseline thread count, Adaptive solver thread budget and Linux per-track CPU allocation. |
+| `--memory-limit-mib 24576` | Limits the entire solve to 24 GiB on Linux. Requires delegated cgroup v2 CPU and memory controllers. |
 | `--agent-backends highs,cp-sat,pysat,z3` | Selects the solver interfaces available to Adaptive. |
 | `--model` and `--effort` | Select the model and reasoning effort for Adaptive. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
@@ -96,7 +97,11 @@ The policy `baseline-only` controls Adaptive's solver access. Adaptive still run
 
 Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive may call the installed HiGHS CLI and `highspy`. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
 
-## Linux CPU limits
+## CPU and memory limits
+
+By default RIFT inherits the host's memory limits. This includes Lean compilation, model binding, export, Replay and solver processes. To set a shared budget on Linux, use `[resources].memory_limit_mib` or `--memory-limit-mib` with a positive integer. RIFT sets `memory.max` on the solve's cgroup and reports a startup error if it cannot enforce a requested limit. The session manifest records the requested limit in MiB. Existing host limits still apply.
+
+RIFT pins the installed native Lean exporter in each session. If a hard link fails across filesystems, RIFT verifies a private copy with BLAKE3 before use. Check `adaptive/environment.json` for `exporter.mode` (`native_link`, `native_copy` or `interpreter`) and the fallback reason when applicable. Each binding receipt also records which exporter ran.
 
 On Linux, RIFT uses CPU affinity to allocate cores to Baseline and a separate set to Adaptive and Observer. If a writable cgroup v2 subtree is available, RIFT also applies a CPU quota to the solve. With affinity alone, no cgroup quota is applied. On macOS, RIFT passes the thread count to the solver without imposing Linux-style resource limits.
 
