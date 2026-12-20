@@ -229,7 +229,14 @@ def check_bindings(work, env, exact):
     ranged = (API / "Ranged.lean").read_text()
     api = {"BaseModel": (API / "BaseModel.lean").read_text()}
     api_receipt = submit("ApiBinding", api, "BaseModel", "baseModel")
-    linked = {**api, "Linked": "import BaseModel\ndef instanceModel := baseModel\n"}
+    # Exercise native code generation for an Agent-defined data structure.
+    linked = {**api, "Linked": """import BaseModel
+structure InstanceData where
+  cost : Fin 2 → Rat
+  name : Fin 2 → String
+def inputs : InstanceData := ⟨price, colName⟩
+def instanceModel := build (.fin 2) inputs.cost inputs.name
+"""}
     linked_receipt = submit("PreparedLinked", linked, "Linked", "instanceModel", prepared=True)
     assert linked_receipt["expanded_exact_hash"] == api_receipt["expanded_exact_hash"]
     submit("ApiBuilder", api, "BaseModel", "build", error="expected a closed")

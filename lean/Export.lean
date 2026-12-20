@@ -67,8 +67,13 @@ private def emitModel (base env : Environment) (names : Array Name) : IO String 
   let dest := (Environment.ofKernelEnv kernel).setMainModule `RIFTCompiledModel
   let emit : CoreM String := do
     for n in names do
-      let some (.defnInfo d) := (← getEnv).find? n | continue
-      compileDecl (.defnDecl d)
+      match (← getEnv).find? n with
+      | some (.inductInfo d) =>
+        -- Replay restores the types, but the compiler also needs the layout
+        -- of each local structure and its constructors before compiling uses.
+        if d.all.head? == some n then compileDecls d.all.toArray
+      | some (.defnInfo d) => compileDecl (.defnDecl d)
+      | _ => pure ()
     Compiler.LCNF.emitC `RIFTCompiledModel
   let (code, s) ← emit.toIO
     {fileName := "Export.lean", fileMap := default, options := Elab.async.set {} false, maxHeartbeats := 0}
