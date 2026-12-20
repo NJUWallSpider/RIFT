@@ -43,6 +43,7 @@ struct Server {
 pub(crate) struct Replay {
     worker: Arc<tokio::sync::Mutex<Option<Server>>>,
     prefix: PathBuf,
+    exporter: PathBuf,
     root: PathBuf,
     imports: OsString,
     pub(crate) solvers: Arc<solver::Service>,
@@ -75,6 +76,7 @@ fn source(goal: &ProofGoal) -> String {
 impl Replay {
     pub(crate) fn new(
         prefix: &Path,
+        exporter: PathBuf,
         root: PathBuf,
         imports: &str,
         service: solver::Service,
@@ -83,6 +85,7 @@ impl Replay {
             std::env::join_paths(std::env::split_paths(imports).filter(|p| p.is_absolute()))?;
         Ok(Self {
             prefix: prefix.into(),
+            exporter,
             root,
             imports,
             solvers: Arc::new(service),

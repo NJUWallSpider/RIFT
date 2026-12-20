@@ -85,6 +85,11 @@ jobs:
           fi
           grep -F 'downloads need approval' "$RUNNER_TEMP/approval.log"
           test ! -e "$RIFT_DATA_DIR"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew install elan
+          else
+            sudo apt-get install -y elan bubblewrap
+          fi
           "$release/bin/rift" setup --yes
           dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
           test ! -e "$dependencies/scip"
@@ -140,28 +145,24 @@ jobs:
             -e RIFT_DATA_DIR=/opt/rift-data \
             ubuntu:24.04 bash -euc '
               # Match the probe user while preserving the cache permissions.
-              cp -a --no-preserve=ownership /opt/rift-data-source "$RIFT_DATA_DIR"
+              mkdir -p "$RIFT_DATA_DIR"
+              cp -a --no-preserve=ownership /opt/rift-data-source/dependencies "$RIFT_DATA_DIR/"
               exec "$@"
             ' sandbox-probe "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
-      - name: Build and exercise the packaged Lean library
+      - name: Exercise the Lean library built by setup
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            brew install elan
-          else
-            sudo apt-get install -y elan bubblewrap
-          fi
-          "$RIFT_RELEASE/lean/setup.sh"
           export RIFT_LEAN_PREFIX="$(cd "$RIFT_RELEASE/lean" && lean --print-prefix)"
           export RIFT_MATHLIB_PACKAGES="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages"
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
           cargo test --locked -p rift --bin rift staged_library -- --ignored
-          cargo test --locked -p rift --features test-fixtures --test runtime real_lean_replay -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
             echo "::warning::Runner lacks unprivileged user namespaces for isolated binding"
             "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py" --no-bind
+            cargo test --locked -p rift --features test-fixtures --test runtime real_lean_replay -- --ignored
           else
             "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py"
-            cargo test --locked -p rift --features test-fixtures --test runtime real_lean_binding -- --ignored
+            RIFT_PYTHON="$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" \
+              cargo test --locked -p rift --features test-fixtures --test runtime real_lean_ -- --ignored --test-threads=1
           fi
           if [[ "$RUNNER_OS" == macOS ]]; then
             cargo build --locked -p rift --bin rift

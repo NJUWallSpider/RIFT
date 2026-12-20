@@ -107,28 +107,28 @@ def limit():
 
 
 def native_exporter():
-    binary = Path(os.environ.get("RIFT_EXPORT_BIN", TOOLS / "rift-export"))
-    return binary.resolve(strict=True) if binary.is_file() else None
+    binary = Path(os.environ.get("RIFT_EXPORT_BIN", ""))
+    require(binary.is_absolute() and binary.is_file() and os.access(binary, os.X_OK),
+            f"missing or non-executable native rift-export at {binary}, run rift setup")
+    return binary.resolve(strict=True)
 
 
 @contextmanager
 def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=None,
-             serve=False, waiting=False, threads=None):
-    harness = TOOLS / "Export.lean"
-    native = native_exporter() if args[:2] == ["--run", str(harness)] else None
+             serve=False, waiting=False, threads=None, native=None):
     with ExitStack() as scope:
         scratch = None
-        if native and args[2] not in ("--compile", "--compile-after"):
+        if native:
             # Only the isolated exporter can populate or load this directory.
             scratch = Path(scope.enter_context(TemporaryDirectory(dir=writable or Path.cwd())))
             writable = writable or scratch
-        readable = [prefix, *roots, source, artifacts, TOOLS / "Export.lean"]
+        readable = [prefix, *roots, source, artifacts]
         if native:
             readable.append(native)
         cmd = sandbox(prefix, readable, writable, native)
         threads = str(threads or min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
         if native:
-            cmd += [str(native), *args[2:]]
+            cmd += [str(native), *args]
         else:
             cmd += [str(prefix / "bin/lean"), "-s", "131072", "-j", threads, *args]
         env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
@@ -161,7 +161,8 @@ def _launch(cmd, env, source, scratch, output, serve, waiting):
                         errors.seek(max(start, errors.tell() - 2400))
                         detail = errors.read().decode(errors="replace")
                     raise ValueError(f"Lean exited {result.returncode}. {detail}")
-                return "native" if scratch and (scratch / "loaded").is_file() else "lean_ir"
+                if scratch:
+                    require((scratch / "loaded").is_file(), "native model was not loaded")
             try:
                 yield finish
             finally:
@@ -174,7 +175,7 @@ def run_lean(*args, **kwargs):
         return finish()
 
 
-def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
+def rebuild(prefix, roots, source, lookup, built, files, module, threads):
     compiled = {}
     visiting = set()
 
@@ -197,22 +198,12 @@ def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
                 require(any(path.is_relative_to(root) for root in roots),
                         f"unknown import {path}")
         # No workspace .olean, shared object, or stale compilation output is loaded.
-        with ExitStack() as scope:
-            obj = None
-            if warm:
-                finish, candidate = warm.pop(0)
-                try:
-                    finish([name, file, str(candidate)])
-                    if candidate.is_file():
-                        obj = candidate
-                except (ValueError, BrokenPipeError):
-                    # The normal frontend gives full diagnostics on failure.
-                    pass
-            if obj is None:
-                tmp = Path(scope.enter_context(TemporaryDirectory(dir=Path.cwd())))
-                obj = tmp / "Module.olean"
-                run_lean(prefix, roots, source, built, ["-o", str(obj), file],
-                         writable=tmp, threads=threads)
+        with TemporaryDirectory(dir=Path.cwd()) as temp:
+            tmp = Path(temp)
+            obj = tmp / "Module.olean"
+            run_lean(prefix, roots, source, built, ["-o", str(obj), file],
+                     writable=tmp, threads=threads)
+            require(obj.is_file(), f"missing compiler output for {name}")
             dest = built / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             for ext in (".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig"):
@@ -229,7 +220,8 @@ def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
 
 
 def bind(original, receipt, submission):
-    receipt["exporter"] = "native" if native_exporter() else "interpreter"
+    binary = native_exporter()
+    receipt["exporter"] = "native"
     receipt["exact_original_hash"] = digest(original)
     prefix = Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True)
     roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
@@ -250,24 +242,13 @@ def bind(original, receipt, submission):
     for p in (source, lookup, built):
         p.mkdir()
     budget = int(os.environ.get("LEAN_NUM_THREADS", "2"))
-    harness = ["--run", str(TOOLS / "Export.lean")]
     expanded = Path("expanded.jsonl")
     with ExitStack() as scope:
         out = scope.enter_context(expanded.open("xb"))
         export = None
         if budget > 1:
             export = scope.enter_context(lean_job(prefix, roots, source, built,
-                [*harness, "--wait"], output=out, waiting=True, threads=1))
-        warm = []
-
-        def preload(flag):
-            tmp = Path(scope.enter_context(TemporaryDirectory(dir=Path.cwd())))
-            compiler = scope.enter_context(lean_job(prefix, roots, source, built,
-                [*harness, flag], writable=tmp, waiting=True, threads=1))
-            warm.append((compiler, tmp / "Module.olean"))
-
-        if submission is None and receipt["exporter"] == "native":
-            preload("--compile")
+                ["--wait"], native=binary, output=out, waiting=True, threads=1))
         # Only the host can write this pipe. No agent source is available to
         # either sandbox before the controller receives the frozen archive.
         if submission is None:
@@ -279,21 +260,18 @@ def bind(original, receipt, submission):
         module_path(module)
         module_path(decl)
         files = unpack(Path(archive), source, lookup, roots)
-        # A single-module submission never needs a second Lean environment.
-        if warm and len(files) > 1 and budget > 1:
-            preload("--compile-after")
         compiled = rebuild(prefix, roots, source, lookup, built, files, module,
-                           min(2, max(1, budget - 1)), warm)
+                           min(2, max(1, budget - 1)))
         receipt["dependencies"] = compiled
         receipt["model_decl_identity"] = identity({k: receipt[k] for k in (
             "toolchain", "lean_version", "mathlib_revision", "library_manifest_hash",
             "declaration_name", "module", "dependencies")})
         args = [module, decl, *compiled]
         if export:
-            receipt["model_execution"] = export(args)
+            export(args)
         else:
-            receipt["model_execution"] = run_lean(
-                prefix, roots, source, built, [*harness, *args], output=out, threads=1)
+            run_lean(prefix, roots, source, built, args, native=binary, output=out, threads=1)
+    receipt["model_execution"] = "native"
     receipt["expanded_exact_hash"] = digest(expanded)
     # Run inside the managed binding process group so cancellation also stops
     # large comparisons. Only the host supplies these paths and the executable.
@@ -310,7 +288,7 @@ if __name__ == "__main__":
         roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)
                  if p and Path(p).is_absolute()]
         run_lean(Path(os.environ["RIFT_LEAN_PREFIX"]).resolve(strict=True), roots, home, home,
-                 ["--run", str(TOOLS / "Export.lean"), *sys.argv[1:]], writable=home / "exports",
+                 sys.argv[1:], native=native_exporter(), writable=home / "exports",
                  serve=sys.argv[1] == "--serve")
         sys.exit(0)
     prepared = sys.argv[1] == "--prepare"

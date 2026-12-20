@@ -38,6 +38,7 @@ pub(super) fn model_key(
 // Cancellation, a failed request or a different snapshot drops the sandbox.
 pub(super) struct Exporter {
     server: Option<Server>,
+    roots: Option<Vec<String>>,
     work: tempfile::TempDir,
     snapshot: PathBuf,
     modules: Vec<String>,
@@ -54,6 +55,7 @@ impl Exporter {
         fs::create_dir(work.path().join("exports"))?;
         Ok(Self {
             server: None,
+            roots: None,
             work,
             snapshot,
             modules,
@@ -67,6 +69,7 @@ impl Exporter {
             cmd.current_dir(self.work.path())
                 .env_clear()
                 .env("RIFT_LEAN_PREFIX", &replay.prefix)
+                .env("RIFT_EXPORT_BIN", &replay.exporter)
                 .env("LEAN_NUM_THREADS", "1")
                 .env("LEAN_PATH", &replay.imports)
                 .args(["-I", "-B"])
@@ -133,7 +136,6 @@ impl Replay {
         };
         // Only the trusted library is loaded until the first backend line,
         // which is sent after successful kernel registration.
-        let reused_exporter = exporter.server.is_some();
         if self.solvers.threads > 1 {
             exporter.start(self, resources)?;
         }
@@ -172,6 +174,13 @@ impl Replay {
         );
         let declaration_roots: Vec<String> =
             serde_json::from_slice(&fs::read(dir.join(".roots"))?)?;
+        // The native library covers exactly one audited definition closure.
+        // A new root needs its own process to avoid stale global symbols.
+        let reused_exporter = exporter.roots.as_ref() == Some(&declaration_roots);
+        if exporter.roots.is_some() && !reused_exporter {
+            exporter.server = None;
+        }
+        exporter.roots = Some(declaration_roots.clone());
         let cached = known.get(&declaration_roots);
         let declarations_hash = match cached {
             Some(hash) => hash.clone(),

@@ -2,7 +2,7 @@ use super::{Environment, string};
 use crate::{
     config::SolveConfig,
     runtime::{
-        process::{ManagedProcess, capture},
+        process::ManagedProcess,
         resources::{Resources, Role},
     },
     session::{self, SessionPaths},
@@ -11,8 +11,7 @@ use anyhow::{Context, Result, ensure};
 use rift_core::{SessionId, event::ModelBinding, miplib::SolutionChecker};
 use std::{
     env, fs,
-    io::Seek,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -51,6 +50,8 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
         include_str!("../../../../../lean/agent/Schedule.lean"),
     ),
 ];
+const EXPORT: &str = include_str!("../../../../../lean/Export.lean");
+const LAKEFILE: &str = include_str!("../../../../../lean/lakefile.toml");
 const TOOLS: &[(&str, &str)] = &[
     (
         "Replay.lean",
@@ -58,13 +59,8 @@ const TOOLS: &[(&str, &str)] = &[
     ),
     ("solver.py", include_str!("../../../../../lean/solver.py")),
     ("bind.py", include_str!("../../../../../lean/bind.py")),
-    (
-        "Export.lean",
-        include_str!("../../../../../lean/Export.lean"),
-    ),
 ];
 
-// Listed in dependency order for users of an external Mathlib cache.
 const MODULES: &[(&str, &str)] = &[
     (
         "RIFT/Problem",
@@ -125,7 +121,9 @@ fn library_hash() -> String {
     let mut hasher = blake3::Hasher::new();
     hasher
         .update(TOOLCHAIN.as_bytes())
-        .update(LAKE_MANIFEST.as_bytes());
+        .update(LAKE_MANIFEST.as_bytes())
+        .update(EXPORT.as_bytes())
+        .update(LAKEFILE.as_bytes());
     for &(name, text) in MODULES.iter().chain(TOOLS) {
         hasher
             .update(name.as_bytes())
@@ -136,7 +134,45 @@ fn library_hash() -> String {
     hasher.finalize().to_string()
 }
 
-fn lean_installation() -> Result<(PathBuf, PathBuf, PathBuf)> {
+const ARTIFACTS: [&str; 5] = ["olean", "olean.server", "olean.private", "ir", "ir.sig"];
+
+fn check_executable(path: &Path) -> Result<()> {
+    let meta = path
+        .metadata()
+        .with_context(|| format!("missing {}", path.display()))?;
+    ensure!(
+        meta.is_file() && meta.len() > 0 && meta.permissions().mode() & 0o111 != 0,
+        "invalid executable {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn installed_exporter(project: &Path) -> Result<PathBuf> {
+    let marker =
+        fs::read_to_string(project.join(".rift-built")).context("missing Lean setup marker")?;
+    let hash = marker.trim();
+    ensure!(
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid Lean setup marker"
+    );
+    let binary = project.join("native").join(hash).join("rift-export");
+    check_executable(&binary)?;
+    ensure!(
+        crate::proof::solver::sha(&binary)? == hash,
+        "native exporter checksum mismatch"
+    );
+    Ok(binary)
+}
+
+struct Installation {
+    prefix: PathBuf,
+    project: PathBuf,
+    packages: PathBuf,
+    exporter: PathBuf,
+}
+
+fn lean_installation() -> Result<Installation> {
     let prefix = env::var_os("RIFT_LEAN_PREFIX")
         .map(PathBuf::from)
         .or_else(|| {
@@ -147,86 +183,61 @@ fn lean_installation() -> Result<(PathBuf, PathBuf, PathBuf)> {
         })
         .context("set RIFT_LEAN_PREFIX to the Lean 4.36.0 installation")?;
     let project = crate::config::data_dir()?.join("lean/4.36.0");
-    let packages = env::var_os("RIFT_MATHLIB_PACKAGES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| project.join(".lake/packages"));
-    ensure!(
-        prefix.join("bin/lean").is_file()
-            && packages
-                .join("mathlib/.lake/build/lib/lean/Mathlib.olean")
-                .is_file(),
-        "Lean 4.36.0 and Mathlib required. Run lean/setup.sh or set RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES"
-    );
-    let prefix = prefix.canonicalize()?;
-    let packages = packages.canonicalize()?;
-    Ok((prefix, project, packages))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub(crate) enum Exporter {
-    NativeLink,
-    NativeCopy,
-    Interpreter { reason: &'static str },
-}
-
-fn copy_exporter(mut source: fs::File, dest: &Path) -> Result<()> {
-    // The source may be replaced by a concurrent reinstall. Copy and hash
-    // the same open file, then read back the staged bytes before publication.
-    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().context("missing tool root")?)?;
-    std::io::copy(&mut source, &mut tmp)?;
-    source.rewind()?;
-    tmp.rewind()?;
-    let digest = |file: &mut fs::File| -> std::io::Result<_> {
-        Ok(blake3::Hasher::new().update_reader(file)?.finalize())
+    let linker = if cfg!(target_os = "macos") {
+        "ld64.lld"
+    } else {
+        "ld.lld"
     };
+    for tool in ["lean", "leanc", "clang", linker] {
+        check_executable(&prefix.join("bin").join(tool))?;
+    }
+    let exporter = installed_exporter(&project)?;
+    let packages = project.join(".lake/packages").canonicalize()?;
+    if let Some(path) = env::var_os("RIFT_MATHLIB_PACKAGES") {
+        ensure!(
+            PathBuf::from(path).canonicalize()? == packages,
+            "RIFT_MATHLIB_PACKAGES must match the packages used during setup"
+        );
+    }
     ensure!(
-        digest(&mut source)? == digest(tmp.as_file_mut())?,
-        "native exporter copy failed integrity check"
+        packages
+            .join("mathlib/.lake/build/lib/lean/Mathlib.olean")
+            .is_file(),
+        "missing Mathlib"
     );
-    tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o500))?;
-    tmp.persist_noclobber(dest)?;
-    Ok(())
-}
-
-fn pin_exporter(source: &Path, dest: &Path) -> Result<Exporter> {
-    let metadata = source.symlink_metadata()?;
-    ensure!(
-        metadata.is_file() && metadata.mode() & 0o111 != 0 && metadata.len() != 0,
-        "invalid native exporter: {}",
-        source.display()
-    );
-    let file = fs::File::open(source)?;
-    let same_file = |m: fs::Metadata| m.dev() == metadata.dev() && m.ino() == metadata.ino();
-    ensure!(
-        same_file(file.metadata()?),
-        "native exporter changed while opening"
-    );
-    match fs::hard_link(source, dest) {
-        Ok(()) => {
+    let built = project.join(".lake/build/lib/lean");
+    for (name, text) in [
+        ("lean-toolchain", TOOLCHAIN),
+        ("lake-manifest.json", LAKE_MANIFEST),
+        ("lakefile.toml", LAKEFILE),
+        ("Export.lean", EXPORT),
+    ] {
+        ensure!(
+            fs::read_to_string(project.join(name)).is_ok_and(|s| s == text),
+            "missing or outdated {name}"
+        );
+    }
+    for &(name, text) in MODULES {
+        ensure!(
+            fs::read_to_string(project.join(format!("{name}.lean"))).is_ok_and(|s| s == text),
+            "missing or outdated {name}.lean"
+        );
+        for ext in ARTIFACTS {
             ensure!(
-                same_file(dest.symlink_metadata()?),
-                "native exporter changed while linking"
+                built.join(format!("{name}.{ext}")).is_file(),
+                "missing {name}.{ext}"
             );
-            Ok(Exporter::NativeLink)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e.into()),
-        Err(e) => {
-            copy_exporter(file, dest)
-                .with_context(|| format!("copy native exporter after hard link failed ({e})"))?;
-            Ok(Exporter::NativeCopy)
         }
     }
+    Ok(Installation {
+        prefix: prefix.canonicalize()?,
+        project,
+        packages,
+        exporter,
+    })
 }
 
-async fn stage_modules(
-    prefix: &Path,
-    project: &Path,
-    packages: &Path,
-    root: &Path,
-    threads: u32,
-) -> Result<(String, Exporter)> {
+fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) -> Result<String> {
     let mut imports = vec![root.to_owned(), prefix.join("lib/lean")];
     for entry in fs::read_dir(packages)? {
         let lib = entry?.path().join(".lake/build/lib/lean");
@@ -242,68 +253,56 @@ async fn stage_modules(
         .ok()
         .context("non-UTF-8 Lean path")?;
     let built = project.join(".lake/build/lib/lean");
-    let mut reuse = project.join(".rift-built").is_file()
-        && project
-            .join(".lake/packages")
-            .canonicalize()
-            .as_deref()
-            .ok()
-            == Some(packages);
+    // Only expose the RIFT library, never Lake's Export module or other build outputs.
     fs::create_dir_all(root.join("RIFT/Solver"))?;
     for &(name, contents) in MODULES {
-        let source = format!("{name}.lean");
-        let artifacts = ["olean", "olean.server", "olean.private", "ir", "ir.sig"]
-            .map(|ext| format!("{name}.{ext}"));
-        fs::write(root.join(&source), contents)?;
-        // A changed dependency invalidates all downstream compiled modules.
-        reuse &= fs::read_to_string(project.join(&source)).is_ok_and(|s| s == contents)
-            && artifacts.iter().all(|file| built.join(file).is_file());
-        if reuse {
-            for file in &artifacts {
-                fs::copy(built.join(file), root.join(file))?;
-            }
-        } else {
-            let mut command = Command::new(prefix.join("bin/lean"));
-            command
-                .current_dir(root)
-                .env("LEAN_PATH", &imports)
-                .env("LEAN_NUM_THREADS", threads.to_string())
-                .args(["-s", "131072", "-o", &artifacts[0], &source]);
-            let (status, out, err) = capture(command, Duration::from_secs(180)).await?;
-            ensure!(status.success(), "failed to precompile {name}: {out}{err}");
-        }
-        for file in std::iter::once(source).chain(artifacts) {
-            fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o444))?;
+        let source = root.join(format!("{name}.lean"));
+        fs::write(&source, contents)?;
+        fs::set_permissions(source, fs::Permissions::from_mode(0o444))?;
+        for ext in ARTIFACTS {
+            let file = format!("{name}.{ext}");
+            let dest = root.join(&file);
+            fs::copy(built.join(file), &dest)?;
+            fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
         }
     }
-    // Never link native code from a submission or from a different library
-    // build. The hard link pins this session's executable across reinstalls.
-    let exporter = if !reuse {
-        Exporter::Interpreter {
-            reason: "library rebuilt",
-        }
-    } else if !project.join(".rift-native").is_file() {
-        Exporter::Interpreter {
-            reason: "native exporter not installed",
-        }
-    } else if fs::read_to_string(project.join("Export.lean"))?
-        != include_str!("../../../../../lean/Export.lean")
-    {
-        Exporter::Interpreter {
-            reason: "exporter source mismatch",
-        }
-    } else {
-        let source = project.join(".lake/build/bin/rift-export");
-        let dest = root
-            .parent()
-            .context("missing tool root")?
-            .join("rift-export");
-        tokio::task::spawn_blocking(move || pin_exporter(&source, &dest)).await??
-    };
-    Ok((imports, exporter))
+    Ok(imports)
 }
 
 impl Environment {
+    pub(crate) fn check_lean() -> Result<()> {
+        lean_installation()
+            .map(|_| ())
+            .context("native Lean installation required, run rift setup")
+    }
+
+    pub(crate) async fn setup_lean() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let dir = source.path();
+        fs::create_dir_all(dir.join("RIFT/Solver"))?;
+        for &(name, text) in MODULES {
+            fs::write(dir.join(format!("{name}.lean")), text)?;
+        }
+        for (name, text) in [
+            ("setup.sh", include_str!("../../../../../lean/setup.sh")),
+            ("lean-toolchain", TOOLCHAIN),
+            ("lake-manifest.json", LAKE_MANIFEST),
+            ("lakefile.toml", LAKEFILE),
+            ("Export.lean", EXPORT),
+            ("solver.py", include_str!("../../../../../lean/solver.py")),
+        ] {
+            fs::write(dir.join(name), text)?;
+        }
+        let status = Command::new("sh")
+            .arg(dir.join("setup.sh"))
+            .env("RIFT_DATA_DIR", crate::config::data_dir()?)
+            .kill_on_drop(true)
+            .status()
+            .await?;
+        ensure!(status.success(), "native Lean setup failed ({status})");
+        Self::check_lean()
+    }
+
     pub(crate) async fn prepare_lean(
         &mut self,
         paths: &SessionPaths,
@@ -351,15 +350,13 @@ impl Environment {
         if crate::bootstrap::using_fixtures() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
             return Ok(());
         }
-        let (prefix, project, packages) = lean_installation()?;
-        let (imports, exporter) = stage_modules(
-            &prefix,
-            &project,
-            &packages,
-            &self.tools_root.join("lean"),
-            threads,
-        )
-        .await?;
+        let Installation {
+            prefix,
+            project,
+            packages,
+            exporter,
+        } = lean_installation()?;
+        let imports = stage_modules(&prefix, &project, &packages, &self.tools_root.join("lean"))?;
         self.exporter = Some(exporter);
         self.access.insert(string(&prefix)?, "read");
         self.access.insert(string(&packages)?, "read");
@@ -380,6 +377,7 @@ impl Environment {
         };
         crate::proof::Replay::new(
             Path::new(prefix),
+            self.exporter.clone().context("missing native exporter")?,
             self.tools_root.clone(),
             &self.environment["LEAN_PATH"],
             crate::proof::solver::Service::new(
@@ -435,6 +433,10 @@ impl Environment {
             .current_dir(dir.path())
             .env_clear()
             .env("RIFT_LEAN_PREFIX", prefix)
+            .env(
+                "RIFT_EXPORT_BIN",
+                self.exporter.as_ref().context("missing native exporter")?,
+            )
             .env("LEAN_PATH", &self.environment["LEAN_PATH"])
             .env("LEAN_NUM_THREADS", &self.environment["LEAN_NUM_THREADS"])
             .env("RIFT_SESSION_ID", session_id.to_string())
@@ -489,77 +491,60 @@ impl BindingWorker {
         );
         let mut message = serde_json::to_vec(&request)?;
         message.push(b'\n');
-        input.write_all(&message).await?;
+        // A worker that failed before the request may already have sent FAIL.
+        let sent = input.write_all(&message).await;
         drop(input);
-        let mut detail = lines.next_line().await?.context("binding worker exited")?;
+        let mut detail = lines
+            .next_line()
+            .await?
+            .context("binding worker exited, see host.log")?;
         while let Some(next) = lines.next_line().await? {
             detail.push('\n');
             detail.push_str(&next);
         }
         let status = self.process.wait().await?;
         ensure!(status.success() && detail.starts_with("PASS:"), "{detail}");
+        sent?;
         Ok(detail)
     }
 }
 
 #[test]
-fn native_exporter_is_pinned_without_overwriting_other_files() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let src = dir.path().join("installed");
-    let link = dir.path().join("link");
-    let copy = dir.path().join("copy");
-    fs::write(&src, b"trusted exporter")?;
-    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
-    assert_eq!(pin_exporter(&src, &link)?, Exporter::NativeLink);
-    assert_eq!(src.metadata()?.ino(), link.metadata()?.ino());
-    copy_exporter(fs::File::open(&src)?, &copy)?;
-    assert_ne!(src.metadata()?.ino(), copy.metadata()?.ino());
-    assert_eq!(copy.metadata()?.mode() & 0o777, 0o500);
-    fs::remove_file(&src)?;
-    fs::write(&src, b"new version")?;
-    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
-    assert!(pin_exporter(&src, &link).is_err());
-    assert!(copy_exporter(fs::File::open(&src)?, &copy).is_err());
-    assert_eq!(fs::read(&link)?, b"trusted exporter");
-    assert_eq!(fs::read(&copy)?, b"trusted exporter");
-    let alias = dir.path().join("alias");
-    std::os::unix::fs::symlink(&src, &alias)?;
-    let dest = dir.path().join("invalid");
-    assert!(pin_exporter(&alias, &dest).is_err());
-    // Simulate a truncated copy. Readback must fail before publication.
-    let mut short = fs::File::open(&src)?;
-    short.seek_relative(1)?;
-    assert!(copy_exporter(short, &dest).is_err());
-    assert!(!dest.exists());
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn native_exporter_survives_cross_device_staging() -> Result<()> {
-    let dest = tempfile::tempdir()?;
-    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
-        return Ok(());
-    };
-    if other.path().metadata()?.dev() == dest.path().metadata()?.dev() {
-        return Ok(());
-    }
-    let src = other.path().join("installed");
-    let staged = dest.path().join("rift-export");
-    fs::write(&src, b"native exporter")?;
-    fs::set_permissions(&src, fs::Permissions::from_mode(0o700))?;
-    assert_eq!(pin_exporter(&src, &staged)?, Exporter::NativeCopy);
-    assert_eq!(fs::read(&staged)?, fs::read(&src)?);
+fn native_exporter_requires_a_complete_setup() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let project = tmp.path();
+    let marker = project.join(".rift-built");
+    assert!(installed_exporter(project).is_err());
+    fs::write(&marker, "")?;
+    assert!(installed_exporter(project).is_err());
+    let binary = project.join("binary");
+    fs::write(&binary, "exporter")?;
+    let hash = crate::proof::solver::sha(&binary)?;
+    fs::write(&marker, &hash)?;
+    let installed = project.join("native").join(hash).join("rift-export");
+    assert!(installed_exporter(project).is_err());
+    fs::create_dir_all(installed.parent().unwrap())?;
+    fs::rename(binary, &installed)?;
+    assert!(installed_exporter(project).is_err());
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(installed_exporter(project)?, installed);
+    fs::write(&installed, "replaced")?;
+    assert!(installed_exporter(project).is_err());
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires Lean 4.36.0 and cached Mathlib"]
 async fn staged_library_compiles_models_and_proofs() -> Result<()> {
-    let (prefix, project, packages) = lean_installation()?;
+    let Installation {
+        prefix,
+        project,
+        packages,
+        ..
+    } = lean_installation()?;
     let work = tempfile::tempdir()?;
     let root = work.path().join("tools/lean");
-    let (imports, _) = stage_modules(&prefix, &project, &packages, &root, 2).await?;
+    let imports = stage_modules(&prefix, &project, &packages, &root)?;
     for &(name, _) in MODULES {
         for ext in ["lean", "olean", "ir"] {
             assert!(
@@ -578,7 +563,8 @@ async fn staged_library_compiles_models_and_proofs() -> Result<()> {
         cmd.current_dir(work.path())
             .env("LEAN_PATH", &imports)
             .args(["-o", &format!("{name}.olean"), &file]);
-        let (status, out, err) = capture(cmd, Duration::from_secs(120)).await?;
+        let (status, out, err) =
+            crate::runtime::process::capture(cmd, Duration::from_secs(120)).await?;
         ensure!(status.success(), "{name}: {out}{err}");
     }
     Ok(())

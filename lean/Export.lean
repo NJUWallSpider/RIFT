@@ -48,15 +48,16 @@ private partial def audit (env : Environment) (localModules : Array Name) (n : N
 private structure Native where
   base : Environment
   dir : System.FilePath
-  attempted : IO.Ref Bool
+  compiled : IO.Ref (Option NameSet)
 
 private unsafe def prepareNative (state : ImportState) (base : Array Import) :
-    IO (Option Native) := do
-  let some dir ← IO.getEnv "RIFT_NATIVE_TMP" | return none
+    IO Native := do
+  let some dir ← IO.getEnv "RIFT_NATIVE_TMP" | throw (IO.userError "missing RIFT_NATIVE_TMP")
+  if dir.isEmpty then throw (IO.userError "empty RIFT_NATIVE_TMP")
   enableInitializersExecution
   let trusted ← withImporting (finalizeImport state base (Elab.async.set {} false)
     0 false true (isModule := true))
-  return some ⟨trusted, dir, ← IO.mkRef false⟩
+  return ⟨trusted, dir, ← IO.mkRef none⟩
 
 private def emitModel (base env : Environment) (names : Array Name) : IO String := do
   let mut decls := {}
@@ -98,24 +99,21 @@ private def buildModel (dir : System.FilePath) (code : String) : IO Unit := do
   else #["-shared", "-Wl,--threads=1"]
   run "clang" (link ++ #["-nostdlib", "-fuse-ld=lld", "Model.o", "-o", "Model.so"])
 
-private unsafe def specialize (native : Option Native) (env : Environment) (names : Array Name) :
+private unsafe def specialize (job : Native) (env : Environment) (names : Array Name) :
     IO Unit := do
-  let some job := native | return
-  -- A worker belongs to one immutable snapshot. Reuse the loaded functions
-  -- across applications without loading a second set of global symbols.
-  if ← job.attempted.get then return
-  job.attempted.set true
-  let start ← IO.monoMsNow
-  try
-    buildModel job.dir (← emitModel job.base env names)
-  catch e =>
-    IO.eprintln s!"Model compilation unavailable, using Lean IR: {e}"
+  -- A resident worker may only reuse code it has actually compiled.
+  if let some compiled ← job.compiled.get then
+    for n in names do
+      unless compiled.contains n do throw (IO.userError s!"uncompiled model dependency {n}")
     return
+  let start ← IO.monoMsNow
+  buildModel job.dir (← emitModel job.base env names)
   Lean.loadPlugin (job.dir / "Model.so") (some "runtime_initialize_RIFTCompiledModel")
+  job.compiled.set (some (names.foldl NameSet.insert {}))
   IO.eprintln s!"Compiled {names.size} model dependencies in {(← IO.monoMsNow) - start} ms"
   IO.FS.writeFile (job.dir / "loaded") "native"
 
-private unsafe def exporter (native : Option Native) (modName decl : Name) (localModules : Array Name) : MetaM (IO Unit) := do
+private unsafe def exporter (native : Native) (modName decl : Name) (localModules : Array Name) : MetaM (IO Unit) := do
   let env ← getEnv
   unless origin env decl == modName do throwError "expected {decl} in module {modName}"
   let .defnInfo d ← getConstInfo decl | throwError "expected a model definition"
@@ -147,7 +145,7 @@ private def layout? (env : Environment) (m : Expr) : Option (Array Expr) := do
 private abbrev Cached := Option (Array Expr × RIFT.Wire.Body)
 
 -- Recheck every application. Only the module environment is reused.
-private unsafe def exportSolve (job : Option Native) (env : Environment) (locals : Array Name)
+private unsafe def exportSolve (job : Native) (env : Environment) (locals : Array Name)
     (backend : String) (cache : Cached) : IO (Cached × Bool) := do
   let term ← IO.ofExcept <| Json.parse (← IO.FS.readFile ".model-0") >>= fromJson? (α := RIFT.Solver.Term)
   let model ← IO.ofExcept term.decode
@@ -206,7 +204,7 @@ private unsafe def serve (locals : Array Name) (once : Option String) : IO Unit 
     catch e =>
       output.putStrLn (toJson e.toString).compress
       output.flush
-      break
+      throw e
     output.flush
     line ← input.getLine
 
@@ -214,48 +212,9 @@ private def request : IO (List String) := do
   let input ← (← IO.getStdin).getLine
   IO.ofExcept (Json.parse input >>= fromJson? (α := List String))
 
--- A one-shot, isolated compiler. Only the environment for the exact plain
--- "import RIFT" header is prepared before submission. Never share this process
--- with an exporter, a different module, or another revision.
-private unsafe def compileOne (dependent : Bool) : IO Unit := do
-  enableInitializersExecution
-  let ctx := Parser.mkInputContext "import RIFT\n" "<preload>"
-  let (base, _, msgs) ← Parser.parseHeader ctx
-  let opts := Elab.async.set {} true
-  let baseImports := Elab.headerToImports base
-  let (_, state) ← (importModulesCore baseImports).run
-  let root ← if dependent then pure none else
-    some <$> withImporting (finalizeImport state baseImports opts 0 true true)
-  let [mod, file, obj] ← request | throw (IO.userError "expected source module")
-  let input := Parser.mkInputContext (← IO.FS.readFile file) file
-  let (header, parser, messages) ← Parser.parseHeader input
-  if Elab.HeaderSyntax.isModule header || messages.hasErrors || msgs.hasErrors then return
-  let imports := Elab.headerToImports header
-  let env ← if let some root := root then do
-    if imports != baseImports then return
-    pure root
-  else do
-    -- Only reuse a preloaded prefix if the local dependency's compiled
-    -- header has exactly that prefix. Otherwise use the stock frontend.
-    if imports.size != baseImports.size || imports.pop != baseImports.pop then return
-    let dep := imports.back!
-    if dep.isMeta || dep.importAll then return
-    let (_, all) ← (importModulesCore imports).run state
-    let some data := all.moduleNameMap[dep.module]?.bind (·.mainModule?) | return
-    if data.imports != baseImports then return
-    withImporting (finalizeImport all imports opts 0 true true)
-  let initial := Elab.Command.mkState (env.setMainModule mod.toName) messages opts
-  let result ← Elab.IO.processCommands input parser initial
-  let state := result.commandState
-  for msg in state.messages.toList do IO.println (← msg.toString)
-  if state.messages.hasErrors then throw (IO.userError "Lean compilation failed")
-  writeModule state.env obj
-
 public unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   Lean.Internal.setThreadStackSize (131072 * 1024)
-  if args == ["--compile"] then return ← compileOne false
-  if args == ["--compile-after"] then return ← compileOne true
   if let "--serve" :: modules := args then
     return ← serve (modules.toArray.map String.toName) none
   if let "--solve" :: backend :: modules := args then

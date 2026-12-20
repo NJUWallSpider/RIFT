@@ -45,11 +45,10 @@ RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With
 
 ## Quick Start
 
-With `rift` and `elan` on `PATH`, open an extracted release or a source checkout and run these commands.
+Put `rift`, Git and elan on `PATH`. Run these commands from an extracted release or source checkout. Setup builds the Lean library and checks native model compilation.
 
 ```sh
 rift setup
-./lean/setup.sh
 rift login
 rift solve examples/first.mps
 ```

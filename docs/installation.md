@@ -35,7 +35,7 @@ Keep the extracted directory together. It contains the CLI, Checker, four solver
 
 ## Set up runtime dependencies
 
-Install [uv 0.13.12](https://github.com/astral-sh/uv/releases/tag/0.13.12) and put it on `PATH`. Check the version with `uv --version`, then run `rift setup`. The installer uses Bash, curl, tar, and a SHA-256 utility. It checks installed solver versions and verifies downloaded files before caching them. In the interactive setup, use ↑/↓ and Space to select optional components, `P` to inspect Python packages, `Y` to approve, and Esc to exit.
+Install [uv 0.13.12](https://github.com/astral-sh/uv/releases/tag/0.13.12) and put it on `PATH`. Check the version with `uv --version`. Install Git and elan, then run `rift setup`. The installer uses Bash, curl, tar, and a SHA-256 utility. It checks installed solver versions and verifies downloaded files before caching them. In the interactive setup, use ↑/↓ and Space to select optional components, `P` to inspect Python packages, `Y` to approve, and Esc to exit.
 
 For unattended setup, `rift setup --yes` approves the required downloads, and `rift setup --with scip --yes` includes SCIP. A solve checks the dependencies it needs. `rift verify` checks the Checker dependency, and `rift login` checks the Codex CLI. Both accept `--yes` for download approval. Dependency URLs and digests are pinned, and downloads honor standard proxy environment variables such as `HTTPS_PROXY`. [Dependency manifest](../dependencies.json)
 
@@ -43,13 +43,13 @@ The cache lives under `dependencies/` in the RIFT data directory. Cache paths in
 
 ## Prepare Lean
 
-With Git and elan on `PATH`, run `./lean/setup.sh` once from the extracted directory or source checkout. This prepares Lean 4.36.0 and a pinned Mathlib with its cached compiled modules. Allow several GB of disk space. Adaptive and the host binding process share the pinned library. The project lives in `lean/4.36.0` under the RIFT data directory.
+`rift setup` installs Lean 4.36.0 and the pinned Mathlib cache through elan and Lake. It builds the RIFT library and native `rift-export`, then compiles, links, loads and exports a small test model. Allow several GB under `lean/4.36.0` in the RIFT data directory.
 
-Setup also builds the native `rift-export` executable. Rerun `./lean/setup.sh` after updating the RIFT Lean library or exporter to refresh it. Inside the export sandbox, the matching executable uses the pinned Lean toolchain to compile the audited model definitions to machine code. A solver export worker reuses the compiled definitions across parameter values in the same snapshot. If the native exporter is unavailable or the model cannot be compiled, RIFT can use Lean IR. The agent uses the same commands in either case.
+Run `rift setup` again after updating the Lean sources or exporter. A solve checks that the installation is complete and matches the executable before starting either lane. A missing or incompatible component stops startup. During a run, native compilation or loading errors fail the affected binding or solver request and appear in the diagnostics.
 
 On Linux the isolated binding process requires `/usr/bin/bwrap` from the `bubblewrap` package and permission to create a user namespace. On macOS it uses `/usr/bin/sandbox-exec`. If the platform cannot isolate the submitted Lean code, binding reports a failure. [Run the modeling tests](modeling.md#run-the-integration-tests)
 
-To reuse a matching installation, set `RIFT_LEAN_PREFIX` to the toolchain directory containing `bin/lean` and `RIFT_MATHLIB_PACKAGES` to the Lake project's `.lake/packages` directory.
+For a custom toolchain, set `RIFT_LEAN_PREFIX` to the Lean 4.36.0 directory containing `bin/lean`, `bin/leanc`, Clang and LLD. If set, `RIFT_MATHLIB_PACKAGES` must resolve to the setup project's `.lake/packages` directory.
 
 ## Sign in
 

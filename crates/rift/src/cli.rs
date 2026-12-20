@@ -36,7 +36,7 @@ pub enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Download and verify RIFT's pinned runtime dependencies.
+    /// Install pinned dependencies and verify native Lean model compilation.
     Setup {
         /// Install optional SCIP or check a locally installed Gurobi or COPT.
         #[arg(

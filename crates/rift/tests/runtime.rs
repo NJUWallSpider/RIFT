@@ -31,6 +31,15 @@ impl Fixture {
         Self { temp, model }
     }
 
+    fn with_lean() -> Self {
+        let f = Self::new();
+        let packages = PathBuf::from(std::env::var_os("RIFT_MATHLIB_PACKAGES").unwrap());
+        let project = packages.parent().unwrap().parent().unwrap();
+        fs::create_dir(f.temp.path().join("lean")).unwrap();
+        symlink(project, f.temp.path().join("lean/4.36.0")).unwrap();
+        f
+    }
+
     fn rift(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rift"));
         command
@@ -850,7 +859,7 @@ fn unfinished_run_preserves_twenty_percent_gap_with_or_without_observer() {
 #[ignore = "requires RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES"]
 fn real_lean_replay_requires_binding_and_rejects_replaced_model_dependencies() {
     use rift_core::{claim::TrustLevel, proof::ProofStatus};
-    let f = Fixture::new();
+    let f = Fixture::with_lean();
     fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
     let result = checked(
         f.solve("limit", 160., true, "json")
@@ -919,7 +928,7 @@ fn real_lean_replay_requires_binding_and_rejects_replaced_model_dependencies() {
 #[ignore = "requires RIFT_LEAN_PREFIX and RIFT_MATHLIB_PACKAGES, plus a working host sandbox"]
 fn real_lean_binding_rebuilds_a_frozen_source_snapshot_and_retries() {
     use rift_core::{claim::TrustLevel, event::BindingStatus};
-    let f = Fixture::new();
+    let f = Fixture::with_lean();
     fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
     let result = checked(
         f.solve("limit", 240.0, true, "json")
@@ -961,6 +970,9 @@ fn real_lean_binding_rebuilds_a_frozen_source_snapshot_and_retries() {
     );
     let good = receipt(2);
     assert_eq!(good["verdict"], "passed");
+    assert_eq!(good["exporter"], "native");
+    assert_eq!(good["model_execution"], "native");
+    assert!(!root.join("tools/rift-export").exists());
     assert_eq!(good["revision"], binding.revision);
     assert_eq!(good["snapshot"], binding.snapshot.to_string());
     assert_ne!(good["snapshot"], bad["snapshot"]);
@@ -1021,7 +1033,7 @@ fn highs_receives_only_improving_checked_artifacts_unless_disabled() {
 #[test]
 #[ignore = "requires RIFT_LEAN_PREFIX, RIFT_MATHLIB_PACKAGES, RIFT_PYTHON with pinned solvers and host sandbox"]
 fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
-    let f = Fixture::new();
+    let f = Fixture::with_lean();
     fs::write(&f.model, include_bytes!("../../../examples/demand.mps")).unwrap();
     let cmd = f
         .solve("limit", 180., true, "json")
@@ -1083,7 +1095,23 @@ fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
     assert_eq!(deps[5].required.as_deref(), Some("297/100"));
     assert_eq!(fs::read_dir(root.join("tools/solves")).unwrap().count(), 5);
     let log = fs::read_to_string(root.join("model-expansions.jsonl")).unwrap();
-    assert_eq!(log.lines().count(), 5);
+    // sub, baseModel, impossible and scalar need separate native libraries.
+    // The second scalar call changes only the argument.
+    let reuse: Vec<_> = log
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["reusedExporter"]
+                .as_bool()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(reuse, [false, false, false, false, true]);
+    let native_log = fs::read_to_string(root.join("tools/export.log")).unwrap();
+    assert_eq!(
+        native_log.matches("model dependencies in").count(),
+        4,
+        "{native_log}"
+    );
     for dep in deps {
         assert_eq!(log.matches(&dep.request_id).count(), 1);
     }

@@ -51,9 +51,10 @@ def configure(project):
                   RIFT_MODEL_BACKENDS="highs,cpSat", RIFT_SOLVER_THREADS="2")
     config.pop("RIFT_SOLVER_ARTIFACTS", None)
     config.pop("RIFT_SOLVER_SERVICE", None)
-    native = project / ".lake/build/bin/rift-export"
-    if (project / ".rift-native").is_file() and native.is_file():
-        config["RIFT_EXPORT_BIN"] = str(native)
+    release = (project / ".rift-built").read_text().strip()
+    native = project / "native" / release / "rift-export"
+    assert os.access(native, os.X_OK) and bind.digest(native) == release
+    config["RIFT_EXPORT_BIN"] = str(native)
     return config, Path(prefix) / "bin/lean"
 
 
@@ -72,6 +73,28 @@ def compile_examples(work, env, lean):
         assert "warning:" not in out, out
     assert not (work / ".rift-solves").exists(), "compilation triggered solver IO"
     print("Compiled API, proofs and validation tests without invoking solvers.", flush=True)
+
+
+def check_native_failures(work, env):
+    # Exercise a real, valid model with an intentionally failing toolchain.
+    root = work / "broken"
+    (root / "bin").mkdir(parents=True)
+    compiler = root / "bin/leanc"
+    compiler.write_text("#!/bin/sh\necho 'compiler probe' >&2\nexit 37\n")
+    compiler.chmod(0o755)
+    config = {**env, "LEAN_SYSROOT": str(root), "RIFT_NATIVE_TMP": str(root)}
+    cmd = [env["RIFT_EXPORT_BIN"], "Demand", "Demand.base"]
+    proc = subprocess.run(cmd, cwd=work, env=config, capture_output=True, text=True, timeout=60)
+    assert proc.returncode and "leanc exited 37: compiler probe" in proc.stderr, proc
+    assert not proc.stdout and not (root / "loaded").exists()
+    config.pop("RIFT_NATIVE_TMP")
+    proc = subprocess.run(cmd, cwd=work, env=config, capture_output=True, text=True, timeout=60)
+    assert proc.returncode and "missing RIFT_NATIVE_TMP" in proc.stderr, proc
+    config.pop("RIFT_EXPORT_BIN")
+    proc = subprocess.run([sys.executable, "-I", LIBRARY / "bind.py", "--serve", "Demand"],
+                          cwd=work, env=config, capture_output=True, text=True, timeout=15)
+    assert proc.returncode and "missing or non-executable native rift-export" in proc.stderr, proc
+    print("Rejected failed native compilation and incomplete native setup.", flush=True)
 
 
 def check_quickstart(work, env, lean):
@@ -208,7 +231,7 @@ def check_bindings(work, env, exact):
             run([*cmd, archive, module, decl, exact[model]], folder, settings, success=error is None)
         receipt = json.loads((folder / "receipt.json").read_text())
         assert receipt["revision"] == 1 and receipt["toolchain"] == env["RIFT_TOOLCHAIN"]
-        assert receipt["exporter"] == ("native" if env.get("RIFT_EXPORT_BIN") else "interpreter")
+        assert receipt["exporter"] == "native"
         assert receipt["model_snapshot_hash"] == bind.digest(archive)
         assert receipt["exact_original_hash"] == bind.digest(exact[model])
         if error:
@@ -218,9 +241,7 @@ def check_bindings(work, env, exact):
             assert receipt["expanded_exact_hash"] == bind.digest(folder / "expanded.jsonl")
             expected = [1, 0] if model == "ranged" else [0, 1]
             assert receipt["variable_map"] == expected
-        if not error and tag in ("ApiBinding", "PreparedLinked", "NoInit"):
-            expected_mode = "native" if env.get("RIFT_EXPORT_BIN") else "lean_ir"
-            assert receipt["model_execution"] == expected_mode, (folder / "compile.log").read_text()
+            assert receipt["model_execution"] == "native", (folder / "compile.log").read_text()
         print(f"{tag} · {receipt['verdict']} (expected)", flush=True)
         return receipt
 
@@ -334,10 +355,10 @@ def main : IO Unit := do
         # Even a cache hit must validate all newly constructed columns.
         assert "duplicateName" in submit((0, 5, 6))
         worker.stdin.close()
-        assert worker.wait(timeout=60) == 0
+        assert worker.wait(timeout=60) != 0
         log = worker.stderr.read()
-        if env.get("RIFT_EXPORT_BIN"):
-            assert log.count("model dependencies in") == 1, log
+        assert "duplicateName" in log, log
+        assert log.count("model dependencies in") == 1, log
     print("Checked worker output, shared linear rows and cache invalidation.", flush=True)
 
 
@@ -381,6 +402,7 @@ def main():
             exact[model].write_text(run([checker, "--exact", EXAMPLES / f"{model}.mps"], work, env))
         check_comparator(work, exact)
         compile_examples(work, env, lean)
+        check_native_failures(work, env)
         check_quickstart(work, env, lean)
         check_replay(work, env, lean, run)
         check_solutions(work, env, lean, checker)

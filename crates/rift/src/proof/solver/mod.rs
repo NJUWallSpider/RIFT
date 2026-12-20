@@ -64,7 +64,7 @@ struct Record {
     offset: String,
 }
 
-fn sha(path: &Path) -> Result<String> {
+pub(crate) fn sha(path: &Path) -> Result<String> {
     ensure!(path.symlink_metadata()?.is_file(), "expected regular file");
     let mut hash = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut hash)?;

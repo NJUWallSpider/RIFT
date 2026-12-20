@@ -53,6 +53,7 @@ mod tests {
 
 #[derive(Default)]
 struct Downloads {
+    lean: bool,
     archives: Vec<&'static str>,
     wheels: Vec<(&'static str, &'static Download)>,
 }
@@ -88,6 +89,9 @@ impl Downloads {
             .collect();
         if !self.wheels.is_empty() {
             labels.push(format!("Adaptive Python packages ({})", self.wheels.len()));
+        }
+        if self.lean {
+            labels.push("Lean 4.36.0 and Mathlib via elan and Lake".into());
         }
         labels
     }
@@ -199,7 +203,10 @@ fn download_label(name: &str) -> String {
 pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     local_uv().await?;
     let solvers = survey().await;
-    let mut downloads = Downloads::default();
+    let mut downloads = Downloads {
+        lean: crate::agent::Environment::check_lean().is_err(),
+        ..Default::default()
+    };
     downloads.add("gmp");
     downloads.python(true)?;
     downloads.codex();
@@ -235,6 +242,7 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     }
     install(downloads).await?;
     Installation::locate().await?;
+    crate::agent::Environment::setup_lean().await?;
     println!(
         "RIFT dependencies are ready in {}. Run rift login to sign in.",
         dependencies::root()?.display()
@@ -247,6 +255,7 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
     if using_fixtures() {
         return Ok(uv);
     }
+    crate::agent::Environment::check_lean()?;
     let backend = config.settings.solver.backend;
     let policy = &config.settings.adaptive.backends;
     let solvers = survey().await;

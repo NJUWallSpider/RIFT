@@ -13,11 +13,10 @@ HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且�
 
 ## 开始使用
 
-发行包面向 Apple Silicon 上的 macOS 15+ 和 x86-64 上的 Ubuntu 24.04。安装 uv 0.13.12 和 elan，解压发行包并将其 `bin/` 加入 `PATH`。首次使用时在解压目录运行以下命令。
+发行包面向 Apple Silicon 上的 macOS 15+ 和 x86-64 上的 Ubuntu 24.04。安装 uv 0.13.12、Git 和 elan，解压发行包并将其 `bin/` 加入 `PATH`。首次使用时在解压目录运行以下命令。`rift setup` 会构建 Lean 库并验证模型原生编译。
 
 ```sh
 rift setup
-./lean/setup.sh
 rift login
 rift solve examples/first.mps
 ```

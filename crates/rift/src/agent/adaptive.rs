@@ -170,7 +170,7 @@ impl Adaptive {
                 &self.paths.adaptive.join("environment.json"),
                 &json!({
                     "filesystem": "restricted",
-                    "exporter": self.environment.exporter,
+                    "exporter": self.environment.exporter.as_ref().map(|_| json!({"mode": "native"})),
                     "network": self.config.settings.adaptive.network,
                     "backend_policy_advisory": self.environment.backend_policy_advisory(),
                     "report_transport": if cfg!(target_os = "linux") { "linux_mailbox_to_unix" } else { "unix" },
@@ -327,7 +327,6 @@ impl Adaptive {
                 Ok(detail)
             }
             .await;
-            let retry = result.is_err();
             (binding.status, binding.detail) = match result {
                 Ok(detail) => (BindingStatus::Passed, detail),
                 Err(error) => (
@@ -342,9 +341,6 @@ impl Adaptive {
                 .is_err()
             {
                 break;
-            }
-            if retry && !bindings.is_closed() && !self.stop.is_cancelled() {
-                ready = Some(prepare().await);
             }
         }
     }

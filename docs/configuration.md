@@ -101,7 +101,7 @@ Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs 
 
 By default RIFT inherits the host's memory limits. This includes Lean compilation, model binding, export, Replay and solver processes. To set a shared budget on Linux, use `[resources].memory_limit_mib` or `--memory-limit-mib` with a positive integer. RIFT sets `memory.max` on the solve's cgroup and reports a startup error if it cannot enforce a requested limit. The session manifest records the requested limit in MiB. Existing host limits still apply.
 
-RIFT pins the installed native Lean exporter in each session. If a hard link fails across filesystems, RIFT verifies a private copy with BLAKE3 before use. Check `adaptive/environment.json` for `exporter.mode` (`native_link`, `native_copy` or `interpreter`) and the fallback reason when applicable. Each binding receipt also records which exporter ran.
+Each session uses the read-only `rift-export` installed by `rift setup` under its SHA-256 digest. The run directory can be on a different filesystem. `adaptive/environment.json` records `exporter.mode` as `native`.
 
 On Linux, RIFT uses CPU affinity to allocate cores to Baseline and a separate set to Adaptive and Observer. If a writable cgroup v2 subtree is available, RIFT also applies a CPU quota to the solve. With affinity alone, no cgroup quota is applied. On macOS, RIFT passes the thread count to the solver without imposing Linux-style resource limits.
 
