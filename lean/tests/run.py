@@ -229,13 +229,16 @@ def check_bindings(work, env, exact):
     ranged = (API / "Ranged.lean").read_text()
     api = {"BaseModel": (API / "BaseModel.lean").read_text()}
     api_receipt = submit("ApiBinding", api, "BaseModel", "baseModel")
-    # Exercise native code generation for an Agent-defined data structure.
+    # A local structure and a generic array accessor both need compiler metadata.
     linked = {**api, "Linked": """import BaseModel
-structure InstanceData where
-  cost : Fin 2 → Rat
-  name : Fin 2 → String
-def inputs : InstanceData := ⟨price, colName⟩
-def instanceModel := build (.fin 2) inputs.cost inputs.name
+structure Table (α : Type) where
+  size : Nat
+  get : Nat → α
+def table {α : Type} [Inhabited α] (xs : List α) : Table α :=
+  let a := xs.toArray
+  ⟨a.size, fun i => a[i]!⟩
+def costs := table ([1, 2] : List Rat)
+def instanceModel := build (.fin 2) (fun i => costs.get i.val) colName
 """}
     linked_receipt = submit("PreparedLinked", linked, "Linked", "instanceModel", prepared=True)
     assert linked_receipt["expanded_exact_hash"] == api_receipt["expanded_exact_hash"]

@@ -180,7 +180,9 @@ private unsafe def exportSolve (job : Option Native) (env : Environment) (locals
 private unsafe def serve (locals : Array Name) (once : Option String) : IO Unit := do
   let imports := #[{module := `RIFT : Import}] ++ locals.map fun n => {module := n}
   let base : Array Import := #[imports[0]!]
-  let (_, state) ← (importModulesCore base).run
+  -- The generated module can specialize generic model functions that use
+  -- RIFT's public imports (e.g. Array.mk). Keep that visibility for codegen.
+  let (_, state) ← (importModulesCore base (isExported := true)).run
   let job ← prepareNative state base
   let input ← IO.getStdin
   let first ← match once with
@@ -261,7 +263,7 @@ public unsafe def main (args : List String) : IO Unit := do
   -- Load only trusted imports during the host rebuild. The compiler and
   -- exporter stay in separate sandboxes. No submitted initializer runs.
   let base : Array Import := #[{module := `RIFT}]
-  let (_, state) ← (importModulesCore base).run
+  let (_, state) ← (importModulesCore base (isExported := true)).run
   let job ← prepareNative state base
   let args ← if args == ["--wait"] then request else pure args
   let mod :: decl :: deps := args | throw (IO.userError "expected module and declaration")
