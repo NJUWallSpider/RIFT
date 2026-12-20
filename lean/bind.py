@@ -10,15 +10,11 @@ import stat
 import subprocess
 import sys
 from contextlib import ExitStack, contextmanager
-from fractions import Fraction
-from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 TOOLS = Path(__file__).resolve().parent
 IDENT = re.compile(r"[^\W\d][\w']*(?:\.[^\W\d][\w']*)*")
-RATIONAL = re.compile(r"-?[0-9]+(?:/[1-9][0-9]*)?")
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_FILES = 1024
 
 
@@ -37,108 +33,6 @@ def digest(path):
 
 def identity(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
-@lru_cache(maxsize=100000)
-def rational(text):
-    if type(text) is not str or not RATIONAL.fullmatch(text):
-        raise ValueError(f"expected exact fraction, got {text!r}")
-    num, _, den = text.partition("/")
-    return int(num) if not den or den == "1" else Fraction(int(num), int(den))
-
-
-def bound(text):
-    return None if text is None else rational(text)
-
-
-def valid_name(name):
-    return type(name) is str and name and not CONTROL.search(name)
-
-
-def record(stream, tag, size):
-    fields = json.loads(next(stream, "null"))
-    require(type(fields) is list and len(fields) == size and fields[0] == tag,
-            f"expected {tag} record of length {size}")
-    return fields[1:]
-
-
-def terms(pairs, names):
-    require(type(pairs) is list, "missing terms")
-    result = {}
-    for pair in pairs:
-        require(type(pair) is list and len(pair) == 2, "malformed term")
-        i, q = pair
-        if type(i) is not int or not 0 <= i < len(names):
-            raise ValueError(f"invalid column index {i}")
-        key = names[i]
-        if key in result:
-            raise ValueError(f"duplicate term for column {key}")
-        result[key] = rational(q)
-        if not result[key]:
-            raise ValueError(f"zero term for column {key}")
-    return result
-
-
-def read_linear(stream):
-    version, sense, offset, n, m = record(stream, "rift-linear", 6)
-    require(type(version) is int and version == 1, "unsupported model version")
-    require(sense in ("min", "max") and type(n) is int and type(m) is int and n >= 0 and m >= 0,
-            "invalid objective sense or model dimensions")
-    columns = {}
-    for _ in range(n):
-        name, kind, lo, hi = record(stream, "c", 5)
-        require(valid_name(name) and name not in columns, f"invalid or duplicate column {name}")
-        require(kind in ("real", "int"), f"unsupported domain for column {name}")
-        columns[name] = (kind, bound(lo), bound(hi))
-    names = list(columns)
-    costs = terms(record(stream, "o", 2)[0], names)
-
-    def rows():
-        for _ in range(m):
-            name, relation, rhs, pairs = record(stream, "r", 5)
-            require(valid_name(name) and relation in ("E", "G", "L"), f"invalid row {name}")
-            yield name, (relation, rational(rhs), terms(pairs, names))
-        require(stream.read(1) == "", "unexpected trailing records")
-    return (sense, rational(offset)), columns, costs, rows()
-
-
-def compare(original, expanded):
-    """Hold original rows once. Consume the second stream row by row, in any order."""
-    with original.open() as a, expanded.open() as b:
-        obj, columns, costs, expected = read_linear(a)
-        other, actual, weights, submitted = read_linear(b)
-        require(obj == other, f"objective sense/offset: MPS={obj}, Lean={other}")
-        order = {name: i for i, name in enumerate(columns)}
-        for key, value in columns.items():
-            require(key in actual, f"missing column {key}")
-            if actual[key] != value:
-                raise ValueError(f"column {key} domain: MPS={value}, Lean={actual[key]}")
-            if costs.get(key, 0) != weights.get(key, 0):
-                raise ValueError(f"column {key} objective: MPS={costs.get(key, 0)}, Lean={weights.get(key, 0)}")
-        for key in actual:
-            require(key in columns, f"extra column {key}")
-        rows = {}
-        for key, value in expected:
-            require(key not in rows, f"duplicate original row {key}")
-            rows[key] = value
-        count = len(rows)
-        for key, (op, rhs, values) in submitted:
-            require(key in rows, f"extra or duplicate row {key}")
-            rel, value, entries = rows.pop(key)
-            if (op, rhs) != (rel, value):
-                detail = f"row {key}: MPS={rel} {value}, Lean={op} {rhs}"
-                if op != rel:
-                    constructor = {"G": ".ge", "L": ".le", "E": ".eq"}[rel]
-                    detail += f". To preserve the MPS row, use {constructor} with the original coefficients."
-                raise ValueError(detail)
-            if entries != values:
-                for col in sorted(entries.keys() | values.keys()):
-                    if entries.get(col) != values.get(col):
-                        raise ValueError(f"row {key}, column {col}: MPS={entries.get(col, 0)}, Lean={values.get(col, 0)}")
-        if rows:
-            raise ValueError(f"missing row {next(iter(rows))}")
-        return {"columns": len(columns), "rows": count,
-                "variable_map": [order[key] for key in actual]}
 
 
 def module_path(name):
@@ -221,24 +115,35 @@ def native_exporter():
 def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=None,
              serve=False, waiting=False, threads=None):
     harness = TOOLS / "Export.lean"
-    readable = [prefix, *roots, source, artifacts, harness]
-    # The native executable is host-installed. It runs either a single
-    # isolated compiler or the fixed exporter, never both in one process.
     native = native_exporter() if args[:2] == ["--run", str(harness)] else None
-    if native:
-        readable.append(native)
-    cmd = sandbox(prefix, readable, writable, native)
-    threads = str(threads or min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
-    if native:
-        cmd += [str(native), *args[2:]]
-    else:
-        cmd += [str(prefix / "bin/lean"), "-s", "131072", "-j", threads, *args]
-    env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
-           "LEAN_SYSROOT": str(prefix),
-           "PATH": str(prefix / "bin"), "LANG": "en_US.UTF-8", "LEAN_NUM_THREADS": threads}
-    # Keep Lean's temporary files (including bv_decide certificates) inside the sandbox.
-    if writable:
-        env["TMPDIR"] = str(writable)
+    with ExitStack() as scope:
+        scratch = None
+        if native and args[2] not in ("--compile", "--compile-after"):
+            # Only the isolated exporter can populate or load this directory.
+            scratch = Path(scope.enter_context(TemporaryDirectory(dir=writable or Path.cwd())))
+            writable = writable or scratch
+        readable = [prefix, *roots, source, artifacts, TOOLS / "Export.lean"]
+        if native:
+            readable.append(native)
+        cmd = sandbox(prefix, readable, writable, native)
+        threads = str(threads or min(2, int(os.environ.get("LEAN_NUM_THREADS", "2"))))
+        if native:
+            cmd += [str(native), *args[2:]]
+        else:
+            cmd += [str(prefix / "bin/lean"), "-s", "131072", "-j", threads, *args]
+        env = {"LEAN_PATH": os.pathsep.join(map(str, [*roots, artifacts])),
+               "LEAN_SYSROOT": str(prefix),
+               "PATH": str(prefix / "bin"), "LANG": "en_US.UTF-8", "LEAN_NUM_THREADS": threads}
+        # Keep Lean's temporary files (including bv_decide certificates) inside the sandbox.
+        if writable:
+            env["TMPDIR"] = str(writable)
+        if scratch:
+            env["RIFT_NATIVE_TMP"] = str(scratch)
+        yield scope.enter_context(_launch(cmd, env, source, scratch, output, serve, waiting))
+
+
+@contextmanager
+def _launch(cmd, env, source, scratch, output, serve, waiting):
     if serve:
         limit()
         os.execve(cmd[0], cmd, env)
@@ -256,6 +161,7 @@ def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=No
                         errors.seek(max(start, errors.tell() - 2400))
                         detail = errors.read().decode(errors="replace")
                     raise ValueError(f"Lean exited {result.returncode}. {detail}")
+                return "native" if scratch and (scratch / "loaded").is_file() else "lean_ir"
             try:
                 yield finish
             finally:
@@ -265,7 +171,7 @@ def lean_job(prefix, roots, source, artifacts, args, *, writable=None, output=No
 
 def run_lean(*args, **kwargs):
     with lean_job(*args, **kwargs) as finish:
-        finish()
+        return finish()
 
 
 def rebuild(prefix, roots, source, lookup, built, files, module, threads, warm):
@@ -384,15 +290,18 @@ def bind(original, receipt, submission):
             "declaration_name", "module", "dependencies")})
         args = [module, decl, *compiled]
         if export:
-            export(args)
+            receipt["model_execution"] = export(args)
         else:
-            run_lean(prefix, roots, source, built, [*harness, *args], output=out, threads=1)
+            receipt["model_execution"] = run_lean(
+                prefix, roots, source, built, [*harness, *args], output=out, threads=1)
     receipt["expanded_exact_hash"] = digest(expanded)
-    matched = None
-    if submission is None:
-        print("COMPARE", flush=True)
-        matched = json.loads(input())
-    receipt.update(matched or compare(original, expanded))
+    # Run inside the managed binding process group so cancellation also stops
+    # large comparisons. Only the host supplies these paths and the executable.
+    rift = os.environ.get("RIFT_COMPARATOR", TOOLS / "bin/rift")
+    match = subprocess.run([rift, "model", "compare", original, expanded],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=360)
+    require(match.returncode == 0, match.stderr.strip() or f"comparison exited {match.returncode}")
+    receipt.update(json.loads(match.stdout))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ mod artifact;
 mod backend;
 mod bootstrap;
 mod cli;
+mod compare;
 mod config;
 mod framing;
 mod ipc;
@@ -54,6 +55,13 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         Some(Command::Model {
             command: cli::ModelCommand::Bind { module, decl },
         }) => report::bind(module, decl).await,
+        Some(Command::Model {
+            command: cli::ModelCommand::Compare { original, expanded },
+        }) => {
+            let result = compare::match_files(&original, &expanded)?;
+            serde_json::to_writer(std::io::stdout().lock(), &result)?;
+            Ok(0)
+        }
         Some(Command::Setup { optional, yes }) => {
             bootstrap::setup(optional, yes).await?;
             Ok(0)

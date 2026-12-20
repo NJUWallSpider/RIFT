@@ -1,4 +1,3 @@
-mod compare;
 use super::{Environment, string};
 use crate::{
     config::SolveConfig,
@@ -491,24 +490,8 @@ impl BindingWorker {
         let mut message = serde_json::to_vec(&request)?;
         message.push(b'\n');
         input.write_all(&message).await?;
-        let mut line = lines.next_line().await?.context("binding worker exited")?;
-        if line == "COMPARE" {
-            let original = self.original.clone();
-            let expanded = self.dir.path().join("expanded.jsonl");
-            let reply = tokio::task::spawn_blocking(move || {
-                let mut bytes = serde_json::to_vec(&compare::match_files(&original, &expanded))?;
-                bytes.push(b'\n');
-                Ok::<_, serde_json::Error>(bytes)
-            })
-            .await??;
-            input.write_all(&reply).await?;
-            line = lines
-                .next_line()
-                .await?
-                .context("missing binding verdict")?;
-        }
         drop(input);
-        let mut detail = line;
+        let mut detail = lines.next_line().await?.context("binding worker exited")?;
         while let Some(next) = lines.next_line().await? {
             detail.push('\n');
             detail.push_str(&next);

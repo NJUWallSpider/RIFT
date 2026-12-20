@@ -100,6 +100,11 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum ModelCommand {
+    #[command(hide = true)]
+    Compare {
+        original: PathBuf,
+        expanded: PathBuf,
+    },
     Bind {
         #[arg(long)]
         module: String,

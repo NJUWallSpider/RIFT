@@ -147,12 +147,9 @@ def check_solutions(work, env, lean, checker):
 
 
 def expect_difference(original, expanded, detail):
-    try:
-        bind.compare(original, expanded)
-    except ValueError as exc:
-        assert detail in str(exc), (detail, exc)
-    else:
-        raise AssertionError(f"accepted change to {detail}")
+    proc = subprocess.run([os.environ["RIFT_COMPARATOR"], "model", "compare", original, expanded],
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode and detail in proc.stderr, (detail, proc)
 
 
 def check_comparator(work, exact):
@@ -191,22 +188,22 @@ def check_comparator(work, exact):
 
 
 def check_bindings(work, env, exact):
-    def submit(tag, files, module, decl, model="demand", error=None, *, prepared=False):
+    def submit(tag, files, module, decl, model="demand", error=None, *, prepared=False, threads=2):
         folder = work / tag
         folder.mkdir()
         archive = folder / "archive.jsonl"
         archive.write_text("".join(json.dumps(item) + "\n" for item in sorted(files.items())))
-        settings = {**env, "RIFT_SESSION_ID": "test-session",
+        settings = {**env, "RIFT_SESSION_ID": "test-session", "LEAN_NUM_THREADS": str(threads),
                     "RIFT_MODEL_ID": bind.digest(EXAMPLES / f"{model}.mps")}
         cmd = [sys.executable, "-I", LIBRARY / "bind.py"]
         if prepared:
             request = [str(archive), module, decl, 1, "snapshot"]
             proc = subprocess.run([*cmd, "--prepare", exact[model]], cwd=folder, env=settings,
-                                  input=json.dumps(request) + "\nnull\n", text=True,
+                                  input=json.dumps(request) + "\n", text=True,
                                   capture_output=True, timeout=420)
             assert (proc.returncode == 0) == (error is None), (proc.stdout, proc.stderr)
             if not error:
-                assert proc.stdout.startswith("COMPARE\nPASS:"), proc.stdout
+                assert proc.stdout.startswith("PASS:"), proc.stdout
         else:
             run([*cmd, archive, module, decl, exact[model]], folder, settings, success=error is None)
         receipt = json.loads((folder / "receipt.json").read_text())
@@ -221,6 +218,9 @@ def check_bindings(work, env, exact):
             assert receipt["expanded_exact_hash"] == bind.digest(folder / "expanded.jsonl")
             expected = [1, 0] if model == "ranged" else [0, 1]
             assert receipt["variable_map"] == expected
+        if not error and tag in ("ApiBinding", "PreparedLinked", "NoInit"):
+            expected_mode = "native" if env.get("RIFT_EXPORT_BIN") else "lean_ir"
+            assert receipt["model_execution"] == expected_mode, (folder / "compile.log").read_text()
         print(f"{tag} · {receipt['verdict']} (expected)", flush=True)
         return receipt
 
@@ -261,7 +261,7 @@ def candidate := (fun (_ : ∀ x y : BitVec 8, x &&& (x ||| y) = x)
     # No user-defined entry point or initialization should run in the export process.
     extra = demand + '\ninitialize IO.println "unexpected initializer"\n' \
         'def main : IO Unit := IO.println "unexpected main"\n'
-    updated = submit("NoInit", {"Demand": extra}, "Demand", "Demand.base")
+    updated = submit("NoInit", {"Demand": extra}, "Demand", "Demand.base", threads=1)
     assert accepted["model_decl_identity"] != updated["model_decl_identity"]
     assert accepted["expanded_exact_hash"] == updated["expanded_exact_hash"]
 
@@ -308,7 +308,7 @@ def main : IO Unit := do
     (folder / ".native").write_text("[]")
     cmd = [sys.executable, "-I", "-B", LIBRARY / "bind.py", "--serve", "Batch"]
     with subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, text=True) as worker:
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as worker:
         def submit(args):
             expr = {"const": {"name": "batch", "levels": []}}
             for n in args:
@@ -325,6 +325,9 @@ def main : IO Unit := do
         assert "duplicateName" in submit((0, 5, 6))
         worker.stdin.close()
         assert worker.wait(timeout=60) == 0
+        log = worker.stderr.read()
+        if env.get("RIFT_EXPORT_BIN"):
+            assert log.count("model dependencies in") == 1, log
     print("Checked worker output, shared linear rows and cache invalidation.", flush=True)
 
 
@@ -350,10 +353,13 @@ def main():
     data = Path(os.environ.get("RIFT_DATA_DIR", base))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, default=data / "lean/4.36.0")
+    parser.add_argument("--rift", type=Path, default=os.environ.get(
+        "RIFT_COMPARATOR", LIBRARY.parent / "bin/rift"))
     parser.add_argument("--checker", type=Path, default=os.environ.get(
         "RIFT_SOLCHECKER_PATH", LIBRARY.parent / "bin/rift-solchecker"))
     parser.add_argument("--no-bind", action="store_true", help="skip platform-specific isolation tests")
     args = parser.parse_args()
+    os.environ["RIFT_COMPARATOR"] = str(args.rift.resolve(strict=True))
     env, lean = configure(args.project.resolve())
     checker = args.checker.resolve(strict=True)
     check_lp_dual()

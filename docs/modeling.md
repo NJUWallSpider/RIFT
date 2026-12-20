@@ -142,4 +142,4 @@ uv pip install --offline --no-index --no-deps --no-build --python "$work/venv/bi
 "$work/venv/bin/python" lean/tests/run.py
 ```
 
-For a source checkout, pass `--checker /absolute/path/to/rift-solchecker`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests independent Replay and isolated binding. `--no-bind` skips the platform-dependent binding tests.
+For a source checkout, pass `--checker /absolute/path/to/rift-solchecker --rift /absolute/path/to/rift`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests independent Replay and isolated binding. `--no-bind` skips the platform-dependent binding tests.
