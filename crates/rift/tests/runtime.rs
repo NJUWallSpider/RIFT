@@ -452,6 +452,65 @@ fn conflicting_adaptive_report_is_revoked_and_the_active_turn_is_steered() {
 }
 
 #[test]
+fn blocked_goal_retries_once_and_only_progress_can_wake_it_again() {
+    use rift_core::state::AgentGoalStatus;
+    for (agent, worker, retries) in [
+        ("blocked_again", "uncertain", 1),
+        ("blocked_limited", "uncertain", 0),
+        ("blocked_progress", "bound_hold", 2),
+    ] {
+        let fixture = Fixture::new();
+        let trace = fixture.temp.path().join("codex.trace");
+        let result = checked(
+            fixture
+                .solve(worker, 10.0, true, "json")
+                .env("RIFT_TEST_CODEX_SCENARIO", agent)
+                .env("RIFT_TEST_CODEX_TRACE", &trace)
+                .output()
+                .unwrap(),
+            0,
+        );
+        let history = fs::read_to_string(fixture.root().join("events.jsonl")).unwrap();
+        let trace = fs::read_to_string(trace).unwrap();
+        let goal = result.adaptive.goal.as_ref().expect("blocked goal");
+        assert_eq!(goal.resume_count, retries, "{agent} {result:?} {trace}");
+        assert_eq!(goal.blocked_count, if retries == 0 { 1 } else { 2 });
+        assert_eq!(
+            trace.matches("thread/goal/get").count(),
+            retries.max(1) as usize
+        );
+        assert_eq!(
+            trace.matches("thread/goal/set").count(),
+            2 + retries as usize
+        );
+        assert_eq!(trace.matches("turn/steer").count(), retries as usize);
+        assert!(!trace.contains("turn/start"));
+        assert_eq!(
+            history.matches("\"type\":\"adaptive_blocked\"").count(),
+            goal.blocked_count as usize
+        );
+        assert_eq!(
+            history.matches("\"type\":\"adaptive_resumed\"").count(),
+            retries as usize
+        );
+        if agent == "blocked_progress" {
+            assert_eq!(goal.status, AgentGoalStatus::Active);
+            assert_eq!(result.status, TerminationReason::Optimal);
+            assert_eq!(result.statistics.conflicts, 1);
+            assert_eq!(
+                result.termination.trust,
+                Some(rift_core::claim::TrustLevel::SolverReported)
+            );
+        } else {
+            assert_eq!(goal.status, AgentGoalStatus::Blocked);
+            assert!(goal.blocked_since_ms.is_some());
+            assert_eq!(goal.last_error.is_some(), agent == "blocked_limited");
+            assert_eq!(result.status, TerminationReason::Exhausted);
+        }
+    }
+}
+
+#[test]
 fn controller_stops_adaptive_at_deadline_even_if_a_goal_turn_has_already_ended() {
     use rift_core::event::{Lane, LaneExitKind};
 
@@ -484,6 +543,14 @@ fn controller_stops_adaptive_at_deadline_even_if_a_goal_turn_has_already_ended()
             "{scenario}"
         );
         if scenario == "completed" {
+            assert!(!trace.contains("thread/goal/get"));
+            assert!(!trace.contains("turn/steer"));
+            assert!(result.adaptive.goal.is_none());
+            assert!(
+                !fs::read_to_string(fixture.root().join("events.jsonl"))
+                    .unwrap()
+                    .contains("adaptive_blocked")
+            );
             assert_eq!(
                 trace
                     .lines()

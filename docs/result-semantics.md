@@ -44,6 +44,9 @@ Only a global bound supports a bound premise. A minimum requires `B ≥ L` and a
 | `termination.trust`, `termination.supporting_claims` | Trust and claim IDs behind the final decision. Use the IDs to find the underlying events in `events.jsonl`. |
 | `solution_artifact` and `solution_hash` | The checked incumbent relative to the session directory and its artifact hash, when available. |
 | `baseline`, `adaptive`, `statistics` | Per-track outcomes and run statistics, including reported model-token usage where available. |
+| `adaptive.goal` | Present only after Codex reports `blocked`. Tracks the goal state (`blocked`, `resuming`, or `active`), block and resume counts, timing, the latest recovery trigger and any error. `adaptive.status` still describes the lane process. |
+
+After the first block, RIFT waits for the turn and outstanding checks and solves to finish, then requests one retry in the same thread. Further retries require progress, such as a new proof goal, a rejected proof, a binding result, a claim change or an improved effective bound from Baseline. The first bound qualifies. Later improvements accumulate from the start of the block and must reach `max(1, |previous bound|) × max(gap tolerance, 0.0001)`. A resume counts only when a new turn starts. Baseline can still finish immediately. If Baseline has exited and there is no pending work or reason to retry, RIFT ends the search as `exhausted` or `resource_limit`.
 
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 

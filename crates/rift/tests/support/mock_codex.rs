@@ -238,6 +238,20 @@ fn serve(
                     }}),
                 )?;
             }
+            "thread/goal/get" if scenario.starts_with("blocked_") => {
+                ensure!(adaptive_turn.is_none(), "recovery interrupted a live turn");
+                let status = if scenario == "blocked_limited" {
+                    "usageLimited"
+                } else {
+                    "blocked"
+                };
+                send(
+                    &mut output,
+                    json!({"id":id, "result":{"goal":{
+                        "threadId":"test-thread", "status":status
+                    }}}),
+                )?;
+            }
             "thread/goal/set" => {
                 ensure!(
                     !observer && params["threadId"] == "test-thread",
@@ -252,6 +266,21 @@ fn serve(
                 )?;
                 if status == "paused" {
                     ensure!(params["origin"] == "automatic", "goal pause origin");
+                    if scenario.starts_with("blocked_") {
+                        goal_status(&mut output, "test-thread", None, "paused")?;
+                    }
+                    continue;
+                }
+                if scenario.starts_with("blocked_") && params["origin"] == "automatic" {
+                    ensure!(status == "active" && params.get("objective").is_none());
+                    ensure!(adaptive_turn.is_none() && turns < 2);
+                    turns += 1;
+                    let turn = if turns == 1 { "turn-2" } else { "turn-3" };
+                    goal_status(&mut output, "test-thread", None, "active")?;
+                    goal_turn(&mut output, turn, "inProgress")?;
+                    adaptive_turn = Some(turn);
+                    // Delayed notice from the prior turn must not start a second retry.
+                    goal_status(&mut output, "test-thread", Some("turn-1"), "blocked")?;
                     continue;
                 }
                 ensure!(
@@ -310,7 +339,26 @@ fn serve(
                 goal_turn(&mut output, "turn-1", "inProgress")?;
                 adaptive_turn = Some("turn-1");
                 let cli = Path::new("rift");
-                if scenario == "no_goal" || scenario == "open_gap" {
+                if scenario.starts_with("blocked_") {
+                    if scenario == "blocked_progress" {
+                        wait_for_status(&environment, |s| s["baseline"]["dual"].is_object())?;
+                        std::fs::write("before.sol", b"=obj= 6\nx 6\n")?;
+                        run_report(
+                            cli,
+                            &environment,
+                            &["report", "solution", "before.sol"],
+                            true,
+                        )?;
+                    }
+                    for _ in 0..150 {
+                        send(
+                            &mut output,
+                            json!({"method":"item/commandExecution/outputDelta","params":{"delta":"output"}}),
+                        )?;
+                    }
+                    blocked_turn(&mut output, &environment, "turn-1", 1)?;
+                    adaptive_turn = None;
+                } else if scenario == "no_goal" || scenario == "open_gap" {
                     if scenario == "open_gap" {
                         wait_for_primal(cli, &environment)?;
                         run_report(
@@ -497,6 +545,18 @@ fn serve(
                         adaptive_turn = Some("turn-2");
                     }
                 } else if scenario != "await_stop" {
+                    if scenario == "completed" {
+                        goal_status(&mut output, "other", Some("turn-1"), "blocked")?;
+                        for status in [
+                            "active",
+                            "paused",
+                            "usageLimited",
+                            "budgetLimited",
+                            "complete",
+                        ] {
+                            goal_status(&mut output, "test-thread", Some("turn-1"), status)?;
+                        }
+                    }
                     let status = if scenario == "turn_failure" {
                         "failed"
                     } else {
@@ -504,6 +564,40 @@ fn serve(
                     };
                     goal_turn(&mut output, "turn-1", status)?;
                     adaptive_turn = None;
+                }
+            }
+            "turn/steer" if scenario.starts_with("blocked_") => {
+                ensure!(params["expectedTurnId"].as_str() == adaptive_turn);
+                let turn = adaptive_turn.context("missing turn")?;
+                ensure!(params["input"].to_string().contains("rift status"));
+                send(&mut output, json!({"id":id,"result":{"turnId":turn}}))?;
+                if turn == "turn-2" {
+                    if scenario == "blocked_again" {
+                        // The final goal update can also arrive after turn completion.
+                        goal_turn(&mut output, turn, "completed")?;
+                        goal_status(&mut output, "test-thread", Some(turn), "blocked")?;
+                    } else {
+                        blocked_turn(&mut output, &environment, turn, 2)?;
+                    }
+                    adaptive_turn = None;
+                    if scenario == "blocked_progress" {
+                        run_report(
+                            Path::new("rift"),
+                            &environment,
+                            &["report", "bound", "--value", "99"],
+                            false,
+                        )?;
+                    }
+                } else {
+                    ensure!(scenario == "blocked_progress" && turn == "turn-3");
+                    ensure!(params["input"].to_string().contains("bound_conflict"));
+                    std::fs::write("after.sol", b"=obj= 4\nx 4\n")?;
+                    run_report(
+                        Path::new("rift"),
+                        &environment,
+                        &["report", "solution", "after.sol"],
+                        true,
+                    )?;
                 }
             }
             "turn/steer" if scenario == "solver_real" => {
@@ -637,6 +731,32 @@ fn serve(
         }
     }
     Ok(())
+}
+
+fn goal_status(
+    output: &mut impl Write,
+    thread: &str,
+    turn: Option<&str>,
+    status: &str,
+) -> Result<()> {
+    send(
+        output,
+        json!({"method":"thread/goal/updated","params":{
+            "threadId":thread,"turnId":turn,"goal":{"threadId":thread,"status":status}
+        }}),
+    )
+}
+
+fn blocked_turn(output: &mut impl Write, env: &toml::Table, turn: &str, count: u64) -> Result<()> {
+    for _ in 0..2 {
+        goal_status(output, "test-thread", Some(turn), "blocked")?;
+    }
+    // Controller must already see the block while the turn is still alive.
+    wait_for_status(env, |s| {
+        let g = &s["adaptive"]["goal"];
+        g["status"] == "blocked" && g["blocked_count"] == count && g["resume_count"] == count - 1
+    })?;
+    goal_turn(output, turn, "completed")
 }
 
 fn goal_turn(output: &mut impl Write, turn: &str, status: &str) -> Result<()> {

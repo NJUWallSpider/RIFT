@@ -419,6 +419,22 @@ impl Timeline {
                     None,
                 )
             }),
+            "adaptive_blocked" | "adaptive_resumed" | "adaptive_resume_failed" => {
+                let (severity, label) = match event["type"].as_str() {
+                    Some("adaptive_blocked") => {
+                        (Severity::Warn, self.t("Agent blocked", "Agent 已阻塞"))
+                    }
+                    Some("adaptive_resumed") => {
+                        (Severity::Good, self.t("Agent resumed", "Agent 已恢复"))
+                    }
+                    _ => (Severity::Bad, self.t("Resume failed", "恢复失败")),
+                };
+                let mut text = format!("{label} #{}", event["block"]);
+                if let Some(detail) = event["detail"].as_str() {
+                    text.push_str(&format!(" · {}", first_line(detail, 120)));
+                }
+                out.push(entry(Who::Adaptive, Mark::Status, severity, text, None));
+            }
             "adaptive_model_selected" => out.push(entry(
                 Who::Adaptive,
                 Mark::Start,
@@ -499,6 +515,23 @@ impl Timeline {
                         Mark::Rejected,
                         Severity::Bad,
                         self.t("Claim rejected", "声明被拒绝").into(),
+                        None,
+                    ));
+                }
+                Some("resume_adaptive") => {
+                    let why = match effect["reason"].as_str() {
+                        Some("first_block") => self.t("first block", "首次阻塞"),
+                        Some("bounds_improved") => self.t("better bounds", "界已改善"),
+                        Some("binding_finished") => self.t("binding result", "绑定已有结果"),
+                        Some("proof_goal") => self.t("new proof goal", "新证明目标"),
+                        Some("proof_rejected") => self.t("proof rejected", "证明未通过"),
+                        _ => self.t("claims changed", "数学报告变化"),
+                    };
+                    out.push(entry(
+                        Who::Controller,
+                        Mark::Status,
+                        Severity::Info,
+                        format!("{} · {why}", self.t("Resuming Agent", "正在恢复 Agent")),
                         None,
                     ));
                 }
@@ -684,6 +717,19 @@ mod tests {
         );
         assert_eq!(entries[3].value, Some(4.5));
         assert!(entries[5].text.ends_with("row R12 violated by 3"));
+    }
+
+    #[test]
+    fn recovery_timeline_distinguishes_request_from_actual_turn() {
+        let entries = timeline(&[
+            r#"{"type":"adaptive_blocked","block":1}"#,
+            r#"{"type":"adaptive_idle","block":1,"effects":[{"type":"resume_adaptive","block":1,"reason":"first_block"}]}"#,
+            r#"{"type":"adaptive_resumed","block":1}"#,
+        ]);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].severity, Severity::Warn);
+        assert!(entries[1].text.contains("first block"));
+        assert_eq!(entries[2].severity, Severity::Good);
     }
 
     #[test]

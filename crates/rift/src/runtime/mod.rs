@@ -351,6 +351,8 @@ struct Status {
 #[derive(Serialize)]
 struct LaneView {
     status: LaneStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<rift_core::state::AdaptiveGoalState>,
     primal_bound: Option<Finite>,
     dual_bound: Option<Finite>,
     dual_trust: Option<TrustLevel>,
@@ -360,6 +362,7 @@ impl From<&LaneState> for LaneView {
     fn from(lane: &LaneState) -> Self {
         Self {
             status: lane.status,
+            goal: lane.goal.clone(),
             primal_bound: lane.primal.map(|p| p.bound.value),
             dual_bound: lane.dual.map(|d| d.value),
             dual_trust: lane.dual.map(|d| d.trust),

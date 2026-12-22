@@ -257,17 +257,20 @@ fn tiny(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     } else {
         cx.t("Q cancel", "Q 取消")
     };
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("╱ ", Style::new().fg(cx.p.rift)),
-                Span::styled("RIFT", cx.fg().add_modifier(Modifier::BOLD)),
-            ]),
-            Line::styled(format!("gap {gap}"), cx.fg()),
-            Line::styled(action, cx.muted()),
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("╱ ", Style::new().fg(cx.p.rift)),
+            Span::styled("RIFT", cx.fg().add_modifier(Modifier::BOLD)),
         ]),
-        area,
-    );
+        Line::styled(format!("gap {gap}"), cx.fg()),
+    ];
+    if area.height >= 4
+        && let Some(line) = lanes::recovery_line(cx, false)
+    {
+        lines.push(line);
+    }
+    lines.push(Line::styled(action, cx.muted()));
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 #[cfg(test)]

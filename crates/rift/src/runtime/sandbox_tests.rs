@@ -101,10 +101,12 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let solver = environment.replay(id)?.map(|replay| {
         let stop = cancel.clone();
         let resources = resources.clone();
+        let sink = sink.clone();
+        let (_, idle) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
             tokio::select! {
                 _ = stop.cancelled() => {}
-                _ = replay.run_solvers(solves, resources) => {}
+                _ = replay.run_solvers(solves, resources, idle, &sink) => {}
             }
         })
     });

@@ -260,13 +260,14 @@ impl Replay {
     pub(crate) async fn serve(
         self,
         jobs: tokio::sync::mpsc::Receiver<solver::Job>,
+        idle: tokio::sync::mpsc::UnboundedReceiver<u64>,
         view: watch::Receiver<SolveSnapshot>,
         sink: EventSink,
         artifacts: &ArtifactStore,
         resources: &Arc<Resources>,
     ) {
         tokio::select! {
-            _ = self.clone().run_solvers(jobs, resources.clone()) => {}
+            _ = self.clone().run_solvers(jobs, resources.clone(), idle, &sink) => {}
             _ = self.goals(view.clone(), &sink, resources) => {}
             _ = self.submissions(view, &sink, artifacts, resources) => {}
         }

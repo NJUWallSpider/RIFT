@@ -1157,3 +1157,6 @@ fn baseline_can_finish_during_binding() {
         assert!(result.proof_finished_ms.is_none());
     }
 }
+
+#[path = "controller/recovery.rs"]
+mod recovery;

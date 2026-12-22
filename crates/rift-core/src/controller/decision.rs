@@ -121,6 +121,11 @@ impl Controller {
             self.snapshot.provisional = decision;
         }
         self.update_goal(effects);
+        // CommitDecision also re-evaluates the outcome before committing.
+        if self.recovery.is_some() {
+            self.snapshot.pending_verifications = self.pending.len();
+            self.check_recovery(effects);
+        }
     }
 
     fn baseline_decision(&self, primal: Option<Incumbent>) -> Option<Termination> {

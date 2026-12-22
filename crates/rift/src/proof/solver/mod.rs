@@ -295,12 +295,27 @@ impl Replay {
         self,
         mut jobs: mpsc::Receiver<Job>,
         resources: Arc<Resources>,
+        mut idle: mpsc::UnboundedReceiver<u64>,
+        sink: &EventSink,
     ) {
         let budget = Arc::new(Semaphore::new(self.solvers.threads as usize));
         let mut running = JoinSet::new();
+        let mut pending_idle = None;
         loop {
+            // Only blocked turns request this barrier. A background solve may
+            // still be producing a receipt after the Codex turn has ended.
+            if let Some(block) = pending_idle
+                && running.is_empty()
+                && jobs.is_empty()
+            {
+                pending_idle = None;
+                if sink.event(Event::AdaptiveIdle { block }).await.is_err() {
+                    break;
+                }
+            }
             tokio::select! {
                 _ = running.join_next(), if !running.is_empty() => {}
+                Some(block) = idle.recv() => pending_idle = Some(block),
                 job = jobs.recv(), if running.len() < 8 => {
                     let Some(job) = job else { break };
                     let service = self.clone();

@@ -185,6 +185,9 @@ pub async fn status(json: bool) -> Result<()> {
                 .dual
                 .map_or("—".into(), |d| d.value.get().to_string()),
         );
+        if let Some(goal) = &status.adaptive.goal {
+            println!("adaptive goal {}", serde_json::to_string(goal)?);
+        }
         println!("proof {}", serde_json::to_string(&status.proof)?);
         if let Some(binding) = status.binding {
             println!(

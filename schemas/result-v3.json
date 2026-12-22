@@ -178,6 +178,20 @@
       "required": ["status", "backend", "primal_bound", "dual_bound", "native_exit"],
       "properties": {
         "status": { "enum": ["starting", "running", "completed", "failed", "cancelled", "resource_limited"] },
+        "goal": {
+          "type": "object",
+          "required": ["status", "blocked_count", "resume_count", "blocked_since_ms", "updated_at_ms"],
+          "properties": {
+            "status": { "enum": ["blocked", "resuming", "active"] },
+            "updated_at_ms": { "$ref": "#/$defs/unsigned" },
+            "blocked_since_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "blocked_count": { "type": "integer", "minimum": 1 },
+            "resume_count": { "$ref": "#/$defs/unsigned" },
+            "resume_reason": { "enum": ["first_block", "bounds_improved", "binding_finished", "proof_goal", "proof_rejected", "claims_changed", null] },
+            "resume_event": { "type": ["integer", "null"], "minimum": 1 },
+            "last_error": { "type": ["string", "null"] }
+          }
+        },
         "backend": { "type": ["string", "null"] },
         "primal_bound": { "type": ["number", "null"] },
         "dual_bound": { "type": ["number", "null"] },

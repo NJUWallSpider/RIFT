@@ -83,10 +83,45 @@ pub struct Conclusion {
     pub trust: TrustLevel,
 }
 
+/// Only created after an explicit Codex blocked notification. The lane may
+/// remain alive while the goal waits, or be cancelled during normal cleanup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentGoalStatus {
+    Blocked,
+    Resuming,
+    Active,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeReason {
+    FirstBlock,
+    BoundsImproved,
+    BindingFinished,
+    ProofGoal,
+    ProofRejected,
+    ClaimsChanged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdaptiveGoalState {
+    pub status: AgentGoalStatus,
+    pub updated_at_ms: u64,
+    pub blocked_since_ms: Option<u64>,
+    pub blocked_count: u64,
+    pub resume_count: u64,
+    pub resume_reason: Option<ResumeReason>,
+    pub resume_event: Option<EventId>,
+    pub last_error: Option<String>,
+}
+
 /// Outward-facing lane state in original objective units.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LaneState {
     pub status: LaneStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<AdaptiveGoalState>,
     pub primal: Option<Incumbent>,
     pub dual: Option<AcceptedBound>,
     pub conclusion: Option<Conclusion>,
@@ -208,6 +243,34 @@ pub struct AdaptiveStatus {
 }
 
 impl SolveSnapshot {
+    /// Recheck the same conditions when scheduling recovery and after the
+    /// asynchronous Codex goal lookup. Either lane can finish in between.
+    pub fn can_resume_adaptive(&self) -> bool {
+        use crate::{event::BindingStatus, proof::ProofStatus};
+
+        self.phase == SessionPhase::Running
+            && self.remaining_ms > 0
+            && self.adaptive.status == LaneStatus::Running
+            && self
+                .adaptive
+                .goal
+                .as_ref()
+                .is_some_and(|g| g.status != AgentGoalStatus::Active)
+            && self
+                .provisional
+                .as_ref()
+                .is_none_or(|t| t.trust == Some(TrustLevel::AgentReported))
+            && self.pending_verifications == 0
+            && self
+                .binding
+                .as_ref()
+                .is_none_or(|b| b.status != BindingStatus::Checking)
+            && !matches!(
+                self.proof.status,
+                ProofStatus::Preparing | ProofStatus::Replaying | ProofStatus::Verified
+            )
+    }
+
     pub fn adaptive_status(&self) -> AdaptiveStatus {
         // Keep control frames bounded. Complete dependency lists live in the journal and result.
         let mut proof = self.proof.clone();

@@ -1,6 +1,7 @@
 mod claims;
 mod decision;
 mod proof;
+mod recovery;
 
 use self::decision::{Conflict, LaneMath};
 use crate::{
@@ -22,6 +23,10 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    ResumeAdaptive {
+        block: u64,
+        reason: crate::state::ResumeReason,
+    },
     ProofGoalChanged {
         goal: Option<crate::proof::ProofGoal>,
     },
@@ -96,6 +101,7 @@ pub struct Controller {
     awaiting_solution: BTreeMap<ClaimId, Vec<ClaimId>>,
     stop: Option<Termination>,
     baseline_conflict: Option<Conflict>,
+    recovery: Option<recovery::Blocked>,
 }
 
 impl Controller {
@@ -136,6 +142,7 @@ impl Controller {
             awaiting_solution: BTreeMap::new(),
             stop: None,
             baseline_conflict: None,
+            recovery: None,
         })
     }
 
@@ -238,6 +245,8 @@ impl Controller {
                     {
                         proof.goal_ms = Some(goal_ms);
                         proof.status = crate::proof::ProofStatus::AwaitingProof;
+                        // Codex may have blocked after the source was published.
+                        self.progress(crate::state::ResumeReason::ProofGoal);
                     }
                 }
             }
@@ -279,6 +288,12 @@ impl Controller {
                                 && old.status == BindingStatus::Checking)
                     })
                 {
+                    if matches!(
+                        binding.status,
+                        BindingStatus::Passed | BindingStatus::Failed
+                    ) {
+                        self.progress(crate::state::ResumeReason::BindingFinished);
+                    }
                     self.snapshot.binding = Some(binding);
                     // A new revision supersedes the old binding immediately, even
                     // between a successful Replay and the final decision.
@@ -338,6 +353,10 @@ impl Controller {
             Event::AdaptiveModelSelected { model } => {
                 self.snapshot.adaptive_model = Some(model);
             }
+            event @ (Event::AdaptiveBlocked { .. }
+            | Event::AdaptiveIdle { .. }
+            | Event::AdaptiveResumed { .. }
+            | Event::AdaptiveResumeFailed { .. }) => self.track_recovery(event),
             Event::ObserverModelSelected { model } => {
                 self.snapshot.observer_model = Some(model);
             }

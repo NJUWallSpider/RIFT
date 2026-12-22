@@ -145,6 +145,20 @@ pub enum Event {
     AdaptiveModelSelected {
         model: String,
     },
+    AdaptiveBlocked {
+        block: u64,
+    },
+    /// The blocked turn and its pending managed solves have drained.
+    AdaptiveIdle {
+        block: u64,
+    },
+    AdaptiveResumed {
+        block: u64,
+    },
+    AdaptiveResumeFailed {
+        block: u64,
+        detail: String,
+    },
     ObserverStarted,
     ObserverModelSelected {
         model: String,

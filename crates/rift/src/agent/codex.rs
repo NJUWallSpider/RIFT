@@ -267,6 +267,8 @@ async fn read_app_server(
                 let final_message = method == "item/completed"
                     && notification.params["item"]["type"] == "agentMessage";
                 if final_message
+                    || (method == "thread/goal/updated"
+                        && notification.params["goal"]["status"] == "blocked")
                     || matches!(
                         method,
                         "turn/started" | "turn/completed" | "error" | "thread/tokenUsage/updated"

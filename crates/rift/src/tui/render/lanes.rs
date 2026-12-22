@@ -17,7 +17,7 @@ use ratatui::{
 use rift_core::{
     event::{BindingStatus, Lane},
     proof::ProofStatus,
-    state::{LaneState, LaneStatus},
+    state::{AgentGoalStatus, LaneState, LaneStatus},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -91,6 +91,65 @@ fn status_color(cx: &Ctx<'_>, status: LaneStatus, accent: Color) -> Color {
     }
 }
 
+fn lane_label(cx: &Ctx<'_>, state: &LaneState, accent: Color) -> (&'static str, Color) {
+    if state.status == LaneStatus::Running
+        && let Some(goal) = &state.goal
+    {
+        match goal.status {
+            AgentGoalStatus::Blocked => return (cx.t("blocked", "阻塞中"), cx.p.warning),
+            AgentGoalStatus::Resuming => return (cx.t("resuming", "恢复中"), cx.p.binding),
+            AgentGoalStatus::Active => {}
+        }
+    }
+    (
+        cx.app.lang.lane_status(state.status),
+        status_color(cx, state.status, accent),
+    )
+}
+
+pub(super) fn recovery_line(cx: &Ctx<'_>, compact: bool) -> Option<Line<'static>> {
+    let goal = cx.state.adaptive.goal.as_ref()?;
+    let mut spans = vec![];
+    if let Some(start) = goal.blocked_since_ms {
+        let end = cx
+            .state
+            .termination
+            .as_ref()
+            .map_or(cx.elapsed, |t| t.elapsed_ms);
+        let duration = format::clock(end.saturating_sub(start));
+        let label = if compact {
+            ""
+        } else {
+            cx.t("blocked ", "已阻塞 ")
+        };
+        spans.push(Span::styled(
+            format!("{label}{duration}  "),
+            Style::new().fg(cx.p.warning),
+        ));
+    }
+    let count = goal.resume_count;
+    spans.push(Span::styled(
+        if compact {
+            format!("↻ {count}")
+        } else {
+            format!("{} {count}{}", cx.t("resumes", "已恢复"), cx.t("", " 次"))
+        },
+        cx.muted(),
+    ));
+    if !compact && goal.blocked_since_ms.is_none() {
+        spans.push(Span::styled(
+            format!(
+                "  ·  {} {}{}",
+                cx.t("blocks", "阻塞"),
+                goal.blocked_count,
+                cx.t("", " 次")
+            ),
+            cx.muted(),
+        ));
+    }
+    Some(Line::from(spans))
+}
+
 fn proof_label(cx: &Ctx<'_>) -> &'static str {
     match cx.state.proof.status {
         ProofStatus::Idle => cx.t("solve + prove", "求解与证明"),
@@ -124,7 +183,7 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
         ),
     };
     let bold = Modifier::BOLD;
-    let color = status_color(cx, state.status, accent);
+    let (label, color) = lane_label(cx, state, accent);
     let title = super::spaced(title);
     let note = format!("   {tagline} · {engine}");
     let note = if title.width() + note.width() <= area.width as usize {
@@ -153,10 +212,7 @@ fn card(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lane: Lane) {
     };
     lines.push(Line::from(vec![
         Span::styled("● ", Style::new().fg(color)),
-        Span::styled(
-            pad(cx.app.lang.lane_status(state.status), 10),
-            Style::new().fg(color),
-        ),
+        Span::styled(pad(label, 10), Style::new().fg(color)),
         Span::styled(cx.t("P ", "原 "), cx.faint()),
         Span::styled(
             state
@@ -251,7 +307,35 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
     let transcript = &cx.app.feeds.transcript;
     let label = cx.t("latest  ", "动态  ");
     let mut now_line = vec![Span::styled(label, cx.faint())];
-    if transcript.message.trim().is_empty() {
+    if let Some(goal) = &cx.state.adaptive.goal
+        && goal.blocked_since_ms.is_some()
+    {
+        let activity = if let Some(error) = &goal.last_error {
+            first(error)
+        } else if cx.state.termination.is_some() || cx.state.adaptive.status.has_exited() {
+            cx.t("blocked at shutdown", "结束时仍处于阻塞状态").into()
+        } else if cx.state.proof.status == ProofStatus::Preparing {
+            cx.t("waiting for goal module", "等待证明目标编译").into()
+        } else if cx.state.pending_verifications > 0 {
+            cx.t("checking solutions", "等待候选解核验").into()
+        } else if goal.status == AgentGoalStatus::Resuming {
+            cx.t("starting a new turn", "正在启动新一轮").into()
+        } else if cx.state.proof.status == ProofStatus::Replaying {
+            cx.t("waiting for Replay", "等待证明验收").into()
+        } else if cx
+            .state
+            .binding
+            .as_ref()
+            .is_some_and(|b| b.status == BindingStatus::Checking)
+        {
+            cx.t("waiting for model binding", "等待模型绑定").into()
+        } else if goal.blocked_count == 1 {
+            cx.t("waiting to retry", "等待重试").into()
+        } else {
+            cx.t("waiting for new progress", "等待新进展").into()
+        };
+        now_line.push(Span::styled(activity, cx.fg()));
+    } else if transcript.message.trim().is_empty() {
         now_line.push(Span::styled(
             if transcript.thinking {
                 cx.t("thinking…", "思考中…")
@@ -264,11 +348,10 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
         now_line.push(Span::styled(first(&transcript.message), cx.fg()));
     }
     lines.push(Line::from(now_line));
-    lines.push(Line::from(vec![improvement(
-        cx,
-        ADAPTIVE_PRIMAL,
-        ADAPTIVE_DUAL,
-    )]));
+    lines.push(
+        recovery_line(cx, false)
+            .unwrap_or_else(|| Line::from(improvement(cx, ADAPTIVE_PRIMAL, ADAPTIVE_DUAL))),
+    );
     let count = |mark| {
         cx.app
             .feeds
@@ -365,7 +448,7 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         .into_iter()
         .map(|(lane, accent)| {
             let state = lane_state(cx, lane);
-            let color = status_color(cx, state.status, accent);
+            let (label, color) = lane_label(cx, state, accent);
             let mut row = vec![
                 Span::styled(
                     format!(" {}", pad(cx.app.lang.lane(lane), 9)),
@@ -373,33 +456,42 @@ pub fn compact(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 ),
                 Span::styled("● ", Style::new().fg(color)),
                 Span::styled(
-                    pad(
-                        cx.app.lang.lane_status(state.status),
-                        if area.width < 50 { 6 } else { 10 },
-                    ),
+                    pad(label, if area.width < 50 { 6 } else { 10 }),
                     Style::new().fg(color),
                 ),
-                Span::styled(
-                    format!(
-                        " P {}  D {}",
-                        state
-                            .primal
-                            .map_or("—".into(), |x| format::value(x.bound.value.get())),
-                        state
-                            .dual
-                            .map_or("—".into(), |x| format::value(x.value.get()))
-                    ),
-                    cx.fg(),
-                ),
             ];
+            if lane == Lane::Adaptive
+                && let Some(progress) = recovery_line(cx, true)
+            {
+                row.push(Span::raw(" "));
+                row.extend(progress.spans);
+            }
+            row.push(Span::styled(
+                format!(
+                    " P {}  D {}",
+                    state
+                        .primal
+                        .map_or("—".into(), |x| format::value(x.bound.value.get())),
+                    state
+                        .dual
+                        .map_or("—".into(), |x| format::value(x.value.get()))
+                ),
+                cx.fg(),
+            ));
             if lane == Lane::Adaptive {
                 if cx.state.proof.status != ProofStatus::Idle {
                     row.push(Span::styled(format!("  {}", proof_label(cx)), cx.fg()));
                 }
-                row.push(Span::styled(
-                    format!("   {}", first(&cx.app.feeds.transcript.message)),
-                    cx.muted(),
-                ));
+                if state
+                    .goal
+                    .as_ref()
+                    .is_none_or(|g| g.blocked_since_ms.is_none())
+                {
+                    row.push(Span::styled(
+                        format!("   {}", first(&cx.app.feeds.transcript.message)),
+                        cx.muted(),
+                    ));
+                }
             }
             Line::from(row)
         })

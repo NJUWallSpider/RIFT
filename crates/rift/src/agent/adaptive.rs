@@ -1,3 +1,6 @@
+mod recovery;
+use recovery::Recovery;
+
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
@@ -70,15 +73,19 @@ impl Adaptive {
         // after a submission, still deliver its verdict to the controller.
         match prepared {
             Ok(Some(replay)) => {
+                let (idle_tx, idle_rx) = mpsc::unbounded_channel();
                 let service = replay.clone().serve(
                     solves,
+                    idle_rx,
                     self.snapshots.clone(),
                     self.sink.clone(),
                     &artifacts,
                     &self.resources,
                 );
                 let client = async {
-                    let result = self.run_client(bindings, &artifacts, Some(&replay)).await;
+                    let result = self
+                        .run_client(bindings, &artifacts, Some(&replay), Some(idle_tx))
+                        .await;
                     self.report_exit(result).await;
                 };
                 tokio::join!(client, async {
@@ -89,7 +96,7 @@ impl Adaptive {
                 });
             }
             Ok(None) => {
-                self.report_exit(self.run_client(bindings, &artifacts, None).await)
+                self.report_exit(self.run_client(bindings, &artifacts, None, None).await)
                     .await
             }
             Err(e) => self.report_exit(Err(e)).await,
@@ -127,6 +134,7 @@ impl Adaptive {
         bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
         replay: Option<&crate::proof::Replay>,
+        idle: Option<mpsc::UnboundedSender<u64>>,
     ) -> Result<LaneExitKind> {
         tokio::select! {
             biased;
@@ -144,7 +152,7 @@ impl Adaptive {
         .await?;
         // Closing the report socket must not drop the in-flight pause/interrupt RPCs.
         let result = {
-            let session = self.solve(&mut client);
+            let session = self.solve(&mut client, idle);
             tokio::pin!(session);
             tokio::select! {
                 result = &mut session => result,
@@ -162,7 +170,11 @@ impl Adaptive {
         }
     }
 
-    async fn solve(&self, client: &mut Client) -> Result<LaneExitKind> {
+    async fn solve(
+        &self,
+        client: &mut Client,
+        idle: Option<mpsc::UnboundedSender<u64>>,
+    ) -> Result<LaneExitKind> {
         let cwd = &self.environment.cwd;
         let prepared = async {
             client.initialize().await?;
@@ -208,6 +220,7 @@ impl Adaptive {
             })
             .await?;
         let mut active_turn = None::<String>;
+        let mut recovery = Recovery::default();
         let result = async {
             let goal = tokio::select! {
                 biased;
@@ -218,9 +231,19 @@ impl Adaptive {
             };
             ensure!(goal["goal"]["status"] == "active", "Codex did not activate the Adaptive goal");
             let mut feedback_view = self.feedback.clone();
-            let mut pending_feedback = None;
+            let mut pending_feedback = None::<Value>;
+            let mut recovery_view = self.snapshots.clone();
+            let mut resume_note = None;
             loop {
-                if let (Some(turn), Some(feedback)) = (active_turn.as_deref(), pending_feedback.as_ref()) {
+                if active_turn.is_none() && !recovery.running() {
+                    recovery.idle(&self.sink, idle.as_ref()).await?;
+                }
+                if recovery.running() && let Some(note) = resume_note.take() {
+                    let feedback = pending_feedback.get_or_insert_with(|| json!([]));
+                    feedback.as_array_mut().expect("text input").insert(0, note);
+                }
+                if recovery.running()
+                    && let (Some(turn), Some(feedback)) = (active_turn.as_deref(), pending_feedback.as_ref()) {
                     let response = tokio::select! {
                         biased;
                         _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
@@ -258,7 +281,24 @@ impl Adaptive {
                             pending_feedback = Some(text_input(prompt));
                         }
                     }
-                    notification = client.next() => self.handle_notification(thread_id, &mut active_turn, notification?).await?,
+                    notification = client.next() => self.handle_notification(thread_id, &mut active_turn, &mut recovery, notification?).await?,
+                    changed = recovery_view.changed(), if recovery.waiting() => {
+                        changed?;
+                        let result = tokio::select! {
+                            biased;
+                            _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
+                            result = recovery.activate(client, thread_id, &mut recovery_view) => result,
+                        };
+                        match result {
+                            Ok(Some(reason)) => resume_note = Some(recovery::prompt(reason)),
+                            Ok(None) => {}
+                            Err(e) => recovery.failed(&self.sink, e.to_string()).await?,
+                        }
+                    }
+                    _ = recovery.timeout() => {
+                        resume_note = None;
+                        recovery.failed(&self.sink, "Codex did not start a new turn".into()).await?;
+                    }
                 }
             }
         }
@@ -273,7 +313,7 @@ impl Adaptive {
             .await;
         while let Some(notification) = client.try_next() {
             let _ = self
-                .handle_notification(thread_id, &mut active_turn, notification)
+                .handle_notification(thread_id, &mut active_turn, &mut recovery, notification)
                 .await;
         }
         if let Some(turn) = &active_turn {
@@ -349,6 +389,7 @@ impl Adaptive {
         &self,
         thread: &str,
         active_turn: &mut Option<String>,
+        recovery: &mut Recovery,
         notification: Notification,
     ) -> Result<()> {
         let params = notification.params;
@@ -356,7 +397,21 @@ impl Adaptive {
             return Ok(());
         }
         match notification.method.as_str() {
-            "turn/started" => *active_turn = Some(id(&params, "turn")?.into()),
+            "turn/started" => {
+                let turn = id(&params, "turn")?;
+                if !self.stop.is_cancelled() {
+                    recovery.started(turn, &self.sink).await?;
+                }
+                *active_turn = Some(turn.into());
+            }
+            "thread/goal/updated"
+                if !self.stop.is_cancelled()
+                    && params["threadId"] == thread
+                    && params["goal"]["threadId"] == thread
+                    && params["goal"]["status"] == "blocked" =>
+            {
+                recovery.blocked(&params, &self.sink).await?;
+            }
             "thread/tokenUsage/updated" => {
                 let usage = token_usage(&params)?;
                 self.sink
@@ -367,10 +422,12 @@ impl Adaptive {
                     .await?;
             }
             "turn/completed" => {
-                if active_turn.as_deref() == Some(id(&params, "turn")?) {
+                let turn = id(&params, "turn")?;
+                recovery.completed(turn);
+                if active_turn.as_deref() == Some(turn) {
                     *active_turn = None;
                 }
-                if params["turn"]["status"] == "failed" {
+                if params["turn"]["status"] == "failed" && recovery.running() {
                     bail!("Codex turn failed: {}", params["turn"]["error"]);
                 }
             }

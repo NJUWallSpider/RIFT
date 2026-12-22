@@ -129,6 +129,63 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
 }
 
 #[test]
+fn blocked_goal_is_visible_without_overwriting_lane_or_proof_status() -> anyhow::Result<()> {
+    let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
+    let config = Settings::default().resolve(args.solve)?;
+    let temp = tempfile::tempdir()?;
+    let id = SessionId(uuid::Uuid::new_v4());
+    let paths = SessionPaths::create(temp.path(), id, false)?;
+    let mut controller = Controller::new(
+        id,
+        ControllerConfig {
+            model_id: ModelId::of(b"fixture"),
+            objective_sense: ObjectiveSense::Minimize,
+            relative_gap_limit: Finite::ZERO,
+            time_limit_ms: 10_000,
+        },
+    )?;
+    running(&mut controller, id);
+    for (event, en, zh) in [
+        (Event::AdaptiveBlocked { block: 1 }, "blocked", "阻塞中"),
+        (Event::AdaptiveIdle { block: 1 }, "resuming", "恢复中"),
+        (Event::AdaptiveResumed { block: 1 }, "running", "运行中"),
+        (Event::AdaptiveBlocked { block: 2 }, "blocked", "阻塞中"),
+    ] {
+        controller.apply(controller.envelope(event, 1000))?;
+        let state = controller.snapshot();
+        for (lang, label) in [(Lang::En, en), (Lang::Zh, zh)] {
+            let mut app = App::new(&paths, &config, Mode::Dark);
+            app.lang = lang;
+            app.feeds.transcript.thinking = true;
+            for (w, h) in [(40, 16), (76, 24), (90, 32), (144, 40)] {
+                let (text, _) = screen(&app, state, w, h);
+                assert!(text.contains(label), "{text}");
+                if en != "running" {
+                    assert!(text.contains("00:04"), "{text}");
+                    assert!(!text.contains(lang.pick("thinking…", "思考中…")), "{text}");
+                } else {
+                    assert!(
+                        text.contains(if w < 80 {
+                            "↻ 1"
+                        } else {
+                            lang.pick("resumes 1", "已恢复 1")
+                        }),
+                        "{text}"
+                    );
+                }
+                if let Ok(dir) = std::env::var("RIFT_TUI_DUMP") {
+                    std::fs::write(
+                        std::path::Path::new(&dir).join(format!("goal-{en}-{lang:?}-{w}.txt")),
+                        text,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<()> {
     let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
     let config = Settings::default().resolve(args.solve)?;

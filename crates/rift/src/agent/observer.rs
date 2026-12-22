@@ -434,6 +434,7 @@ struct Signature {
     bounds: EffectiveBounds,
     baseline: LaneStatus,
     adaptive: LaneStatus,
+    agent_goal: Option<(rift_core::state::AgentGoalStatus, u64)>,
     binding: Option<(u64, BindingStatus)>,
     proof: (Option<u64>, rift_core::proof::ProofStatus, u64),
 }
@@ -444,6 +445,11 @@ impl From<&SolveSnapshot> for Signature {
             bounds: state.effective,
             baseline: state.baseline.status,
             adaptive: state.adaptive.status,
+            agent_goal: state
+                .adaptive
+                .goal
+                .as_ref()
+                .map(|g| (g.status, g.blocked_count)),
             binding: state.binding.as_ref().map(|b| (b.revision, b.status)),
             proof: (state.proof.id(), state.proof.status, state.proof.attempts),
         }
@@ -518,6 +524,14 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
     }
     if current.adaptive.status != previous.adaptive.status {
         events.push(format!("adaptive_status:{:?}", current.adaptive.status));
+    }
+    if current.adaptive.goal != previous.adaptive.goal
+        && let Some(goal) = &current.adaptive.goal
+    {
+        events.push(format!(
+            "adaptive_goal:{:?}:blocks={}:resumes={}",
+            goal.status, goal.blocked_count, goal.resume_count
+        ));
     }
     if current.binding != previous.binding
         && let Some(binding) = &current.binding
