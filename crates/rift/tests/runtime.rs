@@ -1087,6 +1087,8 @@ fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     };
     let (max, min) = (receipt(2), receipt(3));
+    assert_eq!(receipt(1)["modelSummary"], "sub 0");
+    assert_eq!(receipt(4)["modelSummary"], "capped Bool.true");
     assert_eq!(min["reusedDeclarations"], true);
     assert_eq!(min["declarationsHash"], max["declarationsHash"]);
     assert_ne!(min["applicationHash"], max["applicationHash"]);
@@ -1095,7 +1097,7 @@ fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
     assert_eq!(deps[5].required.as_deref(), Some("297/100"));
     assert_eq!(fs::read_dir(root.join("tools/solves")).unwrap().count(), 5);
     let log = fs::read_to_string(root.join("model-expansions.jsonl")).unwrap();
-    // sub, baseModel, impossible and scalar need separate native libraries.
+    // sub, baseModel, capped and scalar need separate native libraries.
     // The second scalar call changes only the argument.
     let reuse: Vec<_> = log
         .lines()

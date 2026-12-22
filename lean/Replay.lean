@@ -146,27 +146,65 @@ def premise (e : Expr) (i : Nat) : IO (Premise × Expr) := do
   unless p.isAppOfArity `RIFT.Model.denote 2 do bad "expected m.denote"
   return (⟨kind, required⟩, p.appArg!.consumeMData)
 
--- Reify scalar arguments without reducing the model or its arrays. An alias
--- such as pivot may denote the same ratio passed from a solve loop. Always
--- confirm any proposed canonical argument by kernel definitional equality.
+-- Candidate values are deliberately limited to small, closed scalar expressions.
+-- This is separate from parsing a claimed bound. A candidate never authorizes
+-- an argument without a kernel check against the original term.
+private def scalarNumber (e : Expr) (fuel : Nat := 16) : Option Rat := do
+  let fuel+1 := fuel | none
+  let e := e.consumeMData
+  if let some k := e.rawNatLit? then return k
+  if let some q := exactNumber e then return q
+  let #[_, _, _, _, a, b] := e.getAppArgs | none
+  let some op := e.getAppFn.constName? | none
+  guard ([`HAdd.hAdd, `HSub.hSub, `HMul.hMul].contains op)
+  let x ← scalarNumber a fuel
+  let y ← scalarNumber b fuel
+  return if op == `HAdd.hAdd then x + y else if op == `HSub.hSub then x - y else x * y
+
+private def scalarLiteral (ty e : Expr) : Option Expr := do
+  if ty.isConstOf `Bool && (e.isConstOf `Bool.true || e.isConstOf `Bool.false) then return e
+  if ty.isConstOf `String && e.isLit then return e
+  if ty.isAppOfArity `Fin 1 then
+    let n := (← scalarNumber ty.appArg!).num.toNat
+    let k ← if e.isAppOfArity `Fin.mk 3 || e.isAppOfArity `OfNat.ofNat 3 then
+      scalarNumber e.getAppArgs[1]!
+    else none
+    if h : 0 < n then return toExpr (⟨k.num.toNat % n, Nat.mod_lt _ h⟩ : Fin n)
+    none
+  guard (ty.isConstOf `Nat || ty.isConstOf `Int || ty.isConstOf `Rat)
+  let q ← scalarNumber e
+  return if ty.isConstOf `Rat then toExpr q
+    else if ty.isConstOf `Nat then toExpr q.num.toNat else toExpr q.num
+
 partial def normalizeArg (env : Environment) (e : Expr) : Expr := Id.run do
   let e := e.consumeMData
-  if e.isAppOfArity `Option.some 2 then
-    return mkApp e.appFn! (normalizeArg env e.appArg!)
-  if e.isAppOfArity `Prod.mk 4 then
-    return mkApp2 e.appFn!.appFn! (normalizeArg env e.appFn!.appArg!) (normalizeArg env e.appArg!)
-  let .ok ty := Kernel.check env {} e | return e
-  unless ty.isConstOf `Rat || ty.isConstOf `Nat || ty.isConstOf `Int do return e
   let literal := match e with
     | .const n [] => match env.find? n with
-      | some (.defnInfo d) => d.value
+      | some (.defnInfo d) => d.value.consumeMData
       | _ => e
     | _ => e
-  let some q := exactNumber literal | return e
-  let v := if ty.isConstOf `Rat then toExpr q
-           else if ty.isConstOf `Nat then toExpr q.num.toNat else toExpr q.num
-  if Kernel.isDefEqGuarded env {} e v then return v
+  let v ← if literal.isAppOfArity `Option.some 2 then
+      pure (mkApp literal.appFn! (normalizeArg env literal.appArg!))
+    else if literal.isAppOfArity `Prod.mk 4 then
+      pure (mkApp2 literal.appFn!.appFn! (normalizeArg env literal.appFn!.appArg!)
+        (normalizeArg env literal.appArg!))
+    else if literal.isAppOfArity `Option.none 1 then pure literal
+    else
+      let .ok ty := Kernel.check env {} e | return e
+      let some v := scalarLiteral ty literal | return e
+      pure v
+  if e == v || ((Kernel.check env {} v).isOk && Kernel.isDefEqGuarded env {} e v) then return v
   return e
+
+-- Diagnostic only. Never use the human-readable summary as an identity.
+private def modelSummary (m : Expr) : String :=
+  let head := toString (m.getAppFn.constName?.getD .anonymous)
+  let args := m.getAppArgs.map fun a =>
+    if let some q := exactNumber a then toString q
+    else if let some n := a.constName? then toString n
+    else if let .lit (.strVal s) := a then reprStr (s.take 48).toString
+    else "…"
+  (String.intercalate " " (head :: args.toList)).take 160 |>.toString
 
 -- Only the checked definitions reachable from the model matter. Proof edits
 -- and unrelated declarations in the same module do not change this identity.
@@ -190,12 +228,15 @@ unsafe def saveClosure (base checked : Kernel.Environment) (roots : Array Name)
 -- The application and its declaration closure are separate so a batch of
 -- instances of one constructor serializes large shared data only once.
 unsafe def identities (base checked : Kernel.Environment) (root : System.FilePath)
-    (models : Array Expr) (cached : Option (Array (Array String)) := none) : IO (Array Nat) := do
+    (models : Array Expr) (cached : Option (Array (Array String)) := none) :
+    IO (Array Nat × Array String) := do
   let env := Environment.ofKernelEnv checked
   let mut groups : Std.HashMap (Array Name) Nat := {}
   let mut ids := #[]
+  let mut summaries := #[]
   for m in models, i in [:models.size] do
     let value := mkAppN m.getAppFn (m.getAppArgs.map (normalizeArg env))
+    summaries := summaries.push (modelSummary value)
     let term := RIFT.Solver.Term.encode value
     let .ok decoded := term.decode | fail "model_identity" s!"model {i+1}: use a named definition with closed arguments"
     unless decoded == value do
@@ -217,7 +258,7 @@ unsafe def identities (base checked : Kernel.Environment) (root : System.FilePat
       IO.FS.writeFile (root / ".roots") (toJson names).compress
       if known.contains names then continue
     saveClosure base checked roots (root / s!".deps-{i}")
-  return ids
+  return (ids, summaries)
 
 def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
   let some (.thmInfo thm) := kernel.find? `solution |
@@ -245,6 +286,15 @@ def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
     rest := body
   return facts
 
+-- Lean generates equation lemmas on demand in each importing module. Unlike
+-- finalizeImport, require identical proof terms too: audit and model identity
+-- must not depend on which proof happened to be read first.
+private def sameTheorem (a b : ConstantInfo) : Bool :=
+  match a, b with
+  | .thmInfo t, .thmInfo u =>
+    ![`solution, `baseModel, `RIFT.Goal].contains t.name && t.name.getRoot != `RIFTGoal && t == u
+  | _, _ => false
+
 unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) : IO Json := do
   let t ← IO.monoMsNow
   let goal := req.goal.toName
@@ -263,6 +313,7 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     for imp in data.imports do imports := imports.insert imp.module
     for ci in data.constants do
       if let some prev := owners.find? ci.name then
+        if prev != n && sameTheorem constants[ci.name]! ci then continue
         fail "duplicate_declaration" s!"{ci.name} in {prev} and {name}"
       owners := owners.insert ci.name n
       constants := constants.insert ci.name ci
@@ -300,8 +351,10 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     let mut goalDecls := {}
     for ci in goalData.constants do goalDecls := goalDecls.insert ci.name ci
     base ← base.replay goalDecls
-  for (n, _) in constants do
-    if (base.find? n).isSome then fail "trusted_module_override" s!"declaration {n}"
+  for (n, ci) in constants do
+    if let some original := base.find? n then
+      unless sameTheorem original ci do fail "trusted_module_override" s!"declaration {n}"
+      constants := constants.erase n
   let t1 ← IO.monoMsNow
   let details := [("read_ms", toJson (t1-t)), ("dependencies", toJson req.modules),
     ("declarations", toJson constants.size)]
@@ -317,9 +370,10 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     let .ok ty := Kernel.whnf env {} ty | fail "model_identity" "invalid model type"
     unless ty.isAppOfArity `RIFT.Model 1 do fail "model_identity" "expected a closed RIFT.Model"
     let native ← audit checked m.getUsedConstants.toList
-    let groups ← identities base checked root #[m] (some (req.cachedRoots.getD #[]))
+    let (groups, summaries) ← identities base checked root #[m] (some (req.cachedRoots.getD #[]))
     IO.FS.writeFile (root / ".native") (toJson native).compress
     return Json.mkObj <| [("native_axioms", toJson native), ("model_groups", toJson groups),
+      ("model_summaries", toJson summaries),
       ("kernel_ms", toJson (t2-t1)), ("audit_ms", toJson ((← IO.monoMsNow)-t2))] ++ details
   let some baseModule := owners.find? `baseModel | fail "missing_declaration" "expected def baseModel"
   if let some expected := req.binding then
@@ -329,8 +383,9 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     let facts ← if proofMode then validate checked else pure #[]
     let native ← audit checked (if proofMode then [`solution, `baseModel] else [`baseModel])
     saveClosure trusted.env.toKernelEnv checked #[`baseModel] (root / ".base-model")
-    let groups ← identities trusted.env.toKernelEnv checked root (facts.map Prod.snd)
-    pure [("model_groups", toJson groups), ("native_axioms", toJson native), ("solution_module", toJson owner.toString),
+    let (groups, summaries) ← identities trusted.env.toKernelEnv checked root (facts.map Prod.snd)
+    pure [("model_groups", toJson groups), ("model_summaries", toJson summaries),
+      ("native_axioms", toJson native), ("solution_module", toJson owner.toString),
       ("premises", toJson (facts.map Prod.fst))]
   catch ex =>
     pure [("error", toJson ex.toString)]

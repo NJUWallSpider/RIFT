@@ -27,6 +27,7 @@ fn fixture(dir: &Path) -> Result<Record> {
         library_hash: "lib".into(),
         declarations_hash: "decl".into(),
         application_hash: "app".into(),
+        model_summary: "model".into(),
         snapshot_hash: blake3::hash(b"frozen modules").to_string(),
         declaration_roots: vec!["model".into()],
         reused_declarations: false,

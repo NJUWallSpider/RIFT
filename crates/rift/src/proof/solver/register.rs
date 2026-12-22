@@ -12,6 +12,7 @@ pub(super) struct Binding {
     pub library_hash: String,
     pub declarations_hash: String,
     pub application_hash: String,
+    pub model_summary: String,
     pub snapshot_hash: String,
     pub declaration_roots: Vec<String>,
     pub reused_declarations: bool,
@@ -26,7 +27,7 @@ pub(super) fn model_key(
     application: &str,
 ) -> String {
     let mut hash = Sha256::new();
-    for field in ["RIFT.Model.v1", library, backend, declarations, application] {
+    for field in ["RIFT.Model.v2", library, backend, declarations, application] {
         hash.update(field.as_bytes());
         hash.update([0]);
     }
@@ -187,6 +188,10 @@ impl Replay {
             None => sha(&dir.join(".deps-0"))?,
         };
         let application_hash = sha(&dir.join(".model-0"))?;
+        let model_summary = reply["model_summaries"][0]
+            .as_str()
+            .context("missing checked model summary")?
+            .to_owned();
         let library_hash = self.solvers.library_hash.clone();
         let key = model_key(
             &library_hash,
@@ -217,6 +222,7 @@ impl Replay {
             library_hash,
             declarations_hash,
             application_hash,
+            model_summary,
             snapshot_hash,
             declaration_roots,
             reused_declarations: cached.is_some(),

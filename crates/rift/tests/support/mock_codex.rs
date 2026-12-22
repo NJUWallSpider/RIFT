@@ -811,7 +811,7 @@ open RIFT
 def extra : Rat := {data}
 def start : Fin 2 := ⟨0, by native_decide⟩
 def sub (n : Nat) := build (.fin 2) (fun i => (if i = start then 1 else 2) + extra + n) colName
-def impossible := baseModel.addConstraint ⟨"IMP", .ge (Affine.var 0) 4⟩
+def capped (strict : Bool) := baseModel.addConstraint ⟨"IMP", .ge (Affine.var 0) (if strict then 4 else 3)⟩
 def scalar (dir : Sense) : Model (Fin 1) where
   index := .fin 1
   column _ := ⟨"X", .real .negInf (.finite 2)⟩
@@ -845,10 +845,12 @@ fn submit_conditional(env: &toml::Table, proof: &Value) -> Result<()> {
                 "Solve.lean",
                 r#"import Sub
 open RIFT
-def main : IO Unit := do
-  for i in [(0 : Nat)] do
+def main (args : List String) : IO Unit := do
+  for a in args do
+    let i := a.toNat!
     if let .error e ← HiGHS.solve (sub i) then throw (IO.userError (toString e))
-  for job in [HiGHS.solve baseModel, CPSAT.solve impossible, HiGHS.solve (scalar .max),
+  let strict := args == ["0"]
+  for job in [HiGHS.solve baseModel, CPSAT.solve (capped strict), HiGHS.solve (scalar .max),
               HiGHS.solve (scalar .min)] do
     if let .error e ← job then throw (IO.userError (toString e))
 "#,
@@ -856,7 +858,7 @@ def main : IO Unit := do
             let path = env["LEAN_PATH"].as_str().context("LEAN_PATH")?;
             let out = command(Path::new("lean"), env)
                 .env("LEAN_PATH", format!("olean:{path}"))
-                .args(["--run", "Solve.lean"])
+                .args(["--run", "Solve.lean", "0"])
                 .output()?;
             ensure!(
                 out.status.success(),
@@ -875,7 +877,10 @@ def main : IO Unit := do
         }
         Some(3) => {
             ensure!(
-                error.contains("premise 2") && error.contains("no matching model"),
+                error.contains("premise 2")
+                    && error.contains("model arguments differ")
+                    && error.contains("sub 1")
+                    && error.contains("sub 0"),
                 "{proof}"
             );
             compile_sub(env, 1)?;
@@ -883,7 +888,8 @@ def main : IO Unit := do
         }
         Some(4) => {
             ensure!(
-                error.contains("premise 2") && error.contains("no matching model"),
+                error.contains("premise 2")
+                    && error.contains("definition or data dependencies changed"),
                 "{proof}"
             );
             compile_sub(env, 0)?;
@@ -899,7 +905,7 @@ def main : IO Unit := do
     (_ : IsLowerBound (sub {argument}).denote {required})
     (_ : IsLowerBound (scalar .max).denote (-(5/2)))
     (_ : IsUnboundedBelow (scalar .min).denote)
-    (_ : IsInfeasible impossible.denote)"#
+    (_ : IsInfeasible (capped true).denote)"#
         )
     };
     let sub = if proof["attempts"] == 0 {

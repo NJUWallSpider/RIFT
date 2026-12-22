@@ -6,6 +6,107 @@ import subprocess
 import time
 
 
+def check_arguments(compile_module, replay, folder, agent, lean, run):
+    # Compare the actual autoParam used by solve against the independently
+    # replayed premise. The two modules never import each other.
+    compile_module("Block", """import BaseModel
+open RIFT
+def block (data : Fin 2 → Rat) (k : Nat) (_ : Int) (_ : Rat) (_ : Bool)
+    (_ : String) (_ : Fin 10) (_ : Option (Nat × Bool)) :=
+  build (.fin 2) (fun i => data i + k) colName
+def prices (i : Nat) (j : Fin 2) : Rat := price j + i
+""")
+    (folder / "Request.lean").write_text("""import Block
+open RIFT Lean
+def emit (m : Model (Fin 2)) (o : Solver.Origin m := by riftCaptureModel) : IO Unit :=
+  IO.println (toJson o.term).compress
+def main (args : List String) : IO Unit := do
+  let k := args.head!.toNat!
+  let b := args == ["7"]
+  let m := block price k (-2) (3/6) b args.head! ⟨k % 10, Nat.mod_lt _ (by decide)⟩ (some (k,b))
+  emit m
+  for i in args.map String.toNat! do
+    emit (block price i (-2) (1/2) true "7" 7 (some (7,true)))
+  emit (block price (3+4) (-2) (1/2) true "7" 7 (some (7,true)))
+  for i in args.map String.toNat! do
+    emit (block (prices i) 7 (-2) (1/2) true "7" 7 (some (7,true)))
+""")
+    raw = run([lean, "--run", "Request.lean", "7"], folder, agent)
+    terms = [json.loads(line) for line in raw.splitlines()]
+    assert len(terms) == 4 and terms[0] == terms[1] == terms[2], raw
+    replay("BaseModel", "Block", model=terms[3])
+    assert b'prices' in (folder / ".model-0").read_bytes()
+    replay("BaseModel", "Block", model=terms[0])
+    app = (folder / ".model-0").read_bytes()
+    deps = (folder / ".deps-0").read_bytes()
+    assert b'price' in app and b'toNat!' not in app
+    compile_module("Values", """import Block
+import Proof
+import RIFTGoal.G3
+open RIFT
+theorem solution
+    (_ : IsLowerBound (block price 7 (-2) (1/2) true "7" 7 (some (7,true))).denote 0)
+    (_ : IsLowerBound (block price (3+4) (-2) (3/6) true "7" ⟨7, by decide⟩ (some (3+4,true))).denote 0)
+    (_ : IsLowerBound (block price "7".toNat! (-2) (1/2) true "7" 7 (some (7,true))).denote 0)
+    (_ : IsLowerBound (block price 7 (-2) (1/2) false "7" 7 (some (7,true))).denote 0) :
+    RIFT.Goal baseModel.denote := direct
+""")
+    reply = replay("BaseModel", "Block", "Proof", "Values")
+    assert reply["model_groups"] == [0, 0, 0, 0], reply
+    assert (folder / ".deps-0").read_bytes() == deps
+    assert [((folder / f".model-{i}").read_bytes() == app) for i in range(4)] == [
+        True, True, False, False]
+
+
+def check_duplicates(compile_module, replay, folder, term, bound):
+    compile_module("Grid", """import BaseModel
+def cost : Nat → Nat
+  | 0 => 7
+  | n+1 => n
+""")
+    for name in ("East", "West", "North"):
+        compile_module(name, f"import Grid\ntheorem test{name} : cost 0 = 7 := by simp [cost]\n")
+    # RIFT's full import already has the equations generated again here
+    # by a module importing only Semantics (the 0062 case).
+    compile_module("Vertices", """import RIFT.Semantics
+theorem vertex : RIFT.Domain.binary.denote 0 := by simp [RIFT.Domain.denote]
+""")
+    compile_module("Joined", """import Proof
+import East
+import West
+import North
+import Vertices
+import RIFTGoal.G3
+theorem solution : RIFT.Goal baseModel.denote :=
+  (And.intro ⟨testEast, testWest, testNorth, vertex⟩ direct :
+    ((cost 0 = 7) ∧ (cost 0 = 7) ∧ (cost 0 = 7) ∧ RIFT.Domain.binary.denote 0) ∧ _).2
+""")
+    shared = ("BaseModel", "Grid", "East", "West", "North", "Vertices")
+    modules = (*shared, "Proof", "Joined")
+    a = replay(*modules)
+    b = replay(*reversed(modules))
+    assert a["declarations"] == b["declarations"] and not a["native_axioms"]
+    assert (folder / ".base-model").read_bytes() == bound
+    replay(*shared, binding="BaseModel")
+    assert (folder / ".base-model").read_bytes() == bound
+    replay(*shared, model=term)
+    replay(*modules, "East", error="duplicate_declaration")
+    compile_module("Other", "import Proof\nimport RIFTGoal.G3\n"
+                   "theorem solution : RIFT.Goal baseModel.denote := direct\n")
+    replay("BaseModel", "Proof", "Final", "Other", error="duplicate_declaration")
+    replay(*modules, "Other", error="duplicate_declaration")
+    for decl in ["theorem testEast : cost 0 = 7 := by sorry",
+                 "theorem testEast : True := trivial",
+                 "axiom testEast : cost 0 = 7",
+                 "def testEast := 7"]:
+        compile_module("Other", "import Grid\n" + decl + "\n")
+        replay(*modules, "Other", error="duplicate_declaration")
+        replay("Other", *modules, error="duplicate_declaration")
+    compile_module("Other", "theorem RIFT.Domain.denote.eq_2 : True := trivial\n")
+    replay(*modules, "Other", error="duplicate_declaration")
+    replay("BaseModel", "Proof", "Final", "Other", error="trusted_module_override")
+
+
 def check_replay(work, env, lean, run):
     library = Path(__file__).resolve().parents[1]
     roots = [str(work / "trusted"), *filter(os.path.isabs, env["LEAN_PATH"].split(os.pathsep))]
@@ -113,6 +214,8 @@ def check_replay(work, env, lean, run):
         replay("RIFT", error="trusted_module_override")
         compile_module("Duplicate", model)
         replay(*multi, "Duplicate", error="duplicate_declaration")
+        check_duplicates(compile_module, replay, folder, term, bound)
+        check_arguments(compile_module, replay, folder, agent, lean, run)
 
         header = "import Proof\nimport RIFTGoal.G3\n"
         ty = "RIFT.Goal baseModel.denote"

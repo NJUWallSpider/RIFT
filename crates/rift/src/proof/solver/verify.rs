@@ -14,7 +14,35 @@ pub(super) struct Premise {
 struct Checked {
     solution_module: String,
     model_groups: Vec<usize>,
+    model_summaries: Vec<String>,
     premises: Vec<Premise>,
+}
+
+// Only explain a failed lookup. Neither summaries nor partial matches are
+// evidence. The session-local model key is still required for every premise.
+fn mismatch(records: &[Arc<Record>], model: &str, declarations: &str, application: &str) -> String {
+    let bindings = records.iter().map(|r| &r.receipt.binding);
+    let reason = if bindings.clone().any(|b| b.application_hash == application) {
+        "model definition or data dependencies changed".to_owned()
+    } else {
+        let available: BTreeSet<_> = bindings
+            .filter(|b| b.declarations_hash == declarations)
+            .map(|b| b.model_summary.as_str())
+            .take(8)
+            .collect();
+        if available.is_empty() {
+            "no solve with the same declaration closure".to_owned()
+        } else {
+            format!(
+                "model arguments differ. Available examples: {}",
+                available.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        }
+    };
+    format!(
+        "no matching model for {model} among {} session records: {reason}",
+        records.len()
+    )
 }
 
 impl Premise {
@@ -199,7 +227,8 @@ impl Service {
         dir: &Path,
     ) -> Result<Vec<SolverDependency>> {
         ensure!(
-            checked.premises.len() == checked.model_groups.len(),
+            checked.premises.len() == checked.model_groups.len()
+                && checked.premises.len() == checked.model_summaries.len(),
             "missing model identity"
         );
         let mut groups = HashMap::new();
@@ -257,9 +286,11 @@ impl Service {
             }
             let Some(dep) = found else {
                 if failures.is_empty() {
-                    failures.insert(format!(
-                        "no matching model among {} session records. Use the same model definition and arguments as the solve call. Solve again if the model changed.",
-                        records.len()
+                    failures.insert(mismatch(
+                        records,
+                        &checked.model_summaries[i],
+                        &groups[&group],
+                        &application,
                     ));
                 }
                 let detail = failures.into_iter().collect::<Vec<_>>().join(", ");

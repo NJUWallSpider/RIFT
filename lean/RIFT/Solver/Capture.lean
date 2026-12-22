@@ -47,18 +47,37 @@ structure Origin {α : Type 1} (_model : α) where
 
 open Meta Elab Tactic
 
-private meta partial def captureTerm (e : Expr) : MetaM Expr := do
+-- Only reify small parameters at the boundary of the model application.
+-- In particular, never ask ToExpr to materialize an index space or data table.
+private meta partial def valueType (ty : Expr) : MetaM Bool := do
+  let ty ← withReducible (whnf ty)
+  if ty.isAppOfArity ``Option 1 then return ← valueType ty.appArg!
+  if ty.isAppOfArity ``Prod 2 then
+    return (← valueType ty.appFn!.appArg!) && (← valueType ty.appArg!)
+  return ty.isAppOfArity ``Fin 1 ||
+    [``Nat, ``Int, ``Rat, ``Bool, ``String].any ty.isConstOf
+
+private meta partial def captureTerm (e : Expr) (model : Bool := true) : MetaM Expr := do
   let e := e.consumeMData
   if e.isFVar then
-    if let some value := (← e.fvarId!.getDecl).value? then return ← captureTerm value
-    return ← mkAppM ``argument #[e]
+    if let some value := (← e.fvarId!.getDecl).value? then return ← captureTerm value model
+    -- A named structural argument may itself depend on a loop index.
+    if ← valueType (← inferType e) then return ← mkAppM ``argument #[e]
+    throwError "expected a named model or structural argument"
   match e with
-  | .app f a => return mkApp2 (mkConst ``Term.app) (← captureTerm f) (← captureTerm a)
+  | .app f a =>
+    -- A let-bound scalar (e.g. args.head!.toNat!) has the same identity as
+    -- a loop parameter. Capture its value before following any let bindings.
+    let arg ← if model && (← valueType (← inferType a)) then
+      mkAppM ``argument #[a]
+    else
+      captureTerm a false
+    return mkApp2 (mkConst ``Term.app) (← captureTerm f model) arg
   | .const n us => return mkApp2 (mkConst ``Term.const) (toExpr n.toString) (toExpr (us.map (fun l => l.toNat.getD 65)))
   | .lit (.natVal n) => return mkApp (mkConst ``Term.nat) (toExpr n)
   | .lit (.strVal s) => return mkApp (mkConst ``Term.str) (toExpr s)
   | .sort u => return mkApp (mkConst ``Term.sort) (toExpr (u.toNat.getD 65))
-  | _ => return ← mkAppM ``argument #[e]
+  | _ => throwError "expected a named definition"
 
 -- An autoParam keeps both existing APIs and the usual optional options argument.
 elab "riftCaptureModel" : tactic => do

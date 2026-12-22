@@ -59,7 +59,7 @@ theorem solution (h : RIFT.IsLowerBound baseModel.denote 3) :
     RIFT.Goal baseModel.denote := h
 ```
 
-可有零个或多个前提，也可用 `→`。沿用求解时的模型定义和实参，如 `(block 0 9).denote`。仅支持 `IsLowerBound`、`IsInfeasible`、`IsUnboundedBelow`。界用精确数或分数。`raw.bestBound` 含偏移，最小化取原值，最大化取负，可放宽。`raw.objective` 仅为候选目标。照常提交，RIFT 自动核对记录。只改证明无需重新展开或求解。
+可有零个或多个前提，也可用 `→`。求解时可直接传入循环变量或计算得到的数值、布尔值。证明中用同一模型和具体参数，如 `(block 0 9).denote`，无需复现脚本的解析过程。仅支持 `IsLowerBound`、`IsInfeasible`、`IsUnboundedBelow`。界用精确数或分数。`raw.bestBound` 含偏移，最小化取原值，最大化取负，可放宽。`raw.objective` 仅为候选目标。照常提交，RIFT 自动核对记录。只改证明无需重新展开或求解。
 
 ## 编译与提交
 
