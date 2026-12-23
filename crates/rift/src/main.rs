@@ -6,6 +6,7 @@ mod cli;
 mod compare;
 mod config;
 mod design;
+mod fixed;
 mod framing;
 mod ipc;
 #[cfg(target_os = "linux")]

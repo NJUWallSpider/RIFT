@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 pub enum Design {
     AdaptiveOnly,
     SolverOrchestration,
+    NoDirectStructuralBinding,
 }
 
 static DESIGN: OnceLock<Design> = OnceLock::new();
@@ -18,6 +19,7 @@ pub fn init() -> Result<()> {
     let design = match value.to_str() {
         Some("adaptive-only") => Design::AdaptiveOnly,
         Some("solver-orchestration") => Design::SolverOrchestration,
+        Some("no-direct-structural-binding") => Design::NoDirectStructuralBinding,
         _ => bail!("invalid RIFT_EXPERIMENT_DESIGN"),
     };
     DESIGN
@@ -33,4 +35,8 @@ pub fn adaptive_only() -> bool {
 }
 pub fn orchestration() -> bool {
     selected() == Some(Design::SolverOrchestration)
+}
+
+pub fn fixed_base() -> bool {
+    selected() == Some(Design::NoDirectStructuralBinding)
 }

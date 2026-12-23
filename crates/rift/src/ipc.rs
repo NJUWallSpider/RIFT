@@ -275,6 +275,10 @@ async fn handle(
             let snapshot = artifacts
                 .receive(ArtifactKind::ModelSource, source_bytes, &mut socket)
                 .await?;
+            ensure!(
+                !crate::design::fixed_base(),
+                "the fixed base is host-bound and cannot be replaced"
+            );
             let permit = bindings
                 .sender
                 .try_reserve()

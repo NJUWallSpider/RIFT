@@ -46,7 +46,13 @@ struct Prompts {
 }
 
 fn prompts(no_verify: bool) -> Prompts {
-    if crate::design::orchestration() {
+    if crate::design::fixed_base() {
+        Prompts {
+            instructions: include_str!("../../../../prompts/fixed.md"),
+            goal: include_str!("../../../../prompts/fixed-goal.md"),
+            feedback: FEEDBACK,
+        }
+    } else if crate::design::orchestration() {
         Prompts {
             instructions: include_str!("../../../../prompts/orchestration.md"),
             goal: include_str!("../../../../prompts/orchestration-goal.md"),
@@ -192,7 +198,9 @@ impl Adaptive {
             tokio::pin!(session);
             tokio::select! {
                 result = &mut session => result,
-                _ = self.check_models(bindings, artifacts, replay), if !self.config.settings.solver.no_verify => session.await,
+                result = self.check_models(bindings, artifacts, replay), if !self.config.settings.solver.no_verify => match result {
+                    Ok(()) => session.await, Err(e) => Err(e),
+                },
             }
         };
         let cleanup = client.stop().await;
@@ -370,7 +378,7 @@ impl Adaptive {
         mut bindings: mpsc::Receiver<ModelBinding>,
         artifacts: &ArtifactStore,
         replay: Option<&crate::proof::Replay>,
-    ) {
+    ) -> Result<()> {
         let session_id = self.snapshots.borrow().session_id;
         let model_id = self.snapshots.borrow().model_id;
         let prepare = || {
@@ -380,7 +388,24 @@ impl Adaptive {
         // Warm only trusted inputs while the agent starts. No workspace file
         // is read until the controller supplies a model-source snapshot.
         let mut ready = Some(prepare().await);
-        while let Some(mut binding) = bindings.recv().await {
+        loop {
+            let mut binding = if crate::design::fixed_base() {
+                if let Some(Err(e)) = ready.as_ref() {
+                    bail!("cannot prepare fixed base: {e:#}");
+                }
+                let binding = crate::fixed::prepare(&self.paths, artifacts).await?;
+                self.sink
+                    .event(Event::BindingUpdated {
+                        binding: binding.clone(),
+                    })
+                    .await?;
+                binding
+            } else {
+                let Some(binding) = bindings.recv().await else {
+                    break;
+                };
+                binding
+            };
             let archive = artifacts.path(ArtifactKind::ModelSource, binding.snapshot);
             let worker = match ready.take() {
                 Some(worker) => worker,
@@ -416,10 +441,12 @@ impl Adaptive {
                 .event(Event::BindingUpdated { binding })
                 .await
                 .is_err()
+                || crate::design::fixed_base()
             {
                 break;
             }
         }
+        Ok(())
     }
 
     async fn handle_notification(
@@ -551,6 +578,12 @@ impl Adaptive {
                 "library": path(&self.environment.tools_root.join("lean")),
                 "status": "rift status --json",
             });
+            if crate::design::fixed_base() {
+                context_json["binding"] = json!({
+                    "source":path(&self.paths.input.join("BaseModel.lean")),
+                    "automatic":true,"status":"rift status --json",
+                });
+            }
             context_json["finish"] = json!("rift proof finish ./olean");
         }
         let context_path = self.paths.input.join("context.md");

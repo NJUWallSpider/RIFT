@@ -139,3 +139,57 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     run.journal.finish().await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "run in a separate process with RIFT_EXPERIMENT_DESIGN=no-direct-structural-binding"]
+async fn fixed_base_rejects_client_binding() -> Result<()> {
+    crate::design::init()?;
+    assert!(crate::design::fixed_base());
+    let temp = tempfile::tempdir()?;
+    let model_id = ModelId::of(b"fixed");
+    let controller = Controller::new(
+        SessionId(uuid::Uuid::new_v4()),
+        ControllerConfig {
+            no_verify: false,
+            model_id,
+            objective_sense: ObjectiveSense::Minimize,
+            relative_gap_limit: Finite::ZERO,
+            time_limit_ms: 5000,
+        },
+    )?;
+    let (_tx, view) = watch::channel(controller.snapshot().clone());
+    let (sink, _inbox) = EventSink::channel(Clock::start(Duration::from_secs(5)), 8);
+    let stop = CancellationToken::new();
+    let (listener, mut bindings) = ReportSocket::bind()?;
+    let mut socket = UnixStream::connect(listener.path()).await?;
+    let artifacts = Arc::new(ArtifactStore::new(temp.path())?);
+    let task = tokio::spawn(listener.serve(model_id, artifacts, sink, view, stop.clone()));
+    let source = b"[\"BaseModel\",\"def baseModel := 1\"]\n";
+    framing::write(
+        &mut socket,
+        &ReportRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "replacement".into(),
+            model_id,
+            operation: ReportOperation::ModelBind {
+                module: "BaseModel".into(),
+                declaration: "baseModel".into(),
+                source_bytes: source.len() as u64,
+            },
+        },
+    )
+    .await?;
+    socket.write_all(source).await?;
+    let response = tokio::time::timeout(
+        Duration::from_secs(3),
+        framing::read::<ReportResponse>(&mut socket),
+    )
+    .await??
+    .context("missing response")?;
+    assert!(!response.accepted && response.binding_revision.is_none());
+    assert!(response.detail.unwrap().contains("cannot be replaced"));
+    assert!(bindings.try_recv().is_err());
+    stop.cancel();
+    task.await?;
+    Ok(())
+}
