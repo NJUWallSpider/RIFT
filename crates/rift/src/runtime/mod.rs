@@ -10,7 +10,7 @@ mod verification;
 use self::{driver::Running, verification::SolutionChecks};
 use crate::{
     agent::{
-        Environment,
+        Startup,
         adaptive::{self, Adaptive},
         auth::Installation,
         observer::{self, Observer},
@@ -49,7 +49,7 @@ pub async fn solve(
     config: SolveConfig,
     mut worker: Worker,
     codex: Installation,
-    uv: PathBuf,
+    python: crate::package::Python,
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
@@ -66,6 +66,20 @@ pub async fn solve(
             .extension()
             .is_some_and(|extension| extension == "gz"),
     )?;
+    let (mut socket, bindings) = ReportSocket::bind()?;
+    let solves = socket.enable_solves();
+    let socket_path = socket.path().to_owned();
+    #[cfg(target_os = "linux")]
+    let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;
+    let mut tasks = JoinSet::new();
+    let startup = Startup::start(
+        &mut tasks,
+        paths.clone(),
+        Arc::clone(&config),
+        socket_path,
+        python,
+        cancel.clone(),
+    );
     let prepared = {
         let paths = paths.clone();
         let source = config.mps.clone();
@@ -81,7 +95,7 @@ pub async fn solve(
         effort: config.settings.adaptive.effort.clone(),
         backend_policy: config.settings.adaptive.backends.clone(),
         network_policy: config.settings.adaptive.network.name().into(),
-        prompt_hash: adaptive::freeze_prompts(&paths.adaptive)?,
+        prompt_hash: adaptive::freeze_prompts(&paths.adaptive, config.settings.solver.no_verify)?,
         environment: None,
     });
     if config.settings.observer.enabled {
@@ -89,7 +103,11 @@ pub async fn solve(
             model: None,
             effort: config.settings.observer.effort.clone(),
             delay_seconds: config.settings.observer.start_delay_seconds,
-            prompt_hash: observer::freeze_prompt(&paths, &config.settings.ui.language)?,
+            prompt_hash: observer::freeze_prompt(
+                &paths,
+                &config.settings.ui.language,
+                config.settings.solver.no_verify,
+            )?,
         });
     }
     manifest.resources.enforcement = resources.enforcement().into();
@@ -121,15 +139,8 @@ pub async fn solve(
     );
     run.apply(Event::SessionStarted, 0, None).await?;
 
-    let (mut socket, bindings) = ReportSocket::bind()?;
-    let solves = socket.enable_solves();
-    let socket_path = socket.path().to_owned();
-    let mut tasks = JoinSet::new();
     #[cfg(target_os = "linux")]
-    {
-        let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;
-        tasks.spawn(relay.serve(cancel.clone()));
-    }
+    tasks.spawn(relay.serve(cancel.clone()));
     tasks.spawn(socket.serve(
         model.id,
         Arc::clone(&artifacts),
@@ -192,16 +203,12 @@ pub async fn solve(
         let model = model.id;
         let source_store = Arc::clone(&artifacts);
         tasks.spawn(async move {
-            let prepared = {
-                let paths = paths.clone();
-                let config = Arc::clone(&config);
-                let prepare_stop = stop.clone();
-                tokio::task::spawn_blocking(move || {
-                    Environment::adaptive(&paths, &config, model, &socket_path, &uv, &prepare_stop)
-                })
-                .await
+            let prepared = tokio::select! {
+                biased;
+                _ = stop.cancelled() => None,
+                result = startup.ready(&config, model) => Some(result),
             };
-            if stop.is_cancelled() {
+            let Some(prepared) = prepared else {
                 let _ = sink
                     .event(Event::LaneExited {
                         lane: Lane::Adaptive,
@@ -213,9 +220,9 @@ pub async fn solve(
                     })
                     .await;
                 return;
-            }
+            };
             match prepared {
-                Ok(Ok(environment)) => {
+                Ok(environment) => {
                     Adaptive {
                         install: codex,
                         environment,
@@ -231,12 +238,8 @@ pub async fn solve(
                     .run(bindings, solves, source_store)
                     .await
                 }
-                error => {
-                    let message = match error {
-                        Ok(Err(error)) => format!("{error:#}"),
-                        Err(error) => error.to_string(),
-                        Ok(Ok(_)) => unreachable!(),
-                    };
+                Err(error) => {
+                    let message = format!("{error:#}");
                     eprintln!("adaptive environment: {message}");
                     let exit = LaneExit {
                         kind: LaneExitKind::Failed,

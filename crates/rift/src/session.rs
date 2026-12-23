@@ -150,6 +150,7 @@ impl Manifest {
             session_id: session,
             model_name: Some(model.name.to_string()),
             controller: ControllerConfig {
+                no_verify: config.settings.solver.no_verify,
                 model_id: model.id,
                 objective_sense: model.sense,
                 relative_gap_limit: config.gap_limit,

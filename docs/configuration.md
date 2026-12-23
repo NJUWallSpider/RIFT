@@ -23,6 +23,7 @@ backend = "highs"
 time_limit = 3600.0
 relative_gap = 0.0001
 inject_solutions = true
+no_verify = false
 
 [adaptive]
 model = "gpt-6.3-astra"
@@ -52,6 +53,7 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | Flag | Effect |
 | --- | --- |
 | `--backend highs` | Selects the Baseline solver. The native choices are `highs`, `scip`, `gurobi`, and `copt`. |
+| `--no-verify` | Allows Adaptive mathematical reports to end the run without Lean. MIPLIB candidate checks remain mandatory. Set `no_verify = true` under `[solver]` to use this mode by default. [Result semantics](result-semantics.md#completion-and-trust) |
 | `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
 | `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. Baseline stops when its own dual and the best checked primal meet this tolerance. An Adaptive dual alone cannot trigger this stop. |
@@ -95,7 +97,7 @@ The policy `baseline-only` controls Adaptive's solver access. Adaptive still run
 
 `--network on` enables public network access from tools and web search. A session can record its backend policy as `advisory`. This includes restrictions on solver engines embedded in installed Python wheels, which can rely on prompt instructions. On macOS, an executable outside the allowlist may also be reachable by its absolute path. Consult the recorded environment before relying on a backend policy for isolation.
 
-Adaptive runs from the pinned CPython and wheel set. RIFT verifies and installs the selected wheel files locally before the solve and makes the environment read-only during it. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive may call the installed HiGHS CLI and `highspy`. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
+Adaptive runs from the pinned CPython and wheel set. `rift setup` verifies the locked wheels, builds a single read-only Python environment and checks its dependencies and imports. Every session has `highspy` installed. The backend policy still determines whether Adaptive may use it. Parallel solves share the installed files and keep separate workspaces. If the shared environment is missing or fails the startup checks, rerun `rift setup`. In Adaptive's workspace, scripts can use `python` or `uv run --no-sync`. When `highs` is allowed, Adaptive may call the installed HiGHS CLI and `highspy`. Baseline uses the pinned native library or a verified installation of the same version. [Python lockfile](../uv.lock)
 
 ## CPU and memory limits
 
@@ -121,7 +123,7 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. The overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. The display closes automatically when a verified Adaptive proof ends the run. After other termination reasons, the final state stays on screen until you quit.
+In an interactive terminal, `--format text` uses the TUI when enabled. By default, the overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. The display closes automatically when a verified Adaptive proof ends the run. After other termination reasons, the final state stays on screen until you quit.
 
 | Key | Action |
 | --- | --- |

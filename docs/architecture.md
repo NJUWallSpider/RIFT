@@ -30,7 +30,11 @@ The worker records submissions in `baseline/stdout.log`. A HiGHS progress row ma
 
 ## Adaptive
 
-Adaptive runs one Codex session in `adaptive/workspace/`. It uses Codex Goals to continue across turns. The session reads the frozen MPS, solver log and current Controller status. Its environment includes Lean, Mathlib, the RIFT library and a pinned read-only Python environment. The [backend policy](configuration.md#tool-permissions-and-remote-inference) determines which solver interfaces Adaptive may use.
+Before starting the solve clock, RIFT resolves the shared read-only Python environment built by `rift setup`. All backend policies use the same environment, including `highspy`. The Agent and the host solver service use the same resolved interpreter for the session. When setup rebuilds the environment it publishes the replacement atomically. Existing sessions keep their original paths.
+
+RIFT freezes and inspects the MPS while staging the sandbox and Lean files independently. Baseline starts as soon as the controller has the input metadata. The first Adaptive goal can start while Replay and binding are still warming up.
+
+Adaptive runs one Codex session in `adaptive/workspace/`. It uses Codex Goals to continue across turns. The session reads the frozen MPS, solver log and current Controller status. By default its environment includes Lean, Mathlib, the RIFT library and a pinned read-only Python environment. The [backend policy](configuration.md#tool-permissions-and-remote-inference) determines which solver interfaces Adaptive may use.
 
 Adaptive can explore directly with the allowed tools. For proof premises, `HiGHS.solve` and `CPSAT.solve` send the model application, frozen custom modules and options over the session report channel. The host controls the process, pinned adapter, packages, backend policy and shared thread budget. A completed job adds a record to a private session registry and atomically publishes read-only artifacts under `tools/solves/`. No Agent file, identifier or hash can register a solve.
 
@@ -42,13 +46,15 @@ A single `Model V` can be submitted for exact comparison, passed to the fixed Hi
 
 The host compares the resulting exact rational records with the GMP reader's original projection. Row and column order may differ. Names, domains, direction, objective offset, right-hand sides and all nonzero terms must agree. A successful receipt includes the column permutation. `rift status --json` and the journal expose progress and differences. A subsequent submission supersedes the previous revision. A stopped run marks its unfinished binding as interrupted.
 
-The binding trust boundary includes the reader, compiler, isolated execution, exporter and comparator. For Adaptive to finish, the latest revision must pass for the top-level `baseModel`. After exact comparison the resident kernel checks the host-built modules listed in the receipt. The host hashes the declaring module name and the sorted transitive closure of custom declarations used by `baseModel`. This identifies the checked definitions and their data independently of any unrelated proof declarations. A new binding invalidates any pending or verified proof before commitment.
+The binding trust boundary includes the reader, compiler, isolated execution, exporter and comparator. In the default mode, the latest revision must pass for the top-level `baseModel`. After exact comparison the resident kernel checks the host-built modules listed in the receipt. The host hashes the declaring module name and the sorted transitive closure of custom declarations used by `baseModel`. This identifies the checked definitions and their data independently of any unrelated proof declarations. A new binding invalidates any pending or verified proof before commitment.
 
 ## Controller and Checker
 
 The Controller sends candidate solutions from both tracks to a separate process derived from the MIPLIB Solution Checker. The Checker compares variable assignments with the original model and recomputes the objective using GMP. Only checked feasible candidates can supply the global incumbent.
 
 The Controller tracks bounds and claims, revokes contradictory Adaptive reports and sends feedback to the active turn. It checks Baseline’s own dual against either lane’s best verified solution first. A qualifying Baseline bound, native optimum or consistent Baseline infeasibility or unboundedness result stops the run immediately, including during Replay.
+
+With `--no-verify`, the Controller can commit a consistent, qualifying Adaptive report directly after pending checks. It keeps the `agent_reported` trust level. Adaptive and Observer receive prompts for this mode. RIFT skips Lean setup for the session, the managed Lean solver service, model binding, proof goals and Replay. Candidate checks, Baseline priority and solution injection follow the same rules in both modes.
 
 ## Independent Lean Replay
 

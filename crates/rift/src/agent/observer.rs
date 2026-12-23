@@ -34,7 +34,15 @@ const PROMPT_ZH: &str = include_str!("../../../../prompts/observer.zh.md");
 const UPDATE_ZH: &str = include_str!("../../../../prompts/observer-update.zh.md");
 
 /// Observer system and per-turn prompts written in the report language.
-fn prompts(language: &str) -> (&'static str, &'static str) {
+fn prompts(language: &str, no_verify: bool) -> (&'static str, &'static str) {
+    if no_verify {
+        let prompt = if is_chinese(language) {
+            include_str!("../../../../prompts/observer.no-verify.zh.md")
+        } else {
+            include_str!("../../../../prompts/observer.no-verify.en.md")
+        };
+        return (prompt, "```json\n{{observer_json}}\n```");
+    }
     if is_chinese(language) {
         (PROMPT_ZH, UPDATE_ZH)
     } else {
@@ -96,7 +104,8 @@ impl Observer {
         self.events.started().await?;
         let mut output = tokio::fs::File::create(self.paths.observer.join("reports.jsonl")).await?;
         let language = language(&self.config.settings.ui.language);
-        let (system_prompt, update_template) = prompts(&language);
+        let (system_prompt, update_template) =
+            prompts(&language, self.config.settings.solver.no_verify);
         let mut conversation = match tokio::select! {
             _ = self.cancel.cancelled() => return Ok(()),
             startup = self.start() => startup,
@@ -631,8 +640,12 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
     text
 }
 
-pub fn freeze_prompt(paths: &SessionPaths, language_setting: &str) -> Result<String> {
-    let (prompt, update) = prompts(&language(language_setting));
+pub fn freeze_prompt(
+    paths: &SessionPaths,
+    language_setting: &str,
+    no_verify: bool,
+) -> Result<String> {
+    let (prompt, update) = prompts(&language(language_setting), no_verify);
     let mut hash = blake3::Hasher::new();
     for (file, prompt) in [("observer.md", prompt), ("observer-update.md", update)] {
         hash.update(file.as_bytes());
@@ -693,6 +706,17 @@ fn filesystem_access(
 mod tests {
     use super::*;
     use rift_core::SessionId;
+
+    #[test]
+    fn no_verify_observer_distinguishes_reports_from_checked_solutions() {
+        for lang in ["en", "zh"] {
+            let (prompt, update) = prompts(lang, true);
+            assert!(prompt.contains("MIPLIB") && prompt.contains("Agent"));
+            assert!(update.contains("{{observer_json}}"));
+            assert!(!update.contains("snapshot.proof"));
+            assert_ne!(prompt, prompts(lang, false).0);
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires the pinned real Codex binary and OS sandbox support"]

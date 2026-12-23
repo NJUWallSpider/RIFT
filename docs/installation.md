@@ -41,6 +41,10 @@ For unattended setup, `rift setup --yes` approves the required downloads, and `r
 
 The cache lives under `dependencies/` in the RIFT data directory. Cache paths include the host target and a digest of the dependency manifest. See `rift doctor` for the active path.
 
+## Prepare Python
+
+`rift setup` builds one read-only Python environment including `highspy` at `venv/` under the platform and dependency manifest directory. Run setup after upgrading from per-session environments or changing the dependency lock. The environment uses absolute interpreter paths, so rerun setup if you move the data directory. The solve command checks the shared environment and never installs Python packages.
+
 ## Prepare Lean
 
 `rift setup` installs Lean 4.36.0 and the pinned Mathlib cache through elan and Lake. It builds the RIFT library and native `rift-export`, then compiles, links, loads and exports a small test model. Allow several GB under `lean/4.36.0` in the RIFT data directory.

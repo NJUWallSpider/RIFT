@@ -53,7 +53,12 @@ fn agent_bound(value: f64) -> Claim {
 
 impl Run {
     fn new(sense: ObjectiveSense, gap: f64) -> Self {
+        Self::with_mode(sense, gap, false)
+    }
+
+    fn with_mode(sense: ObjectiveSense, gap: f64, no_verify: bool) -> Self {
         let config = ControllerConfig {
+            no_verify,
             model_id: ModelId::of(b"controller fixture"),
             objective_sense: sense,
             relative_gap_limit: number(gap),
@@ -1158,5 +1163,7 @@ fn baseline_can_finish_during_binding() {
     }
 }
 
+#[path = "controller/no_verify.rs"]
+mod no_verify;
 #[path = "controller/recovery.rs"]
 mod recovery;

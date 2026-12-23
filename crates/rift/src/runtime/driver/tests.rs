@@ -38,6 +38,7 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     let controller = Controller::new(
         id,
         ControllerConfig {
+            no_verify: false,
             model_id: model.id,
             objective_sense: model.sense,
             relative_gap_limit: Finite::ZERO,

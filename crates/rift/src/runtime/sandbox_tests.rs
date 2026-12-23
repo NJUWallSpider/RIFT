@@ -66,7 +66,9 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
         "--no-tui",
     ];
     let args = crate::cli::Cli::try_parse_from(args)?;
-    let config = crate::config::Settings::default().resolve(args.solve)?;
+    let mut config = crate::config::Settings::default().resolve(args.solve)?;
+    config.settings.solver.no_verify = !matches!(fixture, Some(SandboxFixture::Lean));
+    let config = Arc::new(config);
     let model_id = ModelId::of(&std::fs::read(&model_path)?);
     let install = Installation::locate_in(temp.path().join("codex")).await?;
     let mock_auth = install.home.join("mock-auth.json");
@@ -79,6 +81,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let controller = Controller::new(
         id,
         ControllerConfig {
+            no_verify: false,
             model_id,
             objective_sense: ObjectiveSense::Minimize,
             relative_gap_limit: config.gap_limit,
@@ -91,12 +94,36 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let solves = socket.enable_solves();
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket.path().to_owned())?;
-    let uv = crate::bootstrap::local_uv().await?;
-    let mut environment =
-        Environment::adaptive(&paths, &config, model_id, socket.path(), &uv, &cancel)?;
-    if matches!(fixture, Some(SandboxFixture::Lean)) {
-        environment.prepare_lean(&paths, &config).await?;
-    }
+    let python = crate::package::Python::installed(crate::bootstrap::local_uv().await?)?;
+    let venv_config = python.prefix()?.join("pyvenv.cfg");
+    let mut startup_tasks = tokio::task::JoinSet::new();
+    let environment = super::Startup::start(
+        &mut startup_tasks,
+        paths.clone(),
+        config.clone(),
+        socket.path().to_owned(),
+        python,
+        cancel.clone(),
+    )
+    .ready(&config, model_id)
+    .await?;
+    assert_eq!(
+        environment
+            .allowed_backends
+            .iter()
+            .any(|backend| backend.name == "highs"
+                && backend
+                    .interfaces
+                    .iter()
+                    .any(|name| name.starts_with("python:highspy"))),
+        config
+            .settings
+            .adaptive
+            .backends
+            .allows("highs", config.settings.solver.backend)
+    );
+    assert!(!environment.tools_root.join(".venv").exists());
+    assert!(!environment.tools_root.join("wheelhouse").exists());
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
     let solver = environment.replay(id)?.map(|replay| {
         let stop = cancel.clone();
@@ -139,8 +166,6 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
             );
         }
         environment.check_isolation(&client, &paths).await?;
-        environment.prepare_python().await?;
-        let venv_config = environment.tools_root.join(".venv/pyvenv.cfg");
         environment
             .probe(
                 &client,
@@ -210,7 +235,12 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                 std::fs::write(&private, "{}")?;
                 environment.probe(&client, &["sandbox-probe", "read", private.to_str().unwrap()], false).await?;
             }
-            Some(SandboxFixture::Online) | None => {}
+            None => {
+                environment.probe_command_until(&client, Path::new("/bin/sh"), &["-ec", r#"
+                    python -c 'import sys, os, importlib.util; assert sys.prefix == os.environ["VIRTUAL_ENV"]; assert importlib.util.find_spec("highspy") is not None'
+                "#], true, 15_000).await?;
+            }
+            Some(SandboxFixture::Online) => {}
         }
         Ok(())
     }
@@ -268,6 +298,7 @@ python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
 test ! -e highs-source
 highs --version | grep -F '1.16.1'
 uv pip list | grep -F highspy
+uv run --no-sync python -c 'import highspy, os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
 python -c "$1"
 "#,
                 "offline-toolkit",
@@ -375,7 +406,7 @@ async fn real_codex_uses_only_granted_linux_tools() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "requires the pinned Codex binary, platform sandbox and the locked wheel cache"]
-async fn real_codex_installs_only_approved_offline_wheels() -> Result<()> {
+async fn real_codex_reuses_the_shared_python_environment() -> Result<()> {
     probe_sandbox_inner(Some(SandboxFixture::ResearchPackages)).await?;
     eprintln!("The adaptive environment uses the locked HiGHS wheel");
     probe_sandbox_inner(Some(SandboxFixture::OpenPackages)).await?;

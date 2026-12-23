@@ -356,10 +356,17 @@ pub fn observer_panel(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         area.height.saturating_sub(offset),
     );
     if reports.is_empty() {
-        let text = cx.t(
-            "The observer will report on the solvers, model binding and proof progress.",
-            "观察员将汇报求解、模型绑定和证明进展。",
-        );
+        let text = if cx.state.no_verify {
+            cx.t(
+                "The observer will report on solver progress.",
+                "观察员将汇报两路求解进展。",
+            )
+        } else {
+            cx.t(
+                "The observer will report on the solvers, model binding and proof progress.",
+                "观察员将汇报求解、模型绑定和证明进展。",
+            )
+        };
         frame.render_widget(
             Paragraph::new(Line::styled(text, cx.faint())).wrap(Wrap { trim: true }),
             body,

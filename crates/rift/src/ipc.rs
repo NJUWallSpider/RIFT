@@ -169,6 +169,17 @@ async fn handle(
         detail: None,
         verification_error: None,
     };
+    if snapshots.borrow().no_verify
+        && matches!(
+            request.operation,
+            ReportOperation::ModelBind { .. }
+                | ReportOperation::ProofFinish { .. }
+                | ReportOperation::SolveModel { .. }
+        )
+    {
+        response.detail = Some("Lean operations are disabled in --no-verify mode".into());
+        return Ok(framing::write(&mut socket, &response).await?);
+    }
     if let ReportOperation::SolveModel {
         backend,
         options,

@@ -135,13 +135,10 @@ Submit the complete custom module tree, including any `.olean.private` and `.ole
 
 ## Run the integration tests
 
-After [setup](installation.md#prepare-lean), use the release's pinned Python and offline wheel cache. From the release directory run the following, with `deps` set to the platform-specific directory under `$RIFT_DATA_DIR/dependencies` that contains `python/` and `wheelhouse/`.
+After [setup](installation.md#prepare-lean), set `deps` to the current platform and lock directory under `$RIFT_DATA_DIR/dependencies`. From the release directory, use the shared environment prepared by setup.
 
 ```sh
-work=$(mktemp -d)
-uv venv --offline --python "$deps/python/bin/python3" "$work/venv"
-uv pip install --offline --no-index --no-deps --no-build --python "$work/venv/bin/python" "$deps"/wheelhouse/*.whl
-"$work/venv/bin/python" lean/tests/run.py
+"$deps/venv/bin/python" lean/tests/run.py
 ```
 
 For a source checkout, pass `--checker /absolute/path/to/rift-solchecker --rift /absolute/path/to/rift`. The suite builds proofs, checks invalid inputs, exercises both solvers, verifies candidates against the three MPS files and tests independent Replay and isolated binding. `--no-bind` skips the platform-dependent binding tests.

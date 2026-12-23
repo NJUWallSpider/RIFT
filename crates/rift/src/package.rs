@@ -7,7 +7,8 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
-use tokio_util::sync::CancellationToken;
+mod venv;
+pub(crate) use venv::{Catalog, Python, setup};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Wheel {
@@ -21,9 +22,7 @@ impl Wheel {
     }
 }
 
-pub(crate) fn locked_wheels(
-    allow_highs: bool,
-) -> Result<impl Iterator<Item = (&'static str, &'static Download)>> {
+pub(crate) fn locked_wheels() -> Result<impl Iterator<Item = (&'static str, &'static Download)>> {
     let target = LOCK
         .targets
         .get(dependencies::platform())
@@ -32,7 +31,6 @@ pub(crate) fn locked_wheels(
         .wheels
         .iter()
         .chain(&target.wheels)
-        .filter(move |(name, _)| name.as_str() != "highspy" || allow_highs)
         .map(|(name, wheel)| (name.as_str(), wheel)))
 }
 
@@ -40,20 +38,15 @@ pub(crate) fn wheel_filename(wheel: &Download) -> &str {
     wheel.url.rsplit('/').next().expect("locked wheel filename")
 }
 
-/// Verify and stage the selected immutable inputs before creating the session environment.
-pub(crate) fn freeze(
+/// Verify and stage the selected immutable inputs once during setup.
+fn freeze(
     source: &Path,
     target: &Path,
     selected: impl Iterator<Item = (&'static str, &'static Download)>,
-    cancel: &CancellationToken,
-) -> Result<(String, Vec<Wheel>)> {
-    let mut selected: Vec<_> = selected.collect();
-    selected.sort_unstable_by_key(|(name, _)| *name);
-    let mut wheels = Vec::with_capacity(selected.len());
+) -> Result<()> {
     fs::create_dir(target)?;
-    let mut fingerprint = blake3::Hasher::new();
     let mut bytes = [0; 64 * 1024];
-    for (name, package) in selected {
+    for (_, package) in selected {
         let file = wheel_filename(package);
         let mut input = open_wheel(&source.join(file)).with_context(|| format!("read {file}"))?;
         let mut output = fs::OpenOptions::new()
@@ -63,10 +56,6 @@ pub(crate) fn freeze(
             .open(target.join(file))?;
         let mut digest = Sha256::new();
         loop {
-            ensure!(
-                !cancel.is_cancelled(),
-                "package catalog preparation interrupted"
-            );
             let length = input.read(&mut bytes)?;
             if length == 0 {
                 break;
@@ -79,14 +68,8 @@ pub(crate) fn freeze(
             format!("{digest:x}") == package.sha256,
             "cached wheel {file} does not match the locked SHA-256"
         );
-        fingerprint.update(file.as_bytes());
-        fingerprint.update(&digest);
-        wheels.push(Wheel {
-            name: name.to_owned(),
-            file: file.to_owned(),
-        });
     }
-    Ok((fingerprint.finalize().to_hex().to_string(), wheels))
+    Ok(())
 }
 
 fn open_wheel(path: &Path) -> Result<File> {
@@ -163,8 +146,14 @@ mod tests {
             }
             assert_eq!(names, lock.keys().copied().collect());
         }
-        assert!(locked_wheels(true)?.any(|(name, _)| name == "highspy"));
-        assert!(!locked_wheels(false)?.any(|(name, _)| name == "highspy"));
+        assert!(locked_wheels()?.any(|(name, _)| name == "highspy"));
+        assert!(
+            project["project"]["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d.as_str().is_some_and(|dep| dep.starts_with("highspy==")))
+        );
         Ok(())
     }
 
@@ -182,22 +171,14 @@ mod tests {
         let stale = "mpmath-1.2.0-py3-none-any.whl";
         fs::write(source.join(stale), "old wheel")?;
         let target = directory.path().join("selected");
-        let cancel = CancellationToken::new();
         let selected = std::iter::once(("mpmath", &*MATH));
-        let (_, wheels) = freeze(&source, &target, selected.clone(), &cancel)?;
-        assert_eq!(wheels.len(), 1);
-        assert_eq!(wheels[0].version(), "1.3.0");
+        freeze(&source, &target, selected.clone())?;
         assert!(target.join(math).is_file());
         assert!(!target.join(stale).exists());
 
         fs::write(source.join(math), "changed bytes")?;
-        let error = freeze(
-            &source,
-            &directory.path().join("changed"),
-            selected,
-            &cancel,
-        )
-        .expect_err("the selected wheel must match the locked bytes");
+        let error = freeze(&source, &directory.path().join("changed"), selected)
+            .expect_err("the selected wheel must match the locked bytes");
         assert!(error.to_string().contains("locked SHA-256"));
         Ok(())
     }

@@ -140,8 +140,18 @@ pub(crate) fn display(target: &BigRational) -> Option<Finite> {
 
 // Compute the certified gap before rounding the rational threshold for display.
 pub(crate) fn certified_gap(primal: Finite, target: &str) -> Gap {
-    let p = decimal(primal);
-    let d: BigRational = target.parse().expect("controller-generated rational");
+    exact_gap(
+        decimal(primal),
+        target.parse().expect("controller-generated rational"),
+    )
+}
+
+/// Keep the displayed gap consistent with the decimal closure test.
+pub(crate) fn reported_gap(primal: Finite, dual: Finite) -> Gap {
+    exact_gap(decimal(primal), decimal(dual))
+}
+
+fn exact_gap(p: BigRational, d: BigRational) -> Gap {
     if p == d {
         return Gap::Finite(Finite::ZERO);
     }

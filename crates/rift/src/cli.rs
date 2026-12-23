@@ -155,6 +155,9 @@ pub struct SolveArgs {
     /// Relative gap tolerance for optimality, expressed as a fraction.
     #[arg(long)]
     pub relative_gap: Option<f64>,
+    /// Accept Adaptive mathematical reports without Lean. Candidate solutions still require MIPLIB checks.
+    #[arg(long)]
+    pub no_verify: bool,
     /// Disable live injection of verified Adaptive solutions into HiGHS MIP.
     #[arg(long)]
     pub no_inject_solutions: bool,

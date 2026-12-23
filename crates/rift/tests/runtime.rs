@@ -96,6 +96,28 @@ fn checked(output: Output, exit_code: i32) -> SolveResult {
 }
 
 #[test]
+fn solve_requires_shared_python_even_with_download_approval() {
+    let fixture = Fixture::new();
+    for backends in ["highs", "cp-sat"] {
+        let mut cmd = fixture.solve("", 5.0, true, "json");
+        cmd.env_remove("RIFT_TEST_FIXTURES")
+            .args(["--yes", "--agent-backends", backends]);
+        if backends == "cp-sat" {
+            cmd.arg("--no-verify");
+        }
+        let output = cmd.output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            error.contains("Shared Python environment") && error.contains("rift setup"),
+            "{error}"
+        );
+        assert!(!fixture.temp.path().join("dependencies").exists());
+        assert!(!fixture.temp.path().join("runs").exists());
+    }
+}
+
+#[test]
 fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let fixture = Fixture::new();
     let actual = fixture.temp.path().join("explicit-result.json");
@@ -403,6 +425,66 @@ fn reports_omit_evidence_and_only_proof_directories_can_be_submitted() {
 }
 
 #[test]
+fn no_verify_solves_without_lean_and_records_the_trust_boundary() {
+    use rift_core::{claim::TrustLevel, proof::ProofState};
+    for (agent, reason) in [
+        ("direct_bound", TerminationReason::Optimal),
+        ("direct_infeasible", TerminationReason::Infeasible),
+        ("direct_unbounded", TerminationReason::Unbounded),
+    ] {
+        let fixture = Fixture::new();
+        let mut cmd = fixture.solve("limit", 10.0, agent != "direct_infeasible", "json");
+        if agent == "direct_unbounded" {
+            fs::write(
+                fixture.temp.path().join("config.toml"),
+                "[solver]\nno_verify=true\n",
+            )
+            .unwrap();
+        } else {
+            cmd.arg("--no-verify");
+        }
+        let result = checked(
+            cmd.env("RIFT_TEST_CODEX_SCENARIO", agent)
+                .env("RIFT_LEAN_PREFIX", fixture.temp.path().join("unavailable"))
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(result.status, reason, "{agent}: {result:?}");
+        assert!(result.no_verify);
+        assert_eq!(result.termination.trust, Some(TrustLevel::AgentReported));
+        assert_eq!(result.proof, ProofState::default());
+        assert!(result.proof_finished_ms.is_none() && result.binding.is_none());
+        if agent == "direct_bound" {
+            assert_eq!(result.primal_trust, Some(TrustLevel::MiplibVerified));
+            assert_eq!(result.primal_bound.unwrap().get(), 4.0);
+            assert_eq!(result.dual_trust, Some(TrustLevel::AgentReported));
+            assert_eq!(result.dual_bound.unwrap().get(), 3.9999);
+        }
+        let root = fixture.root();
+        let read_json = |name: &str| {
+            serde_json::from_slice::<serde_json::Value>(&fs::read(root.join(name)).unwrap())
+                .unwrap()
+        };
+        assert_eq!(read_json("manifest.json")["controller"]["no_verify"], true);
+        assert_eq!(
+            read_json("input/status.json")["snapshot"]["no_verify"],
+            true
+        );
+        assert_eq!(read_json("result.json")["no_verify"], true);
+        assert!(
+            fs::read_to_string(root.join("config.toml"))
+                .unwrap()
+                .contains("no_verify = true")
+        );
+        let events = fs::read_to_string(root.join("events.jsonl")).unwrap();
+        for forbidden in ["proof_goal_changed", "replay_preloaded", "binding_updated"] {
+            assert!(!events.contains(forbidden), "{forbidden}");
+        }
+    }
+}
+
+#[test]
 fn agent_unbounded_report_creates_a_goal_without_terminating() {
     let fixture = Fixture::new();
     fs::write(
@@ -418,6 +500,7 @@ fn agent_unbounded_report_creates_a_goal_without_terminating() {
             .unwrap(),
         0,
     );
+    assert!(!result.no_verify);
     assert_eq!(result.status, TerminationReason::TimeLimit);
     assert!(result.proof_finished_ms.is_none());
     assert_eq!(

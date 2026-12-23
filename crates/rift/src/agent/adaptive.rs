@@ -39,6 +39,28 @@ const GOAL: &str = include_str!("../../../../prompts/adaptive-goal.md");
 const CONTEXT: &str = include_str!("../../../../prompts/context.md");
 const FEEDBACK: &str = include_str!("../../../../prompts/feedback.md");
 
+struct Prompts {
+    instructions: &'static str,
+    goal: &'static str,
+    feedback: &'static str,
+}
+
+fn prompts(no_verify: bool) -> Prompts {
+    if no_verify {
+        Prompts {
+            instructions: include_str!("../../../../prompts/adaptive.no-verify.md"),
+            goal: include_str!("../../../../prompts/adaptive-goal.no-verify.md"),
+            feedback: include_str!("../../../../prompts/feedback.no-verify.md"),
+        }
+    } else {
+        Prompts {
+            instructions: ADAPTIVE,
+            goal: GOAL,
+            feedback: FEEDBACK,
+        }
+    }
+}
+
 pub struct Adaptive {
     pub install: Installation,
     pub environment: Environment,
@@ -54,7 +76,7 @@ pub struct Adaptive {
 
 impl Adaptive {
     pub async fn run(
-        mut self,
+        self,
         bindings: mpsc::Receiver<ModelBinding>,
         solves: mpsc::Receiver<crate::proof::solver::Job>,
         artifacts: Arc<ArtifactStore>,
@@ -63,13 +85,8 @@ impl Adaptive {
         if self.sink.event(Event::LaneStarted { lane }).await.is_err() {
             return;
         }
-        let prepared = tokio::select! {
-            biased;
-            _ = self.stop.cancelled() => Ok(None),
-            result = self.environment.prepare_lean(&self.paths, &self.config) =>
-                result.and_then(|()| self.environment.replay(self.snapshots.borrow().session_id)),
-        };
-        // Warm the kernel while Python and Codex start. If the client disconnects
+        let prepared = self.environment.replay(self.snapshots.borrow().session_id);
+        // Warm the kernel while Codex starts. If the client disconnects
         // after a submission, still deliver its verdict to the controller.
         match prepared {
             Ok(Some(replay)) => {
@@ -105,7 +122,15 @@ impl Adaptive {
 
     async fn report_exit(&self, result: Result<LaneExitKind>) {
         let lane = Lane::Adaptive;
-        let result = if self.snapshots.borrow().proof_finished_ms.is_some() {
+        let completed = {
+            let state = self.snapshots.borrow();
+            state.proof_finished_ms.is_some()
+                || (state.no_verify
+                    && state.termination.as_ref().is_some_and(|t| {
+                        t.trust == Some(rift_core::claim::TrustLevel::AgentReported)
+                    }))
+        };
+        let result = if completed {
             Ok(LaneExitKind::Completed)
         } else {
             result
@@ -136,10 +161,8 @@ impl Adaptive {
         replay: Option<&crate::proof::Replay>,
         idle: Option<mpsc::UnboundedSender<u64>>,
     ) -> Result<LaneExitKind> {
-        tokio::select! {
-            biased;
-            _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
-            result = self.environment.prepare_python() => result?,
+        if self.stop.is_cancelled() {
+            return Ok(LaneExitKind::Cancelled);
         }
         let command = self.environment.command(&self.install)?;
         let mut client = Client::start(
@@ -150,13 +173,14 @@ impl Adaptive {
             Role::Adaptive,
         )
         .await?;
-        // Closing the report socket must not drop the in-flight pause/interrupt RPCs.
+        // Binding uses the base interpreter and can warm up during Codex
+        // initialization. Keep any in-flight pause/interrupt RPCs on socket close.
         let result = {
             let session = self.solve(&mut client, idle);
             tokio::pin!(session);
             tokio::select! {
                 result = &mut session => result,
-                _ = self.check_models(bindings, artifacts, replay) => session.await,
+                _ = self.check_models(bindings, artifacts, replay), if !self.config.settings.solver.no_verify => session.await,
             }
         };
         let cleanup = client.stop().await;
@@ -176,6 +200,7 @@ impl Adaptive {
         idle: Option<mpsc::UnboundedSender<u64>>,
     ) -> Result<LaneExitKind> {
         let cwd = &self.environment.cwd;
+        let prompts = prompts(self.config.settings.solver.no_verify);
         let prepared = async {
             client.initialize().await?;
             crate::session::write_json(
@@ -187,8 +212,7 @@ impl Adaptive {
                     "backend_policy_advisory": self.environment.backend_policy_advisory(),
                     "report_transport": if cfg!(target_os = "linux") { "linux_mailbox_to_unix" } else { "unix" },
                     "allowed_backends": self.environment.allowed_backends,
-                    "wheelhouse": self.environment.wheelhouse.is_some(),
-                    "wheelhouse_hash": self.environment.wheelhouse.as_ref().map(|wheelhouse| &wheelhouse.hash),
+                    "wheelhouse_hash": self.environment.catalog.as_ref().map(|catalog| &catalog.hash),
                     "python_environment": self.environment.python_context(Path::to_path_buf),
                 }),
             )?;
@@ -200,12 +224,13 @@ impl Adaptive {
                         "cwd": cwd, "permissions": PROFILE, "approvalPolicy": "never",
                         "model": self.config.settings.adaptive.model, "ephemeral": false,
                         "config": {"model_reasoning_effort": self.config.settings.adaptive.effort},
-                        "developerInstructions": self.initial_prompt(&context_path),
+                        "developerInstructions": prompts.instructions.replace("{{context_path}}", &context_path.display().to_string()),
                     }),
                 )
                 .await
         };
         let thread = tokio::select! {
+            biased;
             _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
             response = prepared => response?,
         };
@@ -226,7 +251,7 @@ impl Adaptive {
                 biased;
                 _ = self.stop.cancelled() => return Ok(LaneExitKind::Cancelled),
                 response = client.request("thread/goal/set", json!({
-                    "threadId": thread_id, "objective": GOAL.trim(), "status": "active", "origin": "user",
+                    "threadId": thread_id, "objective": prompts.goal.trim(), "status": "active", "origin": "user",
                 })) => response?,
             };
             ensure!(goal["goal"]["status"] == "active", "Codex did not activate the Adaptive goal");
@@ -266,7 +291,7 @@ impl Adaptive {
                         if let Some(feedback) = feedback {
                             let snapshot = self.snapshots.borrow().adaptive_status();
                             let prompt = render_json(
-                                FEEDBACK,
+                                prompts.feedback,
                                 "{{feedback_json}}",
                                 &json!({
                                     "kind": feedback.kind,
@@ -290,7 +315,7 @@ impl Adaptive {
                             result = recovery.activate(client, thread_id, &mut recovery_view) => result,
                         };
                         match result {
-                            Ok(Some(reason)) => resume_note = Some(recovery::prompt(reason)),
+                            Ok(Some(reason)) => resume_note = Some(recovery::prompt(reason, self.config.settings.solver.no_verify)),
                             Ok(None) => {}
                             Err(e) => recovery.failed(&self.sink, e.to_string()).await?,
                         }
@@ -467,16 +492,9 @@ impl Adaptive {
                 json!({"name": backend.name, "interfaces": interfaces})
             })
             .collect();
-        let context_json = json!({
+        let mut context_json = json!({
             "session_id": snapshot.session_id,
             "agent": "adaptive",
-            "lean_api": path(&self.environment.tools_root.join("api/README.md")),
-            "binding": {
-                "command": "rift model bind --module BaseModel --decl baseModel",
-                "library": path(&self.environment.tools_root.join("lean")),
-                "status": "rift status --json",
-            },
-            "finish": "rift proof finish ./olean",
             "model": {
                 "id": snapshot.model_id,
                 "path": path(&self.paths.model()),
@@ -505,22 +523,31 @@ impl Adaptive {
             "network_policy": self.config.settings.adaptive.network,
             "relative_gap": self.config.gap_limit,
         });
+        if snapshot.no_verify {
+            context_json["no_verify"] = json!(true);
+        } else {
+            context_json["lean_api"] =
+                json!(path(&self.environment.tools_root.join("api/README.md")));
+            context_json["binding"] = json!({
+                "command": "rift model bind --module BaseModel --decl baseModel",
+                "library": path(&self.environment.tools_root.join("lean")),
+                "status": "rift status --json",
+            });
+            context_json["finish"] = json!("rift proof finish ./olean");
+        }
         let context_path = self.paths.input.join("context.md");
         let rendered = render_json(CONTEXT, "{{context_json}}", &context_json);
         write_readonly(&context_path, &rendered)?;
         Ok(context_path)
     }
-
-    fn initial_prompt(&self, context_path: &Path) -> String {
-        ADAPTIVE.replace("{{context_path}}", &context_path.display().to_string())
-    }
 }
 
-pub fn freeze_prompts(root: &Path) -> Result<String> {
+pub fn freeze_prompts(root: &Path, no_verify: bool) -> Result<String> {
+    let prompts = prompts(no_verify);
     let files = [
-        ("adaptive.md", ADAPTIVE),
-        ("adaptive-goal.md", GOAL),
-        ("feedback.md", FEEDBACK),
+        ("adaptive.md", prompts.instructions),
+        ("adaptive-goal.md", prompts.goal),
+        ("feedback.md", prompts.feedback),
         ("context.md", CONTEXT),
     ];
     let mut hash = blake3::Hasher::new();
@@ -530,9 +557,11 @@ pub fn freeze_prompts(root: &Path) -> Result<String> {
         fs::write(root.join(file), prompt)?;
     }
     // The on-demand reference and templates are part of Adaptive's instructions.
-    for (file, contents) in AGENT_API {
-        hash.update(file.as_bytes());
-        hash.update(contents.as_bytes());
+    if !no_verify {
+        for (file, contents) in AGENT_API {
+            hash.update(file.as_bytes());
+            hash.update(contents.as_bytes());
+        }
     }
     Ok(hash.finalize().to_hex().to_string())
 }

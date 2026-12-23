@@ -151,6 +151,9 @@ pub(super) fn recovery_line(cx: &Ctx<'_>, compact: bool) -> Option<Line<'static>
 }
 
 fn proof_label(cx: &Ctx<'_>) -> &'static str {
+    if cx.state.no_verify {
+        return cx.t("solve only", "仅求解");
+    }
     match cx.state.proof.status {
         ProofStatus::Idle => cx.t("solve + prove", "求解与证明"),
         ProofStatus::Preparing => cx.t("preparing goal", "生成证明目标"),
@@ -376,6 +379,27 @@ fn adaptive_lines(cx: &Ctx<'_>, lines: &mut Vec<Line<'static>>) {
 pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let area = inset(area);
     let p = cx.p;
+    if cx.state.no_verify {
+        let lines = vec![
+            Line::styled(
+                cx.t("Formal verification off", "形式化验证已关闭"),
+                Style::new().fg(p.warning).add_modifier(Modifier::BOLD),
+            ),
+            Line::styled(
+                cx.t("MIPLIB solution checks on", "候选解仍由 MIPLIB 核验"),
+                cx.fg(),
+            ),
+            Line::styled(
+                cx.t(
+                    "Adaptive bounds are agent reports",
+                    "自适应全局界由 Agent 报告",
+                ),
+                cx.muted(),
+            ),
+        ];
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
     let title = Span::styled(
         cx.t("Model binding", "模型绑定"),
         Style::new().fg(p.binding).add_modifier(Modifier::BOLD),

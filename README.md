@@ -11,7 +11,9 @@
 
 ## What is RIFT?
 
-RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. Adaptive must bind its Lean model to the original MPS by exact rational comparison. A resident Lean process independently checks the proof on that same model. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
+RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. By default, Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. Adaptive must bind its Lean model to the original MPS by exact rational comparison. A resident Lean process independently checks the proof on that same model. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
+
+For a comparison using the v0.1 acceptance rules, run `rift solve examples/first.mps --no-verify`. RIFT skips Lean preparation, binding and proof review. Adaptive can finish with a global bound that closes the gap against a MIPLIB-checked solution, or a consistent infeasibility or unboundedness report. Group runs by the `no_verify` field in `result.json`. Conclusions based on these reports retain `termination.trust = "agent_reported"` and need independent review.
 
 For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
 
@@ -45,7 +47,7 @@ RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With
 
 ## Quick Start
 
-Put `rift`, Git and elan on `PATH`. Run these commands from an extracted release or source checkout. Setup builds the Lean library and checks native model compilation.
+Put `rift`, Git and elan on `PATH`. Run these commands from an extracted release or source checkout. Setup prepares one shared Python environment with `highspy`, builds the Lean library and checks native model compilation. Rerun `rift setup` after upgrading. Solves reuse the installed packages.
 
 ```sh
 rift setup
@@ -74,7 +76,7 @@ flowchart TD
   R --> O["Read-only Observer"]
 ```
 
-Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. The controller issues a proof goal when a report can close the run. Adaptive runs `rift model bind --module BaseModel --decl baseModel` as soon as the original model is ready. Once binding passes, it can submit the proof with `rift proof finish ./olean` and retry after rejection. [Architecture](docs/architecture.md)
+Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. By default, the controller issues a proof goal when a report can close the run. Adaptive runs `rift model bind --module BaseModel --decl baseModel` as soon as the original model is ready. Once binding passes, it can submit the proof with `rift proof finish ./olean` and retry after rejection. [Architecture](docs/architecture.md)
 
 ## Reproducibility
 
@@ -82,7 +84,7 @@ The repository includes the smoke-test model, the exact software revision used f
 
 ## Correctness and Trust
 
-The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies provisional mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the kernel checked the theorem for the model bound to the input MPS and RIFT matched any solver premises against host-managed solves in this session. See `proof.replay.solver_dependencies`. Replay does not recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
+The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies Adaptive mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the kernel checked the theorem for the model bound to the input MPS and RIFT matched any solver premises against host-managed solves in this session. See `proof.replay.solver_dependencies`. Replay does not recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
 
 ## Citation
 

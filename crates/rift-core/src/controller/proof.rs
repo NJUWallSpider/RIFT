@@ -198,6 +198,8 @@ impl Controller {
     }
 
     pub(super) fn accepts_proof_event(&self) -> bool {
-        self.snapshot.phase == SessionPhase::Running && self.stop.is_none()
+        !self.config.no_verify
+            && self.snapshot.phase == SessionPhase::Running
+            && self.stop.is_none()
     }
 }

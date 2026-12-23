@@ -63,6 +63,10 @@ fn require_adaptive() -> Result<()> {
 pub async fn finish(olean: PathBuf) -> Result<u8> {
     require_adaptive()?;
     let status: AdaptiveStatus = exchange(&request(ReportOperation::Status)?, None).await?;
+    ensure!(
+        !status.no_verify,
+        "proof submission disabled in --no-verify mode"
+    );
     let goal_id = status
         .proof
         .id()
@@ -89,6 +93,10 @@ pub async fn finish(olean: PathBuf) -> Result<u8> {
 
 pub async fn bind(module: String, declaration: String) -> Result<u8> {
     require_adaptive()?;
+    ensure!(
+        std::env::var_os("RIFT_NO_VERIFY").is_none(),
+        "model binding disabled in --no-verify mode"
+    );
     ensure!(
         valid_name(&module) && valid_name(&declaration),
         "expected dotted Lean identifiers"
@@ -188,7 +196,11 @@ pub async fn status(json: bool) -> Result<()> {
         if let Some(goal) = &status.adaptive.goal {
             println!("adaptive goal {}", serde_json::to_string(goal)?);
         }
-        println!("proof {}", serde_json::to_string(&status.proof)?);
+        if status.no_verify {
+            println!("--no-verify · Adaptive conclusions are agent-reported");
+        } else {
+            println!("proof {}", serde_json::to_string(&status.proof)?);
+        }
         if let Some(binding) = status.binding {
             println!(
                 "binding #{} {:?} | {} | {} | {}",

@@ -53,6 +53,7 @@ mod tests {
 
 #[derive(Default)]
 struct Downloads {
+    setup_uv: Option<PathBuf>,
     lean: bool,
     archives: Vec<&'static str>,
     wheels: Vec<(&'static str, &'static Download)>,
@@ -71,12 +72,11 @@ impl Downloads {
         }
     }
 
-    fn python(&mut self, allow_highs: bool) -> Result<()> {
+    fn python(&mut self) -> Result<()> {
         self.add("python");
         let directory = dependencies::root()?.join("wheelhouse");
         self.wheels.extend(
-            locked_wheels(allow_highs)?
-                .filter(|(_, wheel)| !directory.join(wheel_filename(wheel)).is_file()),
+            locked_wheels()?.filter(|(_, wheel)| !directory.join(wheel_filename(wheel)).is_file()),
         );
         Ok(())
     }
@@ -201,14 +201,15 @@ fn download_label(name: &str) -> String {
 }
 
 pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
-    local_uv().await?;
+    let uv = local_uv().await?;
     let solvers = survey().await;
     let mut downloads = Downloads {
+        setup_uv: Some(uv),
         lean: crate::agent::Environment::check_lean().is_err(),
         ..Default::default()
     };
     downloads.add("gmp");
-    downloads.python(true)?;
+    downloads.python()?;
     downloads.codex();
 
     let mut choices = Vec::new();
@@ -250,20 +251,20 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
     Ok(())
 }
 
-pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBuf> {
-    let uv = local_uv().await?;
+pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<crate::package::Python> {
+    let python = crate::package::Python::installed(local_uv().await?)?;
     if using_fixtures() {
-        return Ok(uv);
+        return Ok(python);
     }
-    crate::agent::Environment::check_lean()?;
+    if !config.settings.solver.no_verify {
+        crate::agent::Environment::check_lean()?;
+    }
     let backend = config.settings.solver.backend;
     let policy = &config.settings.adaptive.backends;
     let solvers = survey().await;
     let mut downloads = Downloads::default();
     downloads.add("gmp");
     downloads.codex();
-    let allow_highs = policy.allows("highs", backend);
-    downloads.python(allow_highs)?;
     for (item, status) in &solvers {
         if *item == backend {
             status.provision(*item, &mut downloads)?;
@@ -293,7 +294,7 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<PathBu
             _ => None,
         })
         .collect();
-    Ok(uv)
+    Ok(python)
 }
 
 async fn approve(
@@ -389,7 +390,7 @@ pub fn using_fixtures() -> bool {
 }
 
 async fn install(downloads: Downloads) -> Result<()> {
-    if downloads.archives.is_empty() && downloads.wheels.is_empty() {
+    if downloads.archives.is_empty() && downloads.setup_uv.is_none() {
         return Ok(());
     }
     tokio::task::spawn_blocking(move || install_locked(downloads)).await?
@@ -454,6 +455,9 @@ fn install_locked(downloads: Downloads) -> Result<()> {
             fetch(name, wheel, staging.path())?;
             staging.persist(destination)?;
         }
+    }
+    if let Some(uv) = downloads.setup_uv {
+        crate::package::setup(&root, &uv)?;
     }
     Ok(())
 }

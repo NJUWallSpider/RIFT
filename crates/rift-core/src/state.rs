@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub struct ControllerConfig {
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
+    #[serde(default)]
+    pub no_verify: bool,
     pub relative_gap_limit: Finite,
     pub time_limit_ms: u64,
 }
@@ -200,6 +202,8 @@ pub struct SolveSnapshot {
     pub session_id: SessionId,
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
+    #[serde(default)]
+    pub no_verify: bool,
     pub phase: SessionPhase,
     pub baseline: LaneState,
     pub adaptive: LaneState,
@@ -229,6 +233,8 @@ pub struct AdaptiveStatus {
     pub session_id: SessionId,
     pub model_id: ModelId,
     pub objective_sense: ObjectiveSense,
+    #[serde(default)]
+    pub no_verify: bool,
     pub phase: SessionPhase,
     pub baseline: LaneState,
     pub adaptive: LaneState,
@@ -259,7 +265,7 @@ impl SolveSnapshot {
             && self
                 .provisional
                 .as_ref()
-                .is_none_or(|t| t.trust == Some(TrustLevel::AgentReported))
+                .is_none_or(|t| !self.no_verify && t.trust == Some(TrustLevel::AgentReported))
             && self.pending_verifications == 0
             && self
                 .binding
@@ -286,6 +292,7 @@ impl SolveSnapshot {
             session_id: self.session_id,
             model_id: self.model_id,
             objective_sense: self.objective_sense,
+            no_verify: self.no_verify,
             phase: self.phase,
             baseline: self.baseline.clone(),
             adaptive: self.adaptive.clone(),

@@ -8,7 +8,7 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 | --- | --- |
 | `miplib_verified` | The MIPLIB Checker accepted the assignments on the input model within its feasibility and integrality tolerances and recomputed the objective. This supports a feasible solution and its objective value. |
 | `solver_reported` | A native solver reported the bound or mathematical conclusion. |
-| `agent_reported` | Adaptive reported a provisional global bound, infeasibility or unboundedness. |
+| `agent_reported` | Adaptive reported a global bound, infeasibility or unboundedness. Only `--no-verify` allows these reports to end a run directly. |
 | `lean_replayed` | Lean Replay verified the current goal on the model bound to the input MPS. |
 | `null` | The field has no applicable trust value, for example when no incumbent exists or a time limit stopped the run. |
 
@@ -18,7 +18,11 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 **Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. During search, a stronger Adaptive report can improve the displayed gap. Baseline termination uses its own bound and `solver_reported` trust.
 
-**Adaptive needs a passed binding and a verified goal.** A mathematical report can trigger a goal once a verified primal and the reported dual meet the gap limit, or when Adaptive reports consistent infeasibility or unboundedness. The controller computes the weakest qualifying dual from canonical decimal values with exact rational arithmetic. For verified primal `P` and relative tolerance `ε`, minimization uses `P − ε|P|` and maximization uses `P + ε|P|`. The latter is negated for the minimization-oriented Lean goal. Zero primal or zero tolerance requires exact closure. For example, a minimization report of 100 against a primal of 100 at tolerance 0.0001 yields the goal `IsLowerBound P (9999 / 100 : ℝ)` on the Lean problem `P`. The accepted dual is 99.99, the gap is 0.0001, and `adaptive.dual_bound` retains 100.
+**Comparison runs with `--no-verify`.** The controller can accept a consistent Adaptive mathematical report after pending candidate checks and queued conflicts are resolved. The same decimal gap threshold applies. The reported dual is retained, so a report of 100 against a checked primal of 100 gives gap zero. When the report ends the run, `termination.trust` is `agent_reported`. The mathematical conclusion needs independent review. Baseline can still win with `solver_reported` trust.
+
+Use `no_verify` in `result.json` to group runs, including those won by Baseline. The same flag appears in the manifest under `controller` and in the saved configuration under `solver`. When comparing historical releases, check the recorded version if the flag is absent. With `no_verify = true`, `proof.status` stays `idle`, `proof.attempts` stays zero and both `binding` and `proof_finished_ms` are null.
+
+**By default Adaptive needs a passed binding and a verified goal.** A mathematical report can trigger a goal once a verified primal and the reported dual meet the gap limit, or when Adaptive reports consistent infeasibility or unboundedness. The controller computes the weakest qualifying dual from canonical decimal values with exact rational arithmetic. For verified primal `P` and relative tolerance `ε`, minimization uses `P − ε|P|` and maximization uses `P + ε|P|`. The latter is negated for the minimization-oriented Lean goal. Zero primal or zero tolerance requires exact closure. For example, a minimization report of 100 against a primal of 100 at tolerance 0.0001 yields the goal `IsLowerBound P (9999 / 100 : ℝ)` on the Lean problem `P`. The accepted dual is 99.99, the gap is 0.0001, and `adaptive.dual_bound` retains 100.
 
 After `binding.status` reaches `passed` for `baseModel`, `rift proof finish ./olean` submits compiled modules. A rejected proof leaves the report provisional and allows a corrected submission. The controller ignores stale results and rechecks conflicts before committing. Only an accepted current goal sets `proof_finished_ms`. A timeout or cancellation can leave provisional reports in the result.
 
@@ -51,7 +55,7 @@ After the first block, RIFT waits for the turn and outstanding checks and solves
 For finite compatible bounds, the relative gap is the distance between them divided by the absolute primal value, with equal bounds giving a zero gap. If the primal value is zero and the bounds differ, the gap can be infinite. Missing bounds or unresolved conflicts can yield an unknown gap. Use `gap.kind` to distinguish those cases when `relative_gap` is `null`.
 
 - `optimal` reflects the configured gap (default `0.0001`, or 0.01%) or a native optimality report within numerical roundoff.
-- `infeasible` and `unbounded` come from Baseline or a verified Lean goal. Inspect `termination.trust` for the origin.
+- `infeasible` and `unbounded` come from Baseline, a verified Lean goal, or an Adaptive report in a `--no-verify` run. Inspect `termination.trust` for the origin.
 - `time_limit`, `resource_limit`, `cancelled`, and `exhausted` can return a checked incumbent. These describe how the search stopped.
 - `inconsistent` indicates conflicting solver information at termination. `error` records a failed run. Inspect the journal and any detail in the result.
 

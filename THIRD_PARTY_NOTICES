@@ -53,7 +53,7 @@ components retain their upstream licenses, copyrights, and notices.
   its own upstream terms. The pinned Z3 wheels declare MIT in their metadata.
   The corresponding upstream text is in `scripts/licenses/z3-MIT.txt` and
   the release includes it at `third-party-licenses/Z3-MIT.txt`.
-  [Z3 4.16.0 license](https://github.com/Z3Prover/z3/blob/z3-4.16.0/LICENSE.txt)
+  [Z3 5.5.0 license](https://github.com/Z3Prover/z3/blob/z3-5.5.0/LICENSE.txt)
 - **Gurobi and COPT.** The Rust Workers were introduced in RIFT commit
   `370e124` and bind by name to the documented C APIs.
   The repository and release contain RIFT's adapter code or compiled

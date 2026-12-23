@@ -12,6 +12,7 @@
   "if": { "properties": { "termination": { "properties": { "trust": { "const": "lean_replayed" } } } } },
   "then": {
     "properties": {
+      "no_verify": { "const": false },
       "binding": {
         "type": "object",
         "required": ["base_model_hash"],
@@ -33,8 +34,19 @@
       }
     }
   },
+  "else": {
+    "if": { "required": ["no_verify"], "properties": { "no_verify": { "const": true } } },
+    "then": {
+      "properties": {
+        "binding": { "type": "null" },
+        "proof_finished_ms": { "type": "null" },
+        "proof": { "properties": { "status": { "const": "idle" }, "attempts": { "const": 0 }, "replay": { "type": "null" } } }
+      }
+    }
+  },
   "properties": {
     "schema_version": { "const": 3 },
+    "no_verify": { "type": "boolean", "default": false },
     "session_id": { "type": "string", "format": "uuid" },
     "model_id": { "$ref": "#/$defs/hash" },
     "status": { "$ref": "#/$defs/status" },

@@ -73,6 +73,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_verify: false,
             model_id: ModelId::of(b"fixture"),
             objective_sense: ObjectiveSense::Minimize,
             relative_gap_limit: Finite::ZERO,
@@ -98,6 +99,18 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
                     );
                 }
             }
+            let mut direct = state.clone();
+            direct.no_verify = true;
+            let (text, _) = screen(&app, &direct, 160, 45);
+            assert!(
+                text.contains(lang.pick("Formal verification off", "形式化验证已关闭")),
+                "{text}"
+            );
+            assert!(text.contains("MIPLIB"), "{text}");
+            assert!(
+                !text.contains(lang.pick("Model binding", "模型绑定")),
+                "{text}"
+            );
             for (width, height) in [(76, 24)] {
                 let (text, _) = screen(&app, &state, width, height);
                 let (rift, baseline) = match lang {
@@ -138,6 +151,7 @@ fn blocked_goal_is_visible_without_overwriting_lane_or_proof_status() -> anyhow:
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_verify: false,
             model_id: ModelId::of(b"fixture"),
             objective_sense: ObjectiveSense::Minimize,
             relative_gap_limit: Finite::ZERO,
@@ -258,6 +272,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_verify: false,
             model_id,
             objective_sense: ObjectiveSense::Minimize,
             relative_gap_limit: Finite::try_from(1e-4).unwrap(),

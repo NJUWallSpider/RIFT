@@ -2,7 +2,7 @@
 
 **在求解过程中设计算法的混合整数规划工具**
 
-RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。Adaptive 可直接使用授权工具探索，用 Lean 证明全局界、不可行或无界。宿主常驻的 Lean 进程独立重放证明。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
+RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。默认情况下，Adaptive 可直接使用授权工具探索，用 Lean 证明全局界、不可行或无界。宿主常驻的 Lean 进程独立重放证明。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
 
 参阅 [Agent API 速查与示例](lean/agent/README.md)，了解如何独立证明、使用求解器前提，或将松弛模型的界传回原问题。
 
@@ -13,7 +13,7 @@ HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且�
 
 ## 开始使用
 
-发行包面向 Apple Silicon 上的 macOS 15+ 和 x86-64 上的 Ubuntu 24.04。安装 uv 0.13.12、Git 和 elan，解压发行包并将其 `bin/` 加入 `PATH`。首次使用时在解压目录运行以下命令。`rift setup` 会构建 Lean 库并验证模型原生编译。
+发行包面向 Apple Silicon 上的 macOS 15+ 和 x86-64 上的 Ubuntu 24.04。安装 uv 0.13.12、Git 和 elan，解压发行包并将其 `bin/` 加入 `PATH`。首次使用时在解压目录运行以下命令。`rift setup` 会准备一套包含 `highspy` 的共享 Python 环境、构建 Lean 库并验证模型原生编译。升级后请重新运行 `rift setup`。每次求解直接复用已安装的包。
 
 ```sh
 rift setup
@@ -23,7 +23,17 @@ rift solve examples/first.mps
 
 示例的最优目标值为 **4**。另一个示例 `examples/demand.mps` 放宽了变量域，最优目标值为 **3**。两个样例都附有 [Lean 模型与运行方法](docs/modeling.md)。自己的模型也可直接传入 `.mps` 或 `.mps.gz` 文件。[安装指南](docs/installation.md) · [结果语义](docs/result-semantics.md)
 
-## 证明验收与停机
+## 关闭形式化验证做对照
+
+```sh
+rift solve examples/first.mps --no-verify
+```
+
+该模式沿用 v0.1 对 Agent 数学报告的采纳规则。RIFT 跳过 Lean 准备、模型绑定和证明重放。候选解仍须通过 MIPLIB Checker。Adaptive 报告的全局界与已核验解达到目标 Gap，或其不可行、无界报告通过冲突检查后，控制器可直接结束。Baseline 的终止规则和解注入设置保持不变。
+
+按 `result.json` 的 `no_verify` 分组。由 Agent 数学报告结束时，`termination.trust` 为 `agent_reported`。这类结果需要单独复核。
+
+## 默认模式的证明验收与停机
 
 Adaptive 必须在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 确认当前版本的 `binding.status` 为 `passed` 后才能提交证明。
 

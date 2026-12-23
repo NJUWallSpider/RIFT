@@ -237,7 +237,13 @@ fn lean_installation() -> Result<Installation> {
     })
 }
 
-fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) -> Result<String> {
+fn stage_modules(
+    prefix: &Path,
+    project: &Path,
+    packages: &Path,
+    root: &Path,
+    stop: &CancellationToken,
+) -> Result<String> {
     let mut imports = vec![root.to_owned(), prefix.join("lib/lean")];
     for entry in fs::read_dir(packages)? {
         let lib = entry?.path().join(".lake/build/lib/lean");
@@ -260,6 +266,7 @@ fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) ->
         fs::write(&source, contents)?;
         fs::set_permissions(source, fs::Permissions::from_mode(0o444))?;
         for ext in ARTIFACTS {
+            ensure!(!stop.is_cancelled(), "Lean staging cancelled");
             let file = format!("{name}.{ext}");
             let dest = root.join(&file);
             fs::copy(built.join(file), &dest)?;
@@ -267,6 +274,42 @@ fn stage_modules(prefix: &Path, project: &Path, packages: &Path, root: &Path) ->
         }
     }
     Ok(imports)
+}
+
+/// Staging uses only the pinned installation and the new session directory.
+/// It can run before the input model, Python or the Agent sandbox are ready.
+pub(super) struct LeanWorkspace {
+    installed: Option<(Installation, String)>,
+}
+
+impl LeanWorkspace {
+    pub(super) fn stage(root: &Path, stop: &CancellationToken) -> Result<Self> {
+        ensure!(!stop.is_cancelled(), "Lean staging cancelled");
+        let api = root.join("api");
+        fs::create_dir_all(&api)?;
+        fs::create_dir_all(root.join("solves"))?;
+        for (folder, files) in [(root, TOOLS), (api.as_path(), AGENT_API)] {
+            for &(name, content) in files {
+                let dest = folder.join(name);
+                fs::write(&dest, content)?;
+                fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
+            }
+        }
+        if crate::bootstrap::using_fixtures() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
+            return Ok(Self { installed: None });
+        }
+        let installation = lean_installation()?;
+        let imports = stage_modules(
+            &installation.prefix,
+            &installation.project,
+            &installation.packages,
+            &root.join("lean"),
+            stop,
+        )?;
+        Ok(Self {
+            installed: Some((installation, imports)),
+        })
+    }
 }
 
 impl Environment {
@@ -303,10 +346,10 @@ impl Environment {
         Self::check_lean()
     }
 
-    pub(crate) async fn prepare_lean(
+    pub(super) fn attach_lean(
         &mut self,
-        paths: &SessionPaths,
         config: &SolveConfig,
+        workspace: LeanWorkspace,
     ) -> Result<()> {
         let threads = config.budget.threads;
         let policy = &config.settings.adaptive.backends;
@@ -320,24 +363,13 @@ impl Environment {
             .collect::<Vec<_>>()
             .join(",");
         let api = self.tools_root.join("api");
-        fs::create_dir_all(&api)?;
-        fs::create_dir_all(self.tools_root.join("solves"))?;
-        for (folder, files) in [(&self.tools_root, TOOLS), (&api, AGENT_API)] {
-            for &(name, content) in files {
-                let dest = folder.join(name);
-                fs::write(&dest, content)?;
-                fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
-            }
-        }
         self.environment.extend([
-            ("RIFT_SOURCE".into(), string(&paths.model())?),
             ("RIFT_API".into(), string(&api)?),
             (
                 "RIFT_SOLVER_ADAPTER".into(),
                 string(&self.tools_root.join("solver.py"))?,
             ),
             ("RIFT_MODEL_BACKENDS".into(), backends),
-            ("RIFT_SOLVER_THREADS".into(), threads.to_string()),
             (
                 "RIFT_SOLVER_SERVICE".into(),
                 string(&self.tools_root.join("solves"))?,
@@ -347,16 +379,18 @@ impl Environment {
                 rift_core::protocol::PROTOCOL_VERSION.to_string(),
             ),
         ]);
-        if crate::bootstrap::using_fixtures() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
+        let Some((
+            Installation {
+                prefix,
+                packages,
+                exporter,
+                ..
+            },
+            imports,
+        )) = workspace.installed
+        else {
             return Ok(());
-        }
-        let Installation {
-            prefix,
-            project,
-            packages,
-            exporter,
-        } = lean_installation()?;
-        let imports = stage_modules(&prefix, &project, &packages, &self.tools_root.join("lean"))?;
+        };
         self.exporter = Some(exporter);
         self.access.insert(string(&prefix)?, "read");
         self.access.insert(string(&packages)?, "read");
@@ -544,7 +578,13 @@ async fn staged_library_compiles_models_and_proofs() -> Result<()> {
     } = lean_installation()?;
     let work = tempfile::tempdir()?;
     let root = work.path().join("tools/lean");
-    let imports = stage_modules(&prefix, &project, &packages, &root)?;
+    let imports = stage_modules(
+        &prefix,
+        &project,
+        &packages,
+        &root,
+        &CancellationToken::new(),
+    )?;
     for &(name, _) in MODULES {
         for ext in ["lean", "olean", "ir"] {
             assert!(

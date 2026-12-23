@@ -113,6 +113,7 @@ impl Controller {
             session_id,
             model_id: config.model_id,
             objective_sense: config.objective_sense,
+            no_verify: config.no_verify,
             phase: SessionPhase::Preparing,
             baseline: LaneState::default(),
             adaptive: LaneState::default(),
@@ -171,11 +172,12 @@ impl Controller {
         }
     }
 
-    /// Adaptive reports stay provisional until Replay verifies the current goal. Baseline closure is immediate.
+    /// Drain pending checks and queued conflicts before committing an Adaptive decision.
     pub fn can_review(&self) -> bool {
         self.snapshot.phase == SessionPhase::Running
             && self.snapshot.provisional.as_ref().is_some_and(|decision| {
                 self.stop.is_some()
+                    || (self.config.no_verify && decision.trust == Some(TrustLevel::AgentReported))
                     || self.snapshot.proof.status == crate::proof::ProofStatus::Verified
                     || matches!(
                         decision.reason,
@@ -278,7 +280,8 @@ impl Controller {
                 }
             }
             Event::BindingUpdated { binding } => {
-                if self.snapshot.phase == SessionPhase::Running
+                if !self.config.no_verify
+                    && self.snapshot.phase == SessionPhase::Running
                     && self.snapshot.binding.as_ref().is_none_or(|old| {
                         binding.revision > old.revision
                             || (binding.revision == old.revision

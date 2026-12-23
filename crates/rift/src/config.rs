@@ -167,6 +167,7 @@ pub struct SolverSettings {
     pub time_limit: f64,
     pub relative_gap: f64,
     pub inject_solutions: bool,
+    pub no_verify: bool,
 }
 
 impl Default for SolverSettings {
@@ -176,6 +177,7 @@ impl Default for SolverSettings {
             time_limit: 3600.0,
             relative_gap: 1e-4,
             inject_solutions: true,
+            no_verify: false,
         }
     }
 }
@@ -288,6 +290,7 @@ impl Settings {
         solver.backend = args.backend.unwrap_or(solver.backend);
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
         solver.relative_gap = args.relative_gap.unwrap_or(solver.relative_gap);
+        solver.no_verify |= args.no_verify;
         solver.inject_solutions &= !args.no_inject_solutions;
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
@@ -369,6 +372,21 @@ mod tests {
     use super::*;
     use crate::cli::Cli;
     use clap::Parser;
+
+    #[test]
+    fn formal_verification_is_the_default() -> Result<()> {
+        let args = Cli::try_parse_from(["rift", "test.mps"])?.solve;
+        assert!(!Settings::default().resolve(args)?.settings.solver.no_verify);
+        let direct = Cli::try_parse_from(["rift", "test.mps", "--no-verify"])?.solve;
+        let settings = Settings::default().resolve(direct)?.settings;
+        assert!(settings.solver.no_verify);
+        assert!(
+            toml::from_str::<Settings>(&toml::to_string(&settings)?)?
+                .solver
+                .no_verify
+        );
+        Ok(())
+    }
 
     #[test]
     fn memory_limit_is_opt_in_and_overridable() -> Result<()> {

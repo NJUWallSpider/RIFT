@@ -271,6 +271,81 @@ fn serve(
                     }
                     continue;
                 }
+                if let Some(report) = scenario.strip_prefix("direct_") {
+                    let prompt = adaptive_instructions.as_deref().context("agent prompt")?;
+                    let goal = params["objective"].as_str().context("goal")?;
+                    ensure!(
+                        status == "active"
+                            && params["origin"] == "user"
+                            && prompt.contains("rift report bound")
+                            && goal.contains("无需形式化验证")
+                            && !prompt.contains("rift proof")
+                            && !prompt.contains("rift model bind"),
+                        "wrong no-verify protocol"
+                    );
+                    let context = extract_fenced_json(&std::fs::read_to_string(
+                        cwd.join("../../input/context.md"),
+                    )?)?;
+                    ensure!(
+                        context["no_verify"] == true
+                            && ["binding", "finish", "lean_api"]
+                                .iter()
+                                .all(|key| context.get(key).is_none())
+                            && !environment.contains_key("RIFT_API")
+                            && environment.contains_key("RIFT_SOURCE")
+                            && environment.contains_key("RIFT_SOLVER_THREADS"),
+                        "wrong no-verify context: {context}"
+                    );
+                    goal_turn(&mut output, "turn-1", "inProgress")?;
+                    adaptive_turn = Some("turn-1");
+                    let cli = Path::new("rift");
+                    wait_for_status(&environment, |s| {
+                        s["no_verify"] == true && s["proof"]["status"] == "idle"
+                    })?;
+                    if report == "bound" {
+                        let response = command(cli, &environment)
+                            .args(["proof", "finish", "./olean"])
+                            .output()?;
+                        ensure!(
+                            !response.status.success()
+                                && String::from_utf8_lossy(&response.stderr)
+                                    .contains("--no-verify")
+                        );
+                        let response = command(cli, &environment)
+                            .args([
+                                "model",
+                                "bind",
+                                "--module",
+                                "BaseModel",
+                                "--decl",
+                                "baseModel",
+                            ])
+                            .output()?;
+                        ensure!(
+                            !response.status.success()
+                                && String::from_utf8_lossy(&response.stderr)
+                                    .contains("--no-verify")
+                        );
+                        std::fs::write("bad.sol", b"=obj= 1\nx 1\n")?;
+                        run_report(cli, &environment, &["report", "solution", "bad.sol"], false)?;
+                        std::fs::write("valid.sol", b"=obj= 4\nx 4\n")?;
+                        run_report(
+                            cli,
+                            &environment,
+                            &["report", "solution", "valid.sol"],
+                            true,
+                        )?;
+                        run_report(
+                            cli,
+                            &environment,
+                            &["report", "bound", "--value", "3.9999"],
+                            true,
+                        )?;
+                    } else {
+                        run_report(cli, &environment, &["report", report], true)?;
+                    }
+                    continue;
+                }
                 if scenario.starts_with("blocked_") && params["origin"] == "automatic" {
                     ensure!(status == "active" && params.get("objective").is_none());
                     ensure!(adaptive_turn.is_none() && turns < 2);
@@ -490,7 +565,10 @@ fn serve(
                         .as_array()
                         .context("allowed tools")?;
                     ensure!(
-                        python["python"] == "../../tools/.venv/bin/python"
+                        python["python"]
+                            == environment["RIFT_PYTHON"]
+                                .as_str()
+                                .context("prepared Python")?
                             && python["uv"] == "../../tools/bin/uv"
                             && python["packages"].is_object()
                             && tools.iter().all(|tool| tool.as_str().is_some_and(|name| {
@@ -678,7 +756,7 @@ fn serve(
                 )?;
                 std::fs::write("olean/Final.olean", "changed after submission")?;
             }
-            "turn/steer" if scenario == "inject" => {
+            "turn/steer" if scenario == "inject" || scenario.starts_with("direct_") => {
                 send(&mut output, json!({"id": id,"result":{"turnId":"turn-1"}}))?;
             }
             "turn/steer" => {

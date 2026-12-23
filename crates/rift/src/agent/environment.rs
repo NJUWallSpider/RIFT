@@ -4,20 +4,22 @@ use super::codex::{Client, REQUEST_TIMEOUT};
 use crate::{
     backend::executable_candidates,
     config::{NetworkPolicy, PYTHON_BACKENDS, SolveConfig},
-    runtime::process::capture,
+    package::{Catalog, Python},
     session::SessionPaths,
 };
 use anyhow::{Context, Result};
 use rift_core::{ModelId, dependencies};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::time::Duration;
 use std::{
     collections::BTreeMap,
     fs::{self, Permissions},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Arc,
 };
-use tokio::process::Command;
+use tokio::{process::Command, sync::oneshot, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(target_os = "linux")]
@@ -50,7 +52,7 @@ pub struct Environment {
     pub tools_root: PathBuf,
     pub exporter: Option<PathBuf>,
     pub allowed_backends: Vec<AllowedBackend>,
-    pub wheelhouse: Option<Wheelhouse>,
+    pub catalog: Option<Catalog>,
     uv: PathBuf,
     python: PathBuf,
     base_python: PathBuf,
@@ -69,21 +71,62 @@ pub struct AllowedBackend {
     pub interfaces: Vec<String>,
 }
 
-#[derive(Clone)]
-pub struct Wheelhouse {
-    path: PathBuf,
-    pub hash: String,
-    wheels: Vec<crate::package::Wheel>,
+/// Per-session work that does not depend on the MPS contents. Keep the
+/// producers in the runtime's task set so finalization also drains startup.
+pub(crate) struct Startup {
+    sandbox: oneshot::Receiver<Result<Environment>>,
+    lean: Option<oneshot::Receiver<Result<lean::LeanWorkspace>>>,
+}
+
+impl Startup {
+    pub(crate) fn start(
+        tasks: &mut JoinSet<()>,
+        paths: SessionPaths,
+        config: Arc<SolveConfig>,
+        socket: PathBuf,
+        python: Python,
+        stop: CancellationToken,
+    ) -> Self {
+        let lean = (!config.settings.solver.no_verify).then(|| {
+            let root = paths.root.join("tools");
+            let stop = stop.clone();
+            let (tx, rx) = oneshot::channel();
+            tasks.spawn_blocking(move || {
+                let _ = tx.send(lean::LeanWorkspace::stage(&root, &stop));
+            });
+            rx
+        });
+        let (shell_tx, sandbox) = oneshot::channel();
+        tasks.spawn_blocking(move || {
+            let env = Environment::base(&paths, &config, &socket, python).and_then(|mut env| {
+                env.install_tools(&config, &stop)?;
+                Ok(env)
+            });
+            let _ = shell_tx.send(env);
+        });
+        Self { sandbox, lean }
+    }
+
+    pub(crate) async fn ready(self, config: &SolveConfig, model: ModelId) -> Result<Environment> {
+        let mut env = self
+            .sandbox
+            .await
+            .context("sandbox preparation stopped")??;
+        env.environment
+            .insert("RIFT_MODEL_ID".into(), model.to_string());
+        if let Some(lean) = self.lean {
+            env.attach_lean(config, lean.await.context("Lean preparation stopped")??)?;
+        }
+        Ok(env)
+    }
 }
 
 impl Environment {
-    pub fn adaptive(
+    fn base(
         paths: &SessionPaths,
         config: &SolveConfig,
-        model: ModelId,
         socket: &Path,
-        uv: &Path,
-        cancel: &CancellationToken,
+        runtime: Python,
     ) -> Result<Self> {
         let root = paths.root.join("tools");
         let bin = root.join("bin");
@@ -100,18 +143,8 @@ impl Environment {
         fs::set_permissions(&report, Permissions::from_mode(0o500))?;
         let scratch = paths.workspace.join("tmp");
         fs::create_dir_all(&scratch)?;
-        let venv = root.join(".venv");
-        let python = venv.join("bin/python");
-        // Test fixtures skip installation of the packaged wheelhouse.
-        #[cfg(feature = "test-fixtures")]
-        let python = if crate::bootstrap::using_fixtures() {
-            std::env::var_os("RIFT_TEST_SOLVER_PYTHON")
-                .map(PathBuf::from)
-                .unwrap_or(python)
-        } else {
-            python
-        };
-
+        let venv = runtime.prefix()?;
+        let python = &runtime.executable;
         let mut access = BTreeMap::new();
         #[cfg(target_os = "macos")]
         {
@@ -159,24 +192,39 @@ impl Environment {
         if cfg!(target_os = "macos") && Path::new("/Library/Developer/CommandLineTools").is_dir() {
             access.insert("/Library/Developer/CommandLineTools".into(), "read");
         }
-        let (uv, base_python) = stage_python(&bin, uv, &mut access)?;
+        let uv = bin.join("uv");
+        symlink(&runtime.uv, &uv)?;
+        access.insert(string(&runtime.uv)?, "read");
+        if runtime.catalog.is_some() {
+            // Grant read access to the pinned interpreter and shared environment only.
+            let base = runtime
+                .base
+                .parent()
+                .and_then(Path::parent)
+                .context("Python installation")?;
+            access.insert(string(base)?, "read");
+            access.insert(string(venv)?, "read");
+        }
         let mut environment = BTreeMap::from([
             (
                 "PATH".into(),
-                format!("{}:{}/bin:/usr/bin:/bin", string(&bin)?, string(&venv)?),
+                format!("{}:{}/bin:/usr/bin:/bin", string(&bin)?, string(venv)?),
             ),
             ("TMPDIR".into(), string(&scratch)?),
             ("TMPPREFIX".into(), string(&scratch.join("zsh"))?),
             ("RIFT_AGENT".into(), "adaptive".into()),
+            ("RIFT_SOURCE".into(), string(&paths.model())?),
+            (
+                "RIFT_SOLVER_THREADS".into(),
+                config.budget.threads.to_string(),
+            ),
             ("RIFT_WORKSPACE".into(), string(&paths.workspace)?),
             report_access,
-            ("RIFT_MODEL_ID".into(), model.to_string()),
-            ("RIFT_PYTHON".into(), string(&python)?),
+            ("RIFT_PYTHON".into(), string(python)?),
             ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
             ("PYTHONNOUSERSITE".into(), "1".into()),
-            ("VIRTUAL_ENV".into(), string(&venv)?),
+            ("VIRTUAL_ENV".into(), string(venv)?),
             ("UV_CACHE_DIR".into(), string(&scratch.join("uv-cache"))?),
-            ("UV_LINK_MODE".into(), "copy".into()),
             ("UV_NO_CONFIG".into(), "1".into()),
             ("UV_NO_ENV_FILE".into(), "1".into()),
             ("UV_NO_PROJECT".into(), "1".into()),
@@ -197,18 +245,8 @@ impl Environment {
         ] {
             environment.insert(name.into(), config.budget.threads.to_string());
         }
-        let mut allowed_backends =
-            install_solver_tools(config, &bin, &mut access, &mut environment)?;
-        let wheelhouse = install_wheelhouse(config, &root, cancel)?;
-        if let Some(catalog) = &wheelhouse {
-            add_python_interfaces(&mut allowed_backends, config, catalog);
-        }
-        #[cfg(target_os = "linux")]
-        {
-            linux::set_solver_library_path(&access, &mut environment)?;
-            linux::grant_runtime(&mut access, &bin, cancel)?;
-            let readable = readable_paths(&access);
-            access.retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
+        if config.settings.solver.no_verify {
+            environment.insert("RIFT_NO_VERIFY".into(), "1".into());
         }
         Ok(Self {
             cwd: paths.workspace.clone(),
@@ -216,11 +254,11 @@ impl Environment {
             report,
             tools_root: root,
             exporter: None,
-            allowed_backends,
-            wheelhouse,
+            allowed_backends: Vec::new(),
+            catalog: runtime.catalog,
             uv,
-            python,
-            base_python,
+            python: runtime.executable,
+            base_python: runtime.base,
             access,
             environment,
             online: config.settings.adaptive.network == NetworkPolicy::On,
@@ -229,6 +267,25 @@ impl Environment {
             #[cfg(target_os = "linux")]
             root: paths.root.clone(),
         })
+    }
+
+    fn install_tools(&mut self, config: &SolveConfig, cancel: &CancellationToken) -> Result<()> {
+        anyhow::ensure!(!cancel.is_cancelled(), "tool preparation cancelled");
+        let bin = self.tools_root.join("bin");
+        self.allowed_backends =
+            install_solver_tools(config, &bin, &mut self.access, &mut self.environment)?;
+        if let Some(catalog) = &self.catalog {
+            add_python_interfaces(&mut self.allowed_backends, config, catalog);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            linux::set_solver_library_path(&self.access, &mut self.environment)?;
+            linux::grant_runtime(&mut self.access, &bin, cancel)?;
+            let readable = readable_paths(&self.access);
+            self.access
+                .retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
+        }
+        Ok(())
     }
 
     pub fn allowed_tools(&self) -> Vec<String> {
@@ -251,7 +308,7 @@ impl Environment {
 
     pub fn python_context(&self, path: impl Fn(&Path) -> PathBuf) -> Value {
         let packages: BTreeMap<_, _> = self
-            .wheelhouse
+            .catalog
             .iter()
             .flat_map(|catalog| &catalog.wheels)
             .map(|wheel| (wheel.name.as_str(), wheel.version()))
@@ -261,68 +318,7 @@ impl Environment {
 
     pub fn backend_policy_advisory(&self) -> bool {
         // Python wheels can expose bundled engines through importable native extensions.
-        cfg!(target_os = "macos") || self.online || self.wheelhouse.is_some()
-    }
-
-    pub(crate) async fn prepare_python(&self) -> Result<()> {
-        let Some(catalog) = &self.wheelhouse else {
-            return Ok(());
-        };
-        self.run_uv(
-            &[
-                "venv",
-                "--quiet",
-                "--offline",
-                "--python",
-                &string(&self.base_python)?,
-                self.environment["VIRTUAL_ENV"].as_str(),
-            ],
-            Duration::from_secs(30),
-        )
-        .await
-        .context("create adaptive Python environment")?;
-
-        let paths = catalog
-            .wheels
-            .iter()
-            .map(|wheel| string(&catalog.path.join(&wheel.file)))
-            .collect::<Result<Vec<_>>>()?;
-        // The lock already includes transitive dependencies. uv receives only verified wheels.
-        let args: Vec<_> = [
-            "pip",
-            "install",
-            "--quiet",
-            "--no-cache",
-            "--offline",
-            "--no-index",
-            "--no-deps",
-            "--no-build",
-        ]
-        .into_iter()
-        .chain(paths.iter().map(String::as_str))
-        .collect();
-        self.run_uv(&args, Duration::from_secs(120))
-            .await
-            .context("install locked Adaptive Python packages")?;
-        self.run_uv(
-            &["pip", "check", "--quiet", "--offline"],
-            Duration::from_secs(30),
-        )
-        .await
-        .context("check locked Adaptive Python dependencies")?;
-        Ok(())
-    }
-
-    async fn run_uv(&self, args: &[&str], timeout: Duration) -> Result<()> {
-        let mut command = Command::new(&self.uv);
-        command
-            .args(args)
-            .current_dir(&self.cwd)
-            .env_clear()
-            .envs(&self.environment);
-        let (status, _, stderr) = capture(command, timeout).await?;
-        anyhow::ensure!(status.success(), "uv exited with {status}: {stderr}");
-        Ok(())
+        cfg!(target_os = "macos") || self.online || self.catalog.is_some()
     }
 
     pub fn command(&self, install: &Installation) -> Result<Command> {
@@ -524,25 +520,6 @@ impl Environment {
     }
 }
 
-fn stage_python(
-    bin: &Path,
-    executable: &Path,
-    access: &mut BTreeMap<String, &'static str>,
-) -> Result<(PathBuf, PathBuf)> {
-    let python = if crate::bootstrap::using_fixtures() {
-        PathBuf::from("/usr/bin/python3")
-    } else {
-        let prefix =
-            dependencies::installed("python").context("Python is unavailable. Run rift setup")?;
-        access.insert(string(&prefix.canonicalize()?)?, "read");
-        prefix.join("bin/python3").canonicalize()?
-    };
-    let uv = bin.join("uv");
-    symlink(executable, &uv)?;
-    access.insert(string(executable)?, "read");
-    Ok((uv, python))
-}
-
 #[cfg(target_os = "linux")]
 pub(super) fn readable_paths(access: &BTreeMap<String, &'static str>) -> Vec<PathBuf> {
     access
@@ -702,7 +679,7 @@ fn stage_solver_command(
 fn add_python_interfaces(
     allowed: &mut Vec<AllowedBackend>,
     config: &SolveConfig,
-    catalog: &Wheelhouse,
+    catalog: &Catalog,
 ) {
     let mut add_interface = |backend: &str, interface: String| {
         if let Some(entry) = allowed.iter_mut().find(|entry| entry.name == backend) {
@@ -716,18 +693,19 @@ fn add_python_interfaces(
             });
         }
     };
+    let allowed_by_policy = |name| {
+        config
+            .settings
+            .adaptive
+            .backends
+            .allows(name, config.settings.solver.backend)
+    };
     for wheel in &catalog.wheels {
-        if wheel.name == "highspy" {
+        if wheel.name == "highspy" && allowed_by_policy("highs") {
             add_interface("highs", format!("python:highspy ({})", wheel.version()));
         }
         for (name, package, interface) in PYTHON_BACKENDS {
-            if wheel.name == package
-                && config
-                    .settings
-                    .adaptive
-                    .backends
-                    .allows(name, config.settings.solver.backend)
-            {
+            if wheel.name == package && allowed_by_policy(name) {
                 add_interface(
                     name,
                     format!("python:{interface} ({package} {})", wheel.version()),
@@ -758,34 +736,6 @@ fn set_solver_library_access(
         }
     }
     Ok(())
-}
-
-fn install_wheelhouse(
-    config: &SolveConfig,
-    tools: &Path,
-    cancel: &CancellationToken,
-) -> Result<Option<Wheelhouse>> {
-    if crate::bootstrap::using_fixtures() {
-        return Ok(None);
-    }
-    let candidate = dependencies::root()?.join("wheelhouse");
-    let wheelhouse = tools.join("wheelhouse");
-    let allow_highs = config
-        .settings
-        .adaptive
-        .backends
-        .allows("highs", config.settings.solver.backend);
-    let (hash, wheels) = crate::package::freeze(
-        &candidate,
-        &wheelhouse,
-        crate::package::locked_wheels(allow_highs)?,
-        cancel,
-    )?;
-    Ok(Some(Wheelhouse {
-        path: wheelhouse,
-        hash,
-        wheels,
-    }))
 }
 
 pub(super) fn string(path: &Path) -> Result<String> {

@@ -164,7 +164,7 @@ impl Recovery {
     }
 }
 
-pub(super) fn prompt(reason: ResumeReason) -> Value {
+pub(super) fn prompt(reason: ResumeReason, no_verify: bool) -> Value {
     let update = match reason {
         ResumeReason::FirstBlock => "请重新评估阻碍，尝试其他数学方法、建模方式或求解路线。",
         ResumeReason::BoundsImproved => "Baseline 已改善原问题的界或可行解。",
@@ -173,7 +173,12 @@ pub(super) fn prompt(reason: ResumeReason) -> Value {
         ResumeReason::ProofRejected => "证明验收已返回错误，请检查并修复。",
         ResumeReason::ClaimsChanged => "数学报告的有效性有变化。",
     };
+    let resume = if no_verify {
+        "继续在现有工作区求解并报告进展"
+    } else {
+        "继续使用现有工作区、模型和求解回执"
+    };
     json!({"type":"text","text":format!(
-        "任务尚未完成。{update}请查看 rift status --json，继续使用现有工作区、模型和求解回执。若确实无法推进，可再次标记 blocked 并说明具体障碍。"
+        "任务尚未完成。{update}请查看 rift status --json，{resume}。若确实无法推进，可再次标记 blocked 并说明具体障碍。"
     )})
 }

@@ -96,7 +96,9 @@ jobs:
           test ! -e "$dependencies/gurobi"
           test ! -e "$dependencies/copt"
           test ! -e "$dependencies/uv"
+          generation=$(readlink "$dependencies/venv")
           "$release/bin/rift" setup --with scip --yes
+          test "$(readlink "$dependencies/venv")" = "$generation"
           "$release/bin/rift" doctor
           echo "RIFT_DATA_DIR=$RIFT_DATA_DIR" >> "$GITHUB_ENV"
           echo "RIFT_RELEASE=$release" >> "$GITHUB_ENV"
@@ -115,19 +117,16 @@ jobs:
           uv=$(command -v uv)
           python="$RIFT_TEST_DEPS/python/bin/python3"
           "$uv" lock --check --no-build --python "$python"
-          mkdir "$RUNNER_TEMP/rift-wheel-test"
-          cd "$RUNNER_TEMP/rift-wheel-test"
-          "$uv" venv --quiet --offline --python "$python" .venv
-          "$uv" pip install --quiet --python .venv/bin/python --no-cache --offline --no-index --no-deps --no-build \
-            "$RIFT_TEST_DEPS/wheelhouse/"*.whl
-          "$uv" pip check --quiet --python .venv/bin/python --offline
-          .venv/bin/python "$GITHUB_WORKSPACE/crates/rift/tests/offline_toolkit.py"
+          shared=$(cd "$RIFT_TEST_DEPS/venv" && pwd -P)
+          "$uv" pip check --quiet --offline --python "$shared/bin/python"
+          "$shared/bin/python" -I -B "$GITHUB_WORKSPACE/crates/rift/tests/offline_toolkit.py"
+          echo "RIFT_TEST_PYTHON=$shared/bin/python" >> "$GITHUB_ENV"
       - name: Probe macOS filesystem and network isolation
         if: runner.os == 'macOS'
         run: |
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
-          cargo test --locked -p rift --bin rift real_codex_installs_only_approved_offline_wheels -- --ignored --nocapture
+          cargo test --locked -p rift --bin rift real_codex_reuses_the_shared_python_environment -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
         if: runner.os == 'Linux'
         run: |
@@ -142,9 +141,9 @@ jobs:
             --mount "type=bind,src=$RIFT_DATA_DIR,dst=/opt/rift-data-source,readonly" \
             --mount "type=bind,src=$build,dst=$build,readonly" \
             --mount "type=bind,src=$uv,dst=/usr/local/bin/uv,readonly" \
-            -e RIFT_DATA_DIR=/opt/rift-data \
+            -e RIFT_DATA_DIR="$RIFT_DATA_DIR" \
             ubuntu:24.04 bash -euc '
-              # Match the probe user while preserving the cache permissions.
+              # Preserve absolute venv paths and give the probe user ownership.
               mkdir -p "$RIFT_DATA_DIR"
               cp -a --no-preserve=ownership /opt/rift-data-source/dependencies "$RIFT_DATA_DIR/"
               exec "$@"
@@ -157,11 +156,11 @@ jobs:
           cargo test --locked -p rift --bin rift staged_library -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
             echo "::warning::Runner lacks unprivileged user namespaces for isolated binding"
-            "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py" --no-bind
+            "$RIFT_TEST_PYTHON" "$RIFT_RELEASE/lean/tests/run.py" --no-bind
             cargo test --locked -p rift --features test-fixtures --test runtime real_lean_replay -- --ignored
           else
-            "$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" "$RIFT_RELEASE/lean/tests/run.py"
-            RIFT_PYTHON="$RUNNER_TEMP/rift-wheel-test/.venv/bin/python" \
+            "$RIFT_TEST_PYTHON" "$RIFT_RELEASE/lean/tests/run.py"
+            RIFT_PYTHON="$RIFT_TEST_PYTHON" \
               cargo test --locked -p rift --features test-fixtures --test runtime real_lean_ -- --ignored --test-threads=1
           fi
           if [[ "$RUNNER_OS" == macOS ]]; then

@@ -86,6 +86,11 @@ impl Controller {
         }
         let gap = if self.baseline_conflict.is_some() {
             Gap::Unknown
+        } else if self.config.no_verify
+            && let (Some(p), Some(d)) = (primal, dual)
+            && d.source == Lane::Adaptive
+        {
+            crate::proof::reported_gap(p.bound.value, d.value)
         } else {
             relative_gap(
                 primal.map(|p| p.bound.value).into(),
@@ -120,7 +125,9 @@ impl Controller {
         if !same_decision(self.snapshot.provisional.as_ref(), decision.as_ref()) {
             self.snapshot.provisional = decision;
         }
-        self.update_goal(effects);
+        if !self.config.no_verify {
+            self.update_goal(effects);
+        }
         // CommitDecision also re-evaluates the outcome before committing.
         if self.recovery.is_some() {
             self.snapshot.pending_verifications = self.pending.len();
@@ -165,6 +172,11 @@ impl Controller {
         if let Some(stop) = &self.stop {
             return Some(stop.clone());
         }
+        // An accepted report can outlive its sender while a candidate is checked.
+        let adaptive = self.adaptive_decision(primal, at);
+        if self.config.no_verify && adaptive.is_some() {
+            return adaptive;
+        }
         if self.snapshot.baseline.status.has_exited()
             && self.snapshot.adaptive.status.has_exited()
             && !matches!(
@@ -181,6 +193,11 @@ impl Controller {
             };
             return Some(Termination::new(reason, at));
         }
+        adaptive
+    }
+
+    fn adaptive_decision(&self, primal: Option<Incumbent>, at: u64) -> Option<Termination> {
+        use TerminationReason as Reason;
         if let Some(claim) = self.adaptive.infeasible {
             return Some(
                 Termination::new(Reason::Infeasible, at)

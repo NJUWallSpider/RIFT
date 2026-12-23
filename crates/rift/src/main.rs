@@ -127,11 +127,17 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 );
             }
             match bootstrap::local_uv().await {
-                Ok(uv) => println!(
-                    "uv             {} ({})",
-                    dependencies::version("uv"),
-                    uv.display()
-                ),
+                Ok(uv) => {
+                    println!(
+                        "uv             {} ({})",
+                        dependencies::version("uv"),
+                        uv.display()
+                    );
+                    match package::Python::installed(uv) {
+                        Ok(_) => println!("Python env     ready"),
+                        Err(error) => println!("Python env     {error:#}"),
+                    }
+                }
                 Err(error) => println!("uv             {error:#}"),
             }
             let compiler = ["c++", "clang++", "g++"]
@@ -197,16 +203,17 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         metadata.is_file(),
         "the MPS path must refer to a regular file"
     );
-    let uv = bootstrap::prepare_solve(&mut config, yes).await?;
+    let python = bootstrap::prepare_solve(&mut config, yes).await?;
     let backend = config.settings.solver.backend;
-    let worker =
-        backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())).await?;
-    let codex = agent::auth::Installation::locate().await?;
+    let (worker, codex) = tokio::try_join!(
+        backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())),
+        agent::auth::Installation::locate(),
+    )?;
     codex.require_login(config.settings.ui.enabled).await?;
     let format = config.format;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
-    let outcome = runtime::solve(config, worker, codex, uv, requested_cancel).await;
+    let outcome = runtime::solve(config, worker, codex, python, requested_cancel).await;
     signal.abort();
     let outcome = outcome?;
     match format {
@@ -215,6 +222,9 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         Format::Text => {
             let r = &outcome.result;
             println!("{:?} | {:.3} s", r.status, r.elapsed_seconds);
+            if r.no_verify {
+                println!("--no-verify · formal verification off, MIPLIB solution checks on");
+            }
             if let Some(trust) = r.termination.trust {
                 println!(
                     "trust {}",

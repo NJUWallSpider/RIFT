@@ -20,6 +20,8 @@ pub struct SolveResult {
     pub elapsed_seconds: f64,
     pub cleanup_seconds: f64,
     pub objective_sense: ObjectiveSense,
+    #[serde(default)]
+    pub no_verify: bool,
     pub primal_bound: Option<Finite>,
     pub dual_bound: Option<Finite>,
     pub relative_gap: Option<Finite>,
@@ -82,6 +84,7 @@ impl SolveResult {
                 / 1_000.0,
             termination,
             objective_sense: snapshot.objective_sense,
+            no_verify: snapshot.no_verify,
             primal_bound: primal.map(|p| p.value),
             dual_bound: dual.map(|d| d.value),
             relative_gap: effective.gap.finite(),
