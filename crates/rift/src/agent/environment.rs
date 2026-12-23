@@ -279,8 +279,8 @@ impl Environment {
         }
         #[cfg(target_os = "linux")]
         {
-            linux::set_solver_library_path(&self.access, &mut self.environment)?;
             linux::grant_runtime(&mut self.access, &bin, cancel)?;
+            linux::scope_solver_libraries(&self.access, &bin, &mut self.environment)?;
             let readable = readable_paths(&self.access);
             self.access
                 .retain(|path, mode| *mode != "deny" || is_visible(Path::new(path), &readable));
@@ -505,7 +505,7 @@ impl Environment {
         if (code == 0) != allowed {
             let stderr: String = result["stderr"]
                 .as_str()
-                .and_then(|stderr| stderr.lines().find(|line| !line.trim().is_empty()))
+                .and_then(|stderr| stderr.lines().rfind(|line| !line.trim().is_empty()))
                 .unwrap_or_default()
                 .chars()
                 .filter(|ch| !ch.is_control())

@@ -7,6 +7,8 @@
 
 ## 安排求解和证明
 
+在 Linux 上调用 `exec_command` 时请指定 `shell="/bin/sh"`，使用 POSIX sh 语法。需要 Bash 时可运行 `bash script.sh`。
+
 先读 `{{context_path}}` 了解工作区和授权范围。从 `$RIFT_SOURCE` 读取原始 MPS。用 `rift status --json` 查看两路进度，`effective` 给出当前最佳已核验解、界和 Gap，`binding` 和 `proof` 分别记录绑定和证明进度。Lean 建模、求解和编译示例见 `$RIFT_API/README.md`。
 
 Baseline 同时在求解原问题。如果 Baseline 独立达到终止条件，控制器会自动结束。运行期间，结合两路进度，优先补齐缺少的解、界或证明。

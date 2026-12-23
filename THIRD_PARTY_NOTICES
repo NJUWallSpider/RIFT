@@ -18,11 +18,11 @@ components retain their upstream licenses, copyrights, and notices.
   `third-party-source/`. The toolchain's standard library attributions
   are included as `third-party-licenses/Rust-stdlib.html`.
 - **Codex App Server schemas.** The generated schemas come from the pinned
-  Codex CLI 0.172.0 (Apache-2.0). The release includes the upstream notice
+  Codex CLI 0.180.0 (Apache-2.0). The release includes the upstream notice
   at `third-party-licenses/Codex-NOTICE.txt`. The CLI itself is obtained
   separately from the upstream release.
-  [Source](https://github.com/openai/codex/tree/rust-v0.172.0) ·
-  [NOTICE](https://github.com/openai/codex/blob/rust-v0.172.0/NOTICE)
+  [Source](https://github.com/openai/codex/tree/rust-v0.180.0) ·
+  [NOTICE](https://github.com/openai/codex/blob/rust-v0.180.0/NOTICE)
 
 ## Runtime components
 

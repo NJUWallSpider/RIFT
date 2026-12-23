@@ -13,5 +13,5 @@ and exactly the declared number of artifact bytes.
 
 The release also contains the Codex App Server protocol schemas used by RIFT.
 Regenerate them with `bash scripts/generate-codex-schemas.sh schemas/codex`
-and the pinned Codex CLI 0.172.0. The upstream attribution is included at
+and the pinned Codex CLI 0.180.0. The upstream attribution is included at
 `third-party-licenses/Codex-NOTICE.txt`.

@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env::consts::ARCH,
     fs,
-    io::{Read, Seek},
+    io::{Read, Seek, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -213,29 +213,45 @@ bin=${0%/*}
 exec "$compiler" "-L${bin%/*}/linker" "$@"
 "#;
 
-pub(super) fn set_solver_library_path(
+// Inspect the staged executables first, then restrict each SDK's loader path to
+// its own CLI. In particular, OR-Tools ships a different build of libhighs.
+pub(super) fn scope_solver_libraries(
     access: &BTreeMap<String, &'static str>,
+    bin: &Path,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<()> {
-    let directories: BTreeSet<_> = access
-        .iter()
-        .filter(|(_, mode)| **mode == "read")
-        .map(|(path, _)| Path::new(path))
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    SOLVERS
-                        .iter()
-                        .any(|&(_, _, _, prefix)| name.starts_with(prefix))
-                })
-                && path.is_file()
-        })
-        .filter_map(Path::parent)
-        .collect();
-    if !directories.is_empty() {
+    for (_, command, key, prefix) in SOLVERS {
+        let staged = bin.join(command);
+        if !staged.is_symlink() {
+            continue;
+        }
+        let directories: BTreeSet<_> = access
+            .iter()
+            .filter(|(_, mode)| **mode == "read")
+            .map(|(path, _)| Path::new(path))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+                    && path.is_file()
+            })
+            .filter_map(Path::parent)
+            .collect();
+        if directories.is_empty() {
+            continue;
+        }
         let path = std::env::join_paths(directories)?;
-        environment.insert("LD_LIBRARY_PATH".into(), string(Path::new(&path))?);
+        environment.insert(format!("RIFT_{key}_CLI_LIB"), string(Path::new(&path))?);
+        environment.insert(format!("RIFT_{key}_CLI"), string(&fs::read_link(&staged)?)?);
+        let mut wrapper = tempfile::NamedTempFile::new_in(bin)?;
+        writeln!(
+            wrapper,
+            "#!/bin/sh\nexport LD_LIBRARY_PATH=\"$RIFT_{key}_CLI_LIB\"\nexec \"$RIFT_{key}_CLI\" \"$@\""
+        )?;
+        wrapper
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o500))?;
+        wrapper.persist(staged)?;
     }
     Ok(())
 }

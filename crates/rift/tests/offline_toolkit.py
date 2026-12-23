@@ -100,7 +100,8 @@ assert cp_solver.solve(cp) == cp_model.OPTIMAL and cp_solver.value(cp_x) == 2
 
 scip = pywraplp.Solver.CreateSolver("SCIP")
 assert scip is not None
-assert scip.SetNumThreads(threads)
+# SCIP's parallel/maxnthreads accepts at most 64, even on larger hosts.
+assert scip.SetNumThreads(min(threads, 64))
 scip_x = scip.IntVar(0, 3, "x")
 scip.Add(2 * scip_x >= 3)
 scip.Minimize(scip_x)

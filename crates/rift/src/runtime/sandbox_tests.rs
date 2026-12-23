@@ -67,6 +67,17 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     ];
     let args = crate::cli::Cli::try_parse_from(args)?;
     let mut config = crate::config::Settings::default().resolve(args.solve)?;
+    // Setup skips the managed CLI when it finds a compatible local HiGHS.
+    let highs = crate::config::Backend::Highs;
+    if config
+        .settings
+        .adaptive
+        .backends
+        .allows(highs.name(), config.settings.solver.backend)
+        && let Some(local) = crate::backend::discover(highs).await?
+    {
+        config.local_solvers.insert(highs.name(), local);
+    }
     config.settings.solver.no_verify = !matches!(fixture, Some(SandboxFixture::Lean));
     let config = Arc::new(config);
     let model_id = ModelId::of(&std::fs::read(&model_path)?);
@@ -294,6 +305,8 @@ async fn probe_open_packages(
             &[
                 "-ec",
                 r#"
+test -z "${LD_LIBRARY_PATH:-}"
+bash -c 'test -n "$BASH_VERSION"'
 python -c 'import os, sys; assert sys.prefix == os.environ["VIRTUAL_ENV"]'
 test ! -e highs-source
 highs --version | grep -F '1.16.1'

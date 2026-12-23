@@ -100,7 +100,7 @@ The script builds the CLI and native Workers, verifies the Checker's shared-libr
 | --- | --- |
 | `rift: command not found` | Add the extracted directory's `bin/` to your shell's `PATH`. |
 | Missing or incompatible uv | Confirm that `uv --version` reports 0.13.12 and run `rift setup`. |
-| Missing or incompatible Codex CLI | Run `rift setup`. If you set `RIFT_CODEX_PATH`, point it to the exact pinned Codex CLI version, 0.172.0. |
+| Missing or incompatible Codex CLI | Run `rift setup`. If you set `RIFT_CODEX_PATH`, point it to the exact pinned Codex CLI version, 0.180.0. |
 | `AUTH_REQUIRED` | Run `rift login` with the same `RIFT_DATA_DIR` as the solve. |
 | Checker fails to load | Check that `rift-solchecker` is in the same `bin/` as `rift` and run `rift setup` for GMP. |
 | Worker unavailable or library fails to load | Run `rift backends`, then check the backend version, shared library location, and vendor license if applicable. |

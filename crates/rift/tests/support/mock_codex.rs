@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let scenario = std::env::var("RIFT_TEST_CODEX_SCENARIO").unwrap_or_default();
     if args.iter().any(|arg| arg == "--version") {
-        println!("codex-cli 0.172.0");
+        println!("codex-cli {}", rift_core::dependencies::version("codex"));
         return Ok(());
     }
     let mut trace = std::env::var_os("RIFT_TEST_CODEX_TRACE")
