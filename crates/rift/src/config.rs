@@ -258,7 +258,8 @@ impl ResourceSettings {
             .unwrap_or(default);
         for (name, count) in [("baseline", baseline), ("adaptive", adaptive)] {
             ensure!(
-                count > 0 && i32::try_from(count).is_ok(),
+                (count > 0 || (name == "baseline" && crate::design::adaptive_only()))
+                    && i32::try_from(count).is_ok(),
                 "invalid {name} thread count {count}"
             );
         }
@@ -365,6 +366,18 @@ impl Settings {
             args.baseline_threads,
             args.adaptive_threads,
         )?;
+        if crate::design::selected().is_some() {
+            ensure!(!solver.no_verify, "design experiments require verification");
+            let expected = if crate::design::adaptive_only() {
+                (0, 8)
+            } else {
+                (2, 6)
+            };
+            ensure!(
+                (baseline_threads, adaptive_threads) == expected,
+                "unexpected thread split for this experiment"
+            );
+        }
         let budget = ResourceBudget {
             time_limit,
             baseline_threads,

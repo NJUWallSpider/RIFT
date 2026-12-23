@@ -46,7 +46,19 @@ struct Prompts {
 }
 
 fn prompts(no_verify: bool) -> Prompts {
-    if no_verify {
+    if crate::design::orchestration() {
+        Prompts {
+            instructions: include_str!("../../../../prompts/orchestration.md"),
+            goal: include_str!("../../../../prompts/orchestration-goal.md"),
+            feedback: FEEDBACK,
+        }
+    } else if crate::design::adaptive_only() {
+        Prompts {
+            instructions: include_str!("../../../../prompts/adaptive-only.md"),
+            goal: GOAL,
+            feedback: FEEDBACK,
+        }
+    } else if no_verify {
         Prompts {
             instructions: include_str!("../../../../prompts/adaptive.no-verify.md"),
             goal: include_str!("../../../../prompts/adaptive-goal.no-verify.md"),
@@ -523,6 +535,12 @@ impl Adaptive {
             "network_policy": self.config.settings.adaptive.network,
             "relative_gap": self.config.gap_limit,
         });
+        if crate::design::adaptive_only() {
+            context_json["baseline"] = json!(null);
+        }
+        if let Some(design) = crate::design::selected() {
+            context_json["experiment"] = json!(design);
+        }
         if snapshot.no_verify {
             context_json["no_verify"] = json!(true);
         } else {

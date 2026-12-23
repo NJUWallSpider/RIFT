@@ -151,18 +151,35 @@ pub async fn solve(
     ));
     let baseline_version = worker.manifest.version.clone();
     let solver = &config.settings.solver;
-    if solver.backend == Backend::Highs && solver.inject_solutions {
-        worker.injections = Some(view.clone());
+    if crate::design::adaptive_only() {
+        // Mark the lane absent without ever starting the Baseline worker.
+        run.apply(
+            Event::LaneExited {
+                lane: Lane::Baseline,
+                exit: LaneExit {
+                    kind: LaneExitKind::Cancelled,
+                    native_status: None,
+                    detail: Some("disabled for adaptive-only experiment".into()),
+                },
+            },
+            clock.elapsed(),
+            None,
+        )
+        .await?;
+    } else {
+        if solver.backend == Backend::Highs && solver.inject_solutions {
+            worker.injections = Some(view.clone());
+        }
+        tasks.spawn(backend::run(
+            worker,
+            paths.clone(),
+            config.budget,
+            Arc::clone(&artifacts),
+            sink.clone(),
+            Arc::clone(&resources),
+            cancel.clone(),
+        ));
     }
-    tasks.spawn(backend::run(
-        worker,
-        paths.clone(),
-        config.budget,
-        Arc::clone(&artifacts),
-        sink.clone(),
-        Arc::clone(&resources),
-        cancel.clone(),
-    ));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
     if config.settings.observer.enabled {
         tasks.spawn(
@@ -276,7 +293,9 @@ pub async fn solve(
         .controller
         .result()
         .context("controller finished without a result")?;
-    result.baseline.backend = Some(manifest.baseline.name.clone());
+    if !crate::design::adaptive_only() {
+        result.baseline.backend = Some(manifest.baseline.name.clone());
+    }
     if let Some(adaptive) = &mut manifest.adaptive {
         adaptive.model = run.controller.snapshot().adaptive_model.clone();
         adaptive.environment = std::fs::File::open(paths.adaptive.join("environment.json"))

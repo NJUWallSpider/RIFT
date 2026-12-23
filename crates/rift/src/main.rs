@@ -5,6 +5,7 @@ mod bootstrap;
 mod cli;
 mod compare;
 mod config;
+mod design;
 mod framing;
 mod ipc;
 #[cfg(target_os = "linux")]
@@ -46,6 +47,7 @@ async fn main() -> ExitCode {
 }
 
 async fn dispatch(cli: Cli) -> Result<u8> {
+    design::init()?;
     match cli.command {
         None => solve(cli.solve).await,
         Some(Command::Solve { args }) => solve(*args).await,

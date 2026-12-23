@@ -41,6 +41,21 @@ impl Placement {
                 current()?.starts_with(&parent),
                 "the delegated cgroup must contain the solve launcher",
             );
+            // With no Baseline, the supervisor and all its children share
+            // one quota. The outer service already pins this exact L3 group.
+            if baseline == 0 {
+                ensure!(
+                    crate::design::adaptive_only()
+                        && rustix::thread::sched_getaffinity(None)? == cores[1],
+                    "Adaptive-only requires an exclusive eight-core affinity mask"
+                );
+                let cgroup = Cgroup::create(&parent, id, total, memory_bytes, None)?;
+                read_limits(&cgroup.root, &cores[1], memory_bytes)?;
+                return Ok(Self {
+                    cores: Some(cores),
+                    cgroup: Some(cgroup),
+                });
+            }
             let cgroup = Cgroup::create(&parent, id, total, memory_bytes, Some(&cores)).context(
                 "asymmetric placement needs delegated cgroup v2 CPU and cpuset controllers. Try systemd-run --user --scope -p Delegate=yes rift solve ...",
             )?;
@@ -208,7 +223,7 @@ impl Cgroup {
         if memory_bytes.is_some() || (cores.is_some() && available("memory")) {
             required.push("memory");
         }
-        if cores.is_some() {
+        if cores.is_some() || crate::design::adaptive_only() {
             required.push("cpuset");
             let procs = fs::read_to_string(parent.join("cgroup.procs"))?;
             let own_pid = std::process::id().to_string();

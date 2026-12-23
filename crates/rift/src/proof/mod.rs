@@ -222,6 +222,30 @@ impl Replay {
             outcome.native_axiom_count = outcome.native_axioms.len();
             outcome.base_model_hash = Some(binding::model_hash(dir.path(), &line, &modules).await?);
             self.discharge(&line, dir.path(), &mut outcome).await?;
+            if crate::design::orchestration() {
+                ensure!(
+                    outcome.native_axiom_count == 0,
+                    "orchestration disallows custom native computation"
+                );
+                let supported = outcome.solver_dependencies.iter().any(|d| {
+                    if d.kind != goal.kind {
+                        return false;
+                    }
+                    match (&goal.target, &d.normalized_bound) {
+                        (None, _) => true,
+                        (Some(target), Some(bound)) => {
+                            use num_rational::BigRational;
+                            matches!((bound.parse::<BigRational>(),target.parse::<BigRational>()),
+                                    (Ok(b),Ok(t)) if b>=t)
+                        }
+                        _ => false,
+                    }
+                });
+                ensure!(
+                    supported,
+                    "orchestration requires a managed original-model result directly supporting the goal"
+                );
+            }
         }
         Ok(outcome)
     }

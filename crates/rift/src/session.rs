@@ -84,6 +84,8 @@ impl SessionPaths {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<crate::design::Design>,
     pub schema_version: u32,
     pub rift_version: String,
     pub target: String,
@@ -153,6 +155,7 @@ impl Manifest {
         baseline: BaselineManifest,
     ) -> Self {
         Self {
+            experiment: crate::design::selected(),
             schema_version: SCHEMA_VERSION,
             rift_version: env!("CARGO_PKG_VERSION").into(),
             target: target(),
