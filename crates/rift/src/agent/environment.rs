@@ -216,7 +216,7 @@ impl Environment {
             ("RIFT_SOURCE".into(), string(&paths.model())?),
             (
                 "RIFT_SOLVER_THREADS".into(),
-                config.budget.threads.to_string(),
+                config.budget.adaptive_threads.to_string(),
             ),
             ("RIFT_WORKSPACE".into(), string(&paths.workspace)?),
             report_access,
@@ -243,7 +243,7 @@ impl Environment {
             "NUMBA_NUM_THREADS",
             "VECLIB_MAXIMUM_THREADS",
         ] {
-            environment.insert(name.into(), config.budget.threads.to_string());
+            environment.insert(name.into(), config.budget.adaptive_threads.to_string());
         }
         if config.settings.solver.no_verify {
             environment.insert("RIFT_NO_VERIFY".into(), "1".into());

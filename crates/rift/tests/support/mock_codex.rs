@@ -41,6 +41,23 @@ fn main() -> Result<()> {
         .and_then(toml::Value::as_table)
         .cloned()
         .unwrap_or_default();
+    if scenario == "split_threads" {
+        for name in [
+            "RIFT_SOLVER_THREADS",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "NUMBA_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
+        ] {
+            ensure!(
+                environment.get(name).and_then(toml::Value::as_str) == Some("6"),
+                "wrong {name}"
+            );
+        }
+        return serve("direct_bound".into(), environment, trace);
+    }
     serve(scenario, environment, trace)
 }
 

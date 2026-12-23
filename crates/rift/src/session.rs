@@ -1,4 +1,7 @@
-use crate::{config::SolveConfig, runtime::Clock};
+use crate::{
+    config::SolveConfig,
+    runtime::{Clock, resources::LaneCgroups},
+};
 use anyhow::{Context, Result, ensure};
 use rift_core::{
     ModelId, SCHEMA_VERSION, SessionId, bounds::ObjectiveSense, miplib::SolutionChecker,
@@ -107,8 +110,14 @@ pub struct BaselineManifest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ResourceManifest {
-    /// Cores for each of the Baseline and Adaptive lanes.
+    /// Baseline core count, also the per-lane count in a legacy symmetric run.
     pub threads: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_threads: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive_threads: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_cgroups: Option<LaneCgroups>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_limit_mib: Option<std::num::NonZeroU32>,
     /// `cgroup`, `affinity` or `none`.
@@ -158,7 +167,10 @@ impl Manifest {
             },
             baseline,
             resources: ResourceManifest {
-                threads: config.budget.threads,
+                threads: config.budget.baseline_threads,
+                baseline_threads: config.settings.resources.baseline_threads,
+                adaptive_threads: config.settings.resources.adaptive_threads,
+                lane_cgroups: None,
                 memory_limit_mib: config.budget.memory_limit_mib,
                 enforcement: "none".into(),
             },

@@ -65,7 +65,14 @@ fn running(controller: &mut Controller, id: SessionId) -> SolveSnapshot {
 
 #[test]
 fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
-    let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps"])?;
+    let args = crate::cli::Cli::try_parse_from([
+        "rift",
+        "fixture.mps",
+        "--baseline-threads",
+        "2",
+        "--adaptive-threads",
+        "6",
+    ])?;
     let config = Settings::default().resolve(args.solve)?;
     let temp = tempfile::tempdir()?;
     let id = SessionId(uuid::Uuid::new_v4());
@@ -92,7 +99,8 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
             };
             for (width, height) in [(160, 45), (100, 32)] {
                 let (text, _) = screen(&app, &state, width, height);
-                for label in ["R I F T", "fixture.mps", rift, baseline, observer] {
+                let counts = lang.pick("Baseline 2 / Adaptive 6 cores", "基线 2 / 自适应 6 核");
+                for label in ["R I F T", "fixture.mps", rift, baseline, observer, counts] {
                     assert!(
                         text.contains(label),
                         "{mode:?} {lang:?} {width}x{height}: {label}\n{text}"

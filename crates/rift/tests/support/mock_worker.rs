@@ -78,7 +78,20 @@ fn main() -> anyhow::Result<()> {
             child.wait()?;
             (WorkerStatus::Interrupted, None)
         }
-        "limit" => {
+        "split_threads" | "limit" => {
+            if scenario == "split_threads" {
+                let mut args = std::env::args().skip_while(|arg| arg != "--threads");
+                assert_eq!(args.nth(1).as_deref(), Some("2"));
+                for name in [
+                    "OMP_NUM_THREADS",
+                    "OPENBLAS_NUM_THREADS",
+                    "MKL_NUM_THREADS",
+                    "NUMEXPR_NUM_THREADS",
+                ] {
+                    assert_eq!(std::env::var(name)?.as_str(), "2", "{name}");
+                }
+                std::fs::write("threads-checked", "2")?;
+            }
             std::thread::sleep(Duration::from_secs(100));
             (WorkerStatus::Limit, None)
         }

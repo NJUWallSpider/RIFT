@@ -111,6 +111,7 @@ pub async fn solve(
         });
     }
     manifest.resources.enforcement = resources.enforcement().into();
+    manifest.resources.lane_cgroups = resources.lane_limits().cloned();
     session::write_config(&paths, &config)?;
     session::write_json(&paths.root.join("manifest.json"), &manifest)?;
     let model = Arc::new(model);
@@ -126,7 +127,7 @@ pub async fn solve(
         Arc::clone(&model),
         Arc::clone(&artifacts),
         stop_verifying,
-        config.budget.threads.min(2) as usize,
+        config.budget.adaptive_threads.min(2) as usize,
     );
     let mut run = Running::new(
         controller,

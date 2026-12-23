@@ -743,7 +743,8 @@ mod tests {
         let resources = Resources::prepare(
             id,
             crate::config::ResourceBudget {
-                threads: 1,
+                baseline_threads: 1,
+                adaptive_threads: 1,
                 time_limit: Duration::from_secs(60),
                 memory_limit_mib: None,
             },

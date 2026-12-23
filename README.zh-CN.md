@@ -23,6 +23,8 @@ rift solve examples/first.mps
 
 示例的最优目标值为 **4**。另一个示例 `examples/demand.mps` 放宽了变量域，最优目标值为 **3**。两个样例都附有 [Lean 模型与运行方法](docs/modeling.md)。自己的模型也可直接传入 `.mps` 或 `.mps.gz` 文件。[安装指南](docs/installation.md) · [结果语义](docs/result-semantics.md)
 
+默认两路平分可用线程。用 `--threads 4` 给两路各分配 4 个线程，或用 `--baseline-threads 2 --adaptive-threads 6` 分别指定。Linux 上非对称分配需要 cgroup v2 授权，参见[启动示例和资源限制](docs/configuration.md#cpu-and-memory-limits)。
+
 ## 关闭形式化验证做对照
 
 ```sh

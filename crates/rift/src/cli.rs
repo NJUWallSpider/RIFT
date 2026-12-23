@@ -161,8 +161,15 @@ pub struct SolveArgs {
     /// Disable live injection of verified Adaptive solutions into HiGHS MIP.
     #[arg(long)]
     pub no_inject_solutions: bool,
-    #[arg(long)]
+    /// Use the same number of threads for Baseline and Adaptive.
+    #[arg(long, conflicts_with_all = ["baseline_threads", "adaptive_threads"])]
     pub threads: Option<u32>,
+    /// Cores and solver threads for Baseline.
+    #[arg(long)]
+    pub baseline_threads: Option<u32>,
+    /// Cores shared by Adaptive, Observer and Adaptive's child solvers.
+    #[arg(long)]
+    pub adaptive_threads: Option<u32>,
     /// Shared solve memory cap in MiB (Linux, requires delegated cgroup v2).
     #[arg(long)]
     pub memory_limit_mib: Option<std::num::NonZeroU32>,

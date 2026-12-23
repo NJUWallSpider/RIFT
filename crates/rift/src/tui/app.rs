@@ -118,7 +118,8 @@ pub struct Info {
     pub observer: bool,
     pub time_limit_ms: u64,
     pub gap_limit: f64,
-    pub threads: u32,
+    pub baseline_threads: u32,
+    pub adaptive_threads: u32,
 }
 
 pub struct Feeds {
@@ -187,7 +188,8 @@ impl App {
                 observer: config.settings.observer.enabled,
                 time_limit_ms: config.budget.time_limit.as_millis() as u64,
                 gap_limit: config.gap_limit.get(),
-                threads: config.budget.threads,
+                baseline_threads: config.budget.baseline_threads,
+                adaptive_threads: config.budget.adaptive_threads,
             },
             lang,
             mode,

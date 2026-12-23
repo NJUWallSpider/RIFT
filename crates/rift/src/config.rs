@@ -229,10 +229,47 @@ impl Default for ObserverSettings {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResourceSettings {
-    /// Baseline solver threads. Adaptive gets the same number of cores.
+    /// Symmetric default for both lanes.
     pub threads: Option<u32>,
+    pub baseline_threads: Option<u32>,
+    pub adaptive_threads: Option<u32>,
     /// Shared by all processes of this solve. Omit to inherit host limits.
     pub memory_limit_mib: Option<std::num::NonZeroU32>,
+}
+
+impl ResourceSettings {
+    fn resolve_threads(
+        &mut self,
+        both: Option<u32>,
+        baseline: Option<u32>,
+        adaptive: Option<u32>,
+    ) -> Result<(u32, u32)> {
+        let default = self.threads.unwrap_or_else(|| {
+            std::thread::available_parallelism().map_or(1, |n| (n.get() as u32 / 2).max(1))
+        });
+        // --threads overrides both file settings. A per-lane flag overrides only that lane.
+        let baseline = both
+            .or(baseline)
+            .or(self.baseline_threads)
+            .unwrap_or(default);
+        let adaptive = both
+            .or(adaptive)
+            .or(self.adaptive_threads)
+            .unwrap_or(default);
+        for (name, count) in [("baseline", baseline), ("adaptive", adaptive)] {
+            ensure!(
+                count > 0 && i32::try_from(count).is_ok(),
+                "invalid {name} thread count {count}"
+            );
+        }
+
+        // Write the effective settings in a form that reproduces this solve on another host.
+        let symmetric = baseline == adaptive;
+        self.threads = symmetric.then_some(baseline);
+        self.baseline_threads = (!symmetric).then_some(baseline);
+        self.adaptive_threads = (!symmetric).then_some(adaptive);
+        Ok((baseline, adaptive))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -268,8 +305,8 @@ pub struct SolveConfig {
 #[derive(Clone, Copy, Debug)]
 pub struct ResourceBudget {
     pub time_limit: Duration,
-    /// Cores for each of the Baseline and Adaptive lanes.
-    pub threads: u32,
+    pub baseline_threads: u32,
+    pub adaptive_threads: u32,
     pub memory_limit_mib: Option<std::num::NonZeroU32>,
 }
 
@@ -299,7 +336,6 @@ impl Settings {
         self.observer.model = args.observer_model.unwrap_or(self.observer.model);
         self.observer.effort = args.observer_effort.unwrap_or(self.observer.effort);
         self.observer.enabled &= !args.no_observer;
-        self.resources.threads = args.threads.or(self.resources.threads);
         self.resources.memory_limit_mib = args.memory_limit_mib.or(self.resources.memory_limit_mib);
         self.ui.theme = args.theme.unwrap_or(self.ui.theme);
         self.ui.language = args.language.unwrap_or(self.ui.language);
@@ -324,19 +360,15 @@ impl Settings {
                 && self.observer.max_interval_seconds >= self.observer.min_interval_seconds,
             "invalid observer reporting interval"
         );
-        // By default the two solving lanes split the available cores.
-        let threads = self.resources.threads.unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map_or(1, |threads| (threads.get() as u32 / 2).max(1))
-        });
-        ensure!(
-            threads > 0 && i32::try_from(threads).is_ok(),
-            "invalid thread count"
-        );
-        self.resources.threads = Some(threads);
+        let (baseline_threads, adaptive_threads) = self.resources.resolve_threads(
+            args.threads,
+            args.baseline_threads,
+            args.adaptive_threads,
+        )?;
         let budget = ResourceBudget {
             time_limit,
-            threads,
+            baseline_threads,
+            adaptive_threads,
             memory_limit_mib: self.resources.memory_limit_mib,
         };
         Ok(SolveConfig {
@@ -385,6 +417,65 @@ mod tests {
                 .solver
                 .no_verify
         );
+        Ok(())
+    }
+
+    #[test]
+    fn lane_thread_flags_override_only_the_requested_budgets() -> Result<()> {
+        for (file, flags, expected) in [
+            ("", "--baseline-threads 2 --adaptive-threads 6", (2, 6)),
+            ("baseline_threads=2\nadaptive_threads=6", "", (2, 6)),
+            (
+                "baseline_threads=2\nadaptive_threads=6",
+                "--threads 4",
+                (4, 4),
+            ),
+            ("threads=4", "--baseline-threads 2", (2, 4)),
+            (
+                "threads=4\nbaseline_threads=2",
+                "--adaptive-threads 6",
+                (2, 6),
+            ),
+            (
+                "threads=4\nadaptive_threads=6",
+                "--baseline-threads 6",
+                (6, 6),
+            ),
+        ] {
+            let settings: Settings = toml::from_str(&format!("[resources]\n{file}"))?;
+            let inputs = ["rift", "test.mps"]
+                .into_iter()
+                .chain(flags.split_whitespace());
+            let config = settings.resolve(Cli::try_parse_from(inputs)?.solve)?;
+            let (b, a) = expected;
+            assert_eq!(
+                (
+                    config.budget.baseline_threads,
+                    config.budget.adaptive_threads
+                ),
+                expected
+            );
+            let saved: Settings = toml::from_str(&toml::to_string(&config.settings)?)?;
+            assert_eq!(saved.resources.threads, (b == a).then_some(b));
+            assert_eq!(saved.resources.baseline_threads, (b != a).then_some(b));
+            assert_eq!(saved.resources.adaptive_threads, (b != a).then_some(a));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reject_conflicting_or_invalid_thread_counts() -> Result<()> {
+        for flag in ["--baseline-threads", "--adaptive-threads"] {
+            let err =
+                Cli::try_parse_from(["rift", "solve", "test.mps", "--threads", "4", flag, "2"])
+                    .err()
+                    .unwrap();
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+            for invalid in ["0", "2147483648"] {
+                let args = Cli::try_parse_from(["rift", "test.mps", flag, invalid])?;
+                assert!(Settings::default().resolve(args.solve).is_err());
+            }
+        }
         Ok(())
     }
 

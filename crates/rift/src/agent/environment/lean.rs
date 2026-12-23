@@ -351,7 +351,7 @@ impl Environment {
         config: &SolveConfig,
         workspace: LeanWorkspace,
     ) -> Result<()> {
-        let threads = config.budget.threads;
+        let threads = config.budget.adaptive_threads;
         let policy = &config.settings.adaptive.backends;
         let backends = [("highs", "highs"), ("cp-sat", "cpSat")]
             .into_iter()

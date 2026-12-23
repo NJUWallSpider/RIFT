@@ -260,7 +260,7 @@ async fn drive(
         .arg("--time-limit")
         .arg(remaining.as_secs_f64().to_string())
         .arg("--threads")
-        .arg(budget.threads.to_string())
+        .arg(budget.baseline_threads.to_string())
         .arg("--event-channel")
         .arg("stdout")
         .current_dir(&paths.baseline)
@@ -277,7 +277,7 @@ async fn drive(
         "MKL_NUM_THREADS",
         "NUMEXPR_NUM_THREADS",
     ] {
-        command.env(variable, budget.threads.to_string());
+        command.env(variable, budget.baseline_threads.to_string());
     }
     if worker.injections.is_some() {
         command

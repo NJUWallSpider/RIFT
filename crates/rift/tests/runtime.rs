@@ -179,6 +179,52 @@ fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["adaptive"]["network_policy"], "off");
+    assert!(manifest["resources"]["threads"].as_u64().unwrap() > 0);
+    for key in ["baseline_threads", "adaptive_threads", "lane_cgroups"] {
+        assert!(manifest["resources"].get(key).is_none());
+    }
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "requires eight cores sharing L3 and a delegated cgroup"
+)]
+fn split_threads_reach_both_processes_and_the_run_manifest() {
+    let fixture = Fixture::new();
+    let result = checked(
+        fixture
+            .solve("split_threads", 10.0, true, "json")
+            .args([
+                "--baseline-threads",
+                "2",
+                "--adaptive-threads",
+                "6",
+                "--no-verify",
+            ])
+            .env("RIFT_TEST_CODEX_SCENARIO", "split_threads")
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(result.status, TerminationReason::Optimal);
+    let root = fixture.root();
+    assert_eq!(
+        fs::read_to_string(root.join("baseline/threads-checked")).unwrap(),
+        "2"
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("manifest.json")).unwrap()).unwrap();
+    let resources = &manifest["resources"];
+    assert_eq!(resources["baseline_threads"], 2);
+    assert_eq!(resources["adaptive_threads"], 6);
+    if cfg!(target_os = "linux") {
+        assert_eq!(resources["enforcement"], "cgroup");
+        assert_eq!(
+            resources["lane_cgroups"]["session"]["cpu_max"],
+            "800000 100000"
+        );
+    }
 }
 
 #[test]

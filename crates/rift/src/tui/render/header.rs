@@ -106,11 +106,22 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             cx.t("gap target", "差距目标"),
             format::percent(info.gap_limit)
         )];
-        parts.push(format!(
-            "{} {}",
-            info.threads,
-            cx.t("cores per lane", "核/路线")
-        ));
+        if info.baseline_threads == info.adaptive_threads {
+            parts.push(format!(
+                "{} {}",
+                info.baseline_threads,
+                cx.t("cores per lane", "核/路线")
+            ));
+        } else {
+            parts.push(format!(
+                "{} {} / {} {} {}",
+                cx.t("Baseline", "基线"),
+                info.baseline_threads,
+                cx.t("Adaptive", "自适应"),
+                info.adaptive_threads,
+                cx.t("cores", "核")
+            ));
+        }
         if cx.state.pending_verifications > 0 {
             parts.push(format!(
                 "{} {}",

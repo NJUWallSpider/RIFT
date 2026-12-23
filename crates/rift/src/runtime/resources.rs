@@ -1,7 +1,7 @@
 use super::process::ManagedProcess;
 use anyhow::Result;
 use rift_core::SessionId;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tokio::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,6 +9,21 @@ pub enum Role {
     Baseline,
     Adaptive,
     Observer,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CgroupLimits {
+    pub path: PathBuf,
+    pub cpuset_cpus_effective: String,
+    pub cpu_max: String,
+    pub memory_max: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LaneCgroups {
+    pub session: CgroupLimits,
+    pub baseline: CgroupLimits,
+    pub adaptive: CgroupLimits,
 }
 
 /// CPU placement and optional shared memory budget for the whole solve.
@@ -31,7 +46,8 @@ impl Resources {
             #[cfg(target_os = "linux")]
             placement: super::linux::Placement::new(
                 id,
-                budget.threads,
+                budget.baseline_threads,
+                budget.adaptive_threads,
                 budget
                     .memory_limit_mib
                     .map(|mib| u64::from(mib.get()) << 20),
@@ -47,11 +63,18 @@ impl Resources {
         "none"
     }
 
+    pub fn lane_limits(&self) -> Option<&LaneCgroups> {
+        #[cfg(target_os = "linux")]
+        return self.placement.lane_limits();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
     pub fn spawn(&self, command: Command, role: Role) -> Result<ManagedProcess> {
         #[cfg(target_os = "linux")]
         let command = {
             let mut command = command;
-            self.placement.place(&mut command, role);
+            self.placement.place(&mut command, role)?;
             command
         };
         #[cfg(not(target_os = "linux"))]

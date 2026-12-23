@@ -57,6 +57,8 @@ rift solve examples/first.mps
 
 The example has objective **4**. RIFT prints the path to `result.json` when the display closes. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
 
+Use `--threads 4` for four threads per lane or `--baseline-threads 2 --adaptive-threads 6` to set separate budgets. See [CPU and memory limits](docs/configuration.md#cpu-and-memory-limits) for the Linux cgroup requirements and a systemd example.
+
 ## How It Works
 
 ```mermaid

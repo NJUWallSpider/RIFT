@@ -46,7 +46,15 @@ refresh_hz = 10
 enabled = true
 ```
 
-Set `[resources].threads` to override the default thread count, half of available parallelism rounded down, with a minimum of one. Adaptive uses the model and reasoning effort in `[adaptive]`. Observer uses its own settings in `[observer]`. Command-line flags override the corresponding settings.
+By default, each lane gets half the available parallelism rounded down, with a minimum of one. Set `threads` under `[resources]` to change this shared default. A lane-specific setting overrides it for that lane. To give Baseline two threads and Adaptive six, add this section.
+
+```toml
+[resources]
+baseline_threads = 2
+adaptive_threads = 6
+```
+
+Each lane-specific flag overrides only its own setting. Use `--threads` alone to override both. Adaptive uses the model and reasoning effort in `[adaptive]`. Observer uses its own settings in `[observer]`.
 
 ## Common flags
 
@@ -57,7 +65,8 @@ Set `[resources].threads` to override the default thread count, half of availabl
 | `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
 | `--relative-gap 0.001` | Sets the optimality tolerance to 0.1%. Baseline stops when its own dual and the best checked primal meet this tolerance. An Adaptive dual alone cannot trigger this stop. |
-| `--threads 4` | Sets the Baseline thread count, Adaptive solver thread budget and Linux per-track CPU allocation. |
+| `--threads 4` | Gives both lanes four threads and overrides any asymmetric settings in the configuration file. |
+| `--baseline-threads 2 --adaptive-threads 6` | Sets the two lane budgets independently. |
 | `--memory-limit-mib 24576` | Limits the entire solve to 24 GiB on Linux. Requires delegated cgroup v2 CPU and memory controllers. |
 | `--agent-backends highs,cp-sat,pysat,z3` | Selects the solver interfaces available to Adaptive. |
 | `--model` and `--effort` | Select the model and reasoning effort for Adaptive. Observer has `--observer-model` and `--observer-effort`. |
@@ -105,7 +114,16 @@ By default RIFT inherits the host's memory limits. This includes Lean compilatio
 
 Each session uses the read-only `rift-export` installed by `rift setup` under its SHA-256 digest. The run directory can be on a different filesystem. `adaptive/environment.json` records `exporter.mode` as `native`.
 
-On Linux, RIFT uses CPU affinity to allocate cores to Baseline and a separate set to Adaptive and Observer. If a writable cgroup v2 subtree is available, RIFT also applies a CPU quota to the solve. With affinity alone, no cgroup quota is applied. On macOS, RIFT passes the thread count to the solver without imposing Linux-style resource limits.
+On macOS, RIFT passes each thread budget to the corresponding solver and tools. The OS controls CPU placement. On Linux, equal budgets use CPU affinity and a shared CPU quota when a writable cgroup v2 subtree is available.
+
+For unequal budgets on Linux, RIFT requires delegated cgroup v2 CPU and cpuset controllers and enough distinct physical cores sharing one L3 cache. On a systemd host, run a single solve in a delegated scope.
+
+```sh
+systemd-run --user --scope --quiet -p Delegate=yes "$(command -v rift)" \
+  solve examples/first.mps --baseline-threads 2 --adaptive-threads 6
+```
+
+This reserves two cores for the Baseline worker within the solve. Adaptive shares six cores with the controller, Observer, Lean and its child solvers. The total quota is eight cores. Check `resources.lane_cgroups` in `manifest.json` for the effective CPU sets and quotas. When running multiple solves concurrently, assign disjoint CPU sets to the outer scopes.
 
 Run `rift doctor` to check the cgroup path and writability. To get a delegated scope in a user session on systemd 254 or later, start a shell in that scope and set `RIFT_CGROUP_ROOT` inside it. Reapply any required configuration or vendor environment variables in the new shell. [systemd resource delegation](https://systemd.io/CGROUP_DELEGATION/)
 
