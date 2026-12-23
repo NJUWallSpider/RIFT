@@ -92,7 +92,7 @@ impl Exporter {
         Ok(())
     }
 
-    async fn export(&mut self, job: &Job) -> Result<bool> {
+    async fn export(&mut self, backend: &str) -> Result<bool> {
         let server = self.server.as_mut().context("missing exporter")?;
         let input = server
             .process
@@ -100,9 +100,7 @@ impl Exporter {
             .stdin
             .as_mut()
             .context("exporter stdin")?;
-        input
-            .write_all(format!("{}\n", job.backend).as_bytes())
-            .await?;
+        input.write_all(format!("{}\n", backend).as_bytes()).await?;
         input.flush().await?;
         let mut line = String::new();
         ensure!(
@@ -203,12 +201,38 @@ impl Replay {
         let start = Instant::now();
         fs::create_dir(home.join("exports"))?;
         exporter.start(self, resources)?;
-        let reused_body = tokio::time::timeout(Duration::from_secs(360), exporter.export(job))
-            .await
-            .context("model export timed out")??;
-        let dir = exporter.work.path();
-        let input = dir.join("exports/model.jsonl");
+        // CP-SAT uses a different stream (rift-cp). Compare the linear
+        // expansion from the same frozen application before asking the
+        // exporter for the native CP stream. No extra optimization is run.
+        let check = crate::design::orchestration();
+        let first = if check { "highs" } else { job.backend.as_str() };
+        let mut reused_body =
+            tokio::time::timeout(Duration::from_secs(360), exporter.export(first))
+                .await
+                .context("model export timed out")??;
+        let input = exporter.work.path().join("exports/model.jsonl");
         ensure!(input.symlink_metadata()?.is_file(), "invalid model output");
+        if check {
+            let original = self
+                .root
+                .parent()
+                .context("missing session root")?
+                .join("bindings/original.jsonl");
+            let expanded = input.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::compare::match_files(&original, &expanded).map(|_| ())
+            })
+            .await??;
+            if job.backend == "cpSat" {
+                fs::remove_file(&input)?;
+                reused_body =
+                    tokio::time::timeout(Duration::from_secs(360), exporter.export("cpSat"))
+                        .await
+                        .context("CP model export timed out")??;
+                ensure!(input.symlink_metadata()?.is_file(), "invalid CP output");
+            }
+        }
+        let dir = exporter.work.path();
         fs::rename(input, home.join("exports/model.jsonl"))?;
         if cached.is_none() {
             fs::remove_file(dir.join(".deps-0"))?;

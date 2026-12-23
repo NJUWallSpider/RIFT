@@ -248,18 +248,6 @@ impl Replay {
         fs::create_dir(&snapshot)?;
         let binding = self.register(&job, &snapshot, resources).await?;
         let input = snapshot.join("exports/model.jsonl");
-        if crate::design::orchestration() {
-            let original = self
-                .root
-                .parent()
-                .context("missing session root")?
-                .join("bindings/original.jsonl");
-            let expanded = input.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::compare::match_files(&original, &expanded).map(|_| ())
-            })
-            .await??;
-        }
         let adapter = self.root.join("solver.py");
         ensure!(sha(&adapter)? == adapter_hash(), "solver adapter changed");
         let mut cmd = Command::new(&self.solvers.python);
