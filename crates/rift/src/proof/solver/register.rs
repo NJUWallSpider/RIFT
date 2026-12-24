@@ -74,7 +74,7 @@ impl Exporter {
                 .env("LEAN_NUM_THREADS", "1")
                 .env("LEAN_PATH", &replay.imports)
                 .args(["-I", "-B"])
-                .arg(replay.root.join("bind.py"))
+                .arg(replay.root.join(crate::design::solver_export_script()))
                 .arg("--serve")
                 .args(&self.modules)
                 .stdin(Stdio::piped())

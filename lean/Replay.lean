@@ -15,6 +15,7 @@ structure Request where
   modules : Array String
   binding : Option String := none
   directInput : Option Bool := none
+  solverOnlyLean : Option Bool := none
   model : Option RIFT.Solver.Term := none
   cachedRoots : Option (Array (Array String)) := none
   deriving FromJson
@@ -261,7 +262,57 @@ unsafe def identities (base checked : Kernel.Environment) (root : System.FilePat
     saveClosure base checked roots (root / s!".deps-{i}")
   return (ids, summaries)
 
-def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
+-- Traverse submitted dependencies from solution. Solver model definitions are
+-- identified from the actual typed premises, not from module or file names.
+private def checkPlain (base checked : Kernel.Environment) (models : Array Expr) : IO Unit := do
+  let mut aux : NameSet := {}
+  let mut pending := models.toList.flatMap fun e => e.getUsedConstants.toList
+  while !pending.isEmpty do
+    let n := pending.head!
+    pending := pending.tail!
+    if aux.contains n || (base.find? n).isSome then continue
+    aux := aux.insert n
+    if let some ci := checked.find? n then
+      for dep in ci.getUsedConstantsAsSet do pending := dep :: pending
+  let mut seen : NameSet := {}
+  let mut todo := [`solution, `baseModel]
+  while !todo.isEmpty do
+    let n := todo.head!
+    todo := todo.tail!
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some ci := checked.find? n | fail "missing_declaration" s!"{n}"
+    for dep in ci.getUsedConstantsAsSet do
+      if dep.getRoot == `RIFT then
+        if models.isEmpty then
+          fail "solver_only_lean" s!"{n} uses {dep} without a solver premise"
+        -- Only auxiliary model construction and the meaning of the supplied
+        -- solver facts may use RIFT. No library transfer or proof lemmas.
+        let key := dep.toString
+        let equation := key.contains ".eq_" || key.endsWith ".eq_def" ||
+          key.contains ".match_" || key.endsWith ".congr_simp"
+        if let some (.thmInfo _) := base.find? dep then
+          unless equation do
+            fail "solver_only_lean" s!"{n} uses a RIFT theorem {dep}"
+        if [`RIFT.Relaxation, `RIFT.Internal, `RIFT.LinearModel, `RIFT.FlatModel,
+            `RIFT.expandMIP, `RIFT.Model.reindex, `RIFT.Affine.canonical,
+            `RIFT.Affine.mergeTerm, `RIFT.Domain.linearize].any (fun p => p.isPrefixOf dep) then
+          fail "solver_only_lean" s!"{n} uses a RIFT proof utility {dep}"
+        unless aux.contains n do
+          let semantic := [`RIFT.IsLowerBound, `RIFT.IsInfeasible, `RIFT.IsUnboundedBelow,
+            `RIFT.Assignment, `RIFT.Problem, `RIFT.Model, `RIFT.ColumnSpec, `RIFT.Family,
+            `RIFT.IndexSpace, `RIFT.Affine, `RIFT.Objective, `RIFT.Sense, `RIFT.Domain,
+            `RIFT.LowerBound, `RIFT.UpperBound, `RIFT.NamedConstraint, `RIFT.Constraint,
+            `RIFT.Literal, `RIFT.Interval, `RIFT.Span, `RIFT.normalizeSense,
+            `RIFT.Transition, `RIFT.Arc, `RIFT.countTrue, `RIFT.disjointTasks,
+            `RIFT.disjointBoxes, `RIFT.resource, `RIFT.singleCycle, `RIFT.accepts]
+          if !semantic.any (fun p => p.isPrefixOf dep) ||
+              [`RIFT.Model.mk, `RIFT.Model.addFamily, `RIFT.Model.addConstraint,
+               `RIFT.Problem.mk].contains dep then
+            fail "solver_only_lean" s!"{n} uses {dep} outside the supplied auxiliary models"
+      if (base.find? dep).isNone then todo := dep :: todo
+
+def validate (kernel : Kernel.Environment) (plain : Bool) : IO (Array (Premise × Expr)) := do
   let some (.thmInfo thm) := kernel.find? `solution |
     fail "missing_theorem" "declare theorem solution : RIFT.Goal baseModel.denote"
   let some (.defnInfo model) := kernel.find? `baseModel |
@@ -269,18 +320,21 @@ def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
   unless thm.levelParams.isEmpty && model.levelParams.isEmpty do
     fail "goal_mismatch" "solution and baseModel must be closed"
   let env := Environment.ofKernelEnv kernel
-  let .ok ty := Kernel.whnf env {} model.type | fail "goal_mismatch" "invalid baseModel type"
-  unless ty.isAppOfArity `RIFT.Model 1 do fail "goal_mismatch" s!"expected RIFT.Model V, got {ty}"
-  let v := ty.appArg!
-  let problem := mkApp2 (mkConst `RIFT.Model.denote) v (mkConst `baseModel)
-  let expected := mkApp2 (mkConst `RIFT.Goal) (mkApp (mkConst `RIFT.Assignment) v) problem
+  let expected ← if plain then
+    pure (mkApp2 (mkConst `SparseGoal) (mkConst `FixedBase.Point) (mkConst `baseModel))
+  else do
+    let .ok ty := Kernel.whnf env {} model.type | fail "goal_mismatch" "invalid baseModel type"
+    unless ty.isAppOfArity `RIFT.Model 1 do fail "goal_mismatch" s!"expected RIFT.Model V, got {ty}"
+    let v := ty.appArg!
+    let problem := mkApp2 (mkConst `RIFT.Model.denote) v (mkConst `baseModel)
+    pure (mkApp2 (mkConst `RIFT.Goal) (mkApp (mkConst `RIFT.Assignment) v) problem)
   let .ok _ := Kernel.check env {} expected | fail "goal_mismatch" "invalid goal application"
   let mut rest := thm.type
   let mut facts := #[]
   -- Stop at the goal before looking for any further ∀, even for unfolded goals.
   while !Kernel.isDefEqGuarded env {} expected rest do
     let .forallE _ domain body .default := rest.consumeMData |
-      fail "goal_mismatch" s!"Expected RIFT.Goal baseModel.denote, got {toString rest |>.take 800}"
+      fail "goal_mismatch" (if plain then "expected SparseGoal baseModel" else s!"Expected RIFT.Goal baseModel.denote, got {toString rest |>.take 800}")
     if domain.hasLooseBVars || body.hasLooseBVars then
       fail "goal_mismatch" s!"premise {facts.size+1}: dependent parameters are not supported"
     facts := facts.push (← premise domain (facts.size+1))
@@ -293,7 +347,7 @@ def validate (kernel : Kernel.Environment) : IO (Array (Premise × Expr)) := do
 private def sameTheorem (a b : ConstantInfo) : Bool :=
   match a, b with
   | .thmInfo t, .thmInfo u =>
-    ![`solution, `baseModel, `RIFT.Goal].contains t.name && t.name.getRoot != `RIFTGoal && t == u
+    ![`solution, `baseModel, `RIFT.Goal, `SparseGoal].contains t.name && t.name.getRoot != `RIFTGoal && t == u
   | _, _ => false
 
 unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) : IO Json := do
@@ -381,7 +435,12 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
     unless baseModule == expected.toName do fail "binding_mismatch" s!"baseModel declared in {baseModule}, expected {expected}"
   let details := ("base_module", toJson baseModule.toString) :: details
   let result ← try
-    let facts ← if proofMode then validate checked else pure #[]
+    let plain := req.solverOnlyLean.getD false
+    let facts ← if proofMode then validate checked plain else pure #[]
+    if proofMode && plain then
+      unless req.directInput.getD false && baseModule == `BaseModel do
+        fail "solver_only_lean" "expected the supplied plain BaseModel"
+      checkPlain base checked (facts.map Prod.snd)
     let native ← audit checked (if proofMode then [`solution, `baseModel] else [`baseModel])
     -- Direct inputs use the host object itself as the proof's reference.
     unless proofMode && req.directInput.getD false do

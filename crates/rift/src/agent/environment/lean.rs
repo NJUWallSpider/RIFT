@@ -50,6 +50,17 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
         include_str!("../../../../../lean/agent/Schedule.lean"),
     ),
 ];
+pub(crate) fn agent_api() -> &'static [(&'static str, &'static str)] {
+    if crate::design::solver_only_lean() {
+        &[(
+            "README.md",
+            include_str!("../../../../../prompts/solver-only-api.md"),
+        )]
+    } else {
+        AGENT_API
+    }
+}
+
 const EXPORT: &str = include_str!("../../../../../lean/Export.lean");
 const LAKEFILE: &str = include_str!("../../../../../lean/lakefile.toml");
 const TOOLS: &[(&str, &str)] = &[
@@ -288,9 +299,13 @@ impl LeanWorkspace {
         let api = root.join("api");
         fs::create_dir_all(&api)?;
         fs::create_dir_all(root.join("solves"))?;
-        for (folder, files) in [(root, TOOLS), (api.as_path(), AGENT_API)] {
+        for (folder, files) in [(root, TOOLS), (api.as_path(), agent_api())] {
             for &(name, content) in files {
-                let dest = folder.join(name);
+                let dest = folder.join(if name == "bind.py" {
+                    crate::design::solver_export_script()
+                } else {
+                    name
+                });
                 fs::write(&dest, content)?;
                 fs::set_permissions(dest, fs::Permissions::from_mode(0o444))?;
             }

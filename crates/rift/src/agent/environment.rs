@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod linux;
 
 mod lean;
-pub(super) use lean::AGENT_API;
+pub(super) use lean::agent_api;
 
 pub const PROFILE: &str = "rift-session";
 #[cfg(test)]

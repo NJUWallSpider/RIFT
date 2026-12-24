@@ -283,6 +283,8 @@ def bind(original, receipt, submission):
 
 
 if __name__ == "__main__":
+    if Path(__file__).name == "solver_export.py":
+        require(sys.argv[1:2] == ["--serve"], "solver export service only")
     if sys.argv[1] in ("--solve", "--serve"):
         home = Path.cwd()
         roots = [Path(p).resolve(strict=True) for p in os.environ["LEAN_PATH"].split(os.pathsep)

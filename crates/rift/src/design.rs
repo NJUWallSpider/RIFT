@@ -8,6 +8,7 @@ pub enum Design {
     AdaptiveOnly,
     SolverOrchestration,
     NoDirectStructuralBinding,
+    SolverOnlyLean,
 }
 
 static DESIGN: OnceLock<Design> = OnceLock::new();
@@ -19,6 +20,7 @@ pub fn init() -> Result<()> {
     let design = match value.to_str() {
         Some("adaptive-only") => Design::AdaptiveOnly,
         Some("solver-orchestration") => Design::SolverOrchestration,
+        Some("solver-only-lean") => Design::SolverOnlyLean,
         Some("no-direct-structural-binding") => Design::NoDirectStructuralBinding,
         _ => bail!("invalid RIFT_EXPERIMENT_DESIGN"),
     };
@@ -38,5 +40,19 @@ pub fn orchestration() -> bool {
 }
 
 pub fn fixed_base() -> bool {
-    selected() == Some(Design::NoDirectStructuralBinding)
+    selected() == Some(Design::NoDirectStructuralBinding) || solver_only_lean()
+}
+
+pub fn solver_only_lean() -> bool {
+    selected() == Some(Design::SolverOnlyLean)
+}
+
+/// The exporter for managed solver calls is also used by the binding worker.
+/// Keep the solver service available when the original model has no binding API.
+pub fn solver_export_script() -> &'static str {
+    if solver_only_lean() {
+        "solver_export.py"
+    } else {
+        "bind.py"
+    }
 }

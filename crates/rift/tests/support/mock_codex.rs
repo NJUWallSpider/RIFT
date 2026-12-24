@@ -375,44 +375,62 @@ fn serve(
                     goal_status(&mut output, "test-thread", Some("turn-1"), "blocked")?;
                     continue;
                 }
-                ensure!(
-                    status == "active"
-                        && params["origin"] == "user"
-                        && params["objective"]
-                            .as_str()
-                            .is_some_and(|goal| goal.contains("rift proof finish")
-                                && goal.contains("rift model bind")
-                                && goal.contains("Replay"))
-                        && params.get("tokenBudget").is_none(),
-                    "unexpected goal request: {params}"
-                );
                 let prompt = adaptive_instructions.as_deref().context("agent prompt")?;
-                ensure!(
-                    prompt.contains("rift proof finish") && !prompt.contains("rift finish"),
-                    "wrong completion command"
-                );
-                ensure!(
-                    environment["RIFT_AGENT"].as_str() == Some("adaptive")
-                        && prompt.contains("rift proof finish ./olean")
-                        && prompt.contains("RIFT.Goal")
-                        && prompt.contains("rift model bind --module BaseModel --decl baseModel")
-                        && prompt.contains("binding.status")
-                        && prompt.contains("passed")
-                        && ["solution", "bound", "infeasible", "unbounded", "retract"]
-                            .iter()
-                            .all(|cmd| prompt.matches(&format!("rift report {cmd}")).count() == 1)
-                        && !include_str!("../../../../lean/agent/README.md")
-                            .contains("rift report ")
-                        && ["native_decide", "decide +native", "bv_decide"]
-                            .iter()
-                            .all(|s| prompt.contains(s))
-                        && ["sorry", "admit", "sorryAx", "自设公理"]
-                            .iter()
-                            .all(|s| prompt.contains(s)
-                                && params["objective"].as_str().is_some_and(|g| g.contains(s)))
-                        && !prompt.contains("rift solve finish"),
-                    "wrong agent protocol"
-                );
+                if scenario == "solver_plain" {
+                    let goal = params["objective"].as_str().context("missing goal")?;
+                    ensure!(
+                        status == "active"
+                            && params["origin"] == "user"
+                            && goal.contains("SparseGoal baseModel")
+                            && goal.contains("rift proof finish")
+                            && !goal.contains("rift model bind")
+                            && prompt.contains("FixedBase.feasible")
+                            && prompt.contains("FixedBase.objective")
+                            && prompt.contains("translated")
+                            && !prompt.contains("rift model bind --module"),
+                        "wrong solver-only instructions"
+                    );
+                } else {
+                    ensure!(
+                        status == "active"
+                            && params["origin"] == "user"
+                            && params["objective"]
+                                .as_str()
+                                .is_some_and(|goal| goal.contains("rift proof finish")
+                                    && goal.contains("rift model bind")
+                                    && goal.contains("Replay"))
+                            && params.get("tokenBudget").is_none(),
+                        "unexpected goal request: {params}"
+                    );
+                    ensure!(
+                        prompt.contains("rift proof finish") && !prompt.contains("rift finish"),
+                        "wrong completion command"
+                    );
+                    ensure!(
+                        environment["RIFT_AGENT"].as_str() == Some("adaptive")
+                            && prompt.contains("rift proof finish ./olean")
+                            && prompt.contains("RIFT.Goal")
+                            && prompt
+                                .contains("rift model bind --module BaseModel --decl baseModel")
+                            && prompt.contains("binding.status")
+                            && prompt.contains("passed")
+                            && ["solution", "bound", "infeasible", "unbounded", "retract"]
+                                .iter()
+                                .all(|cmd| prompt.matches(&format!("rift report {cmd}")).count()
+                                    == 1)
+                            && !include_str!("../../../../lean/agent/README.md")
+                                .contains("rift report ")
+                            && ["native_decide", "decide +native", "bv_decide"]
+                                .iter()
+                                .all(|s| prompt.contains(s))
+                            && ["sorry", "admit", "sorryAx", "自设公理"]
+                                .iter()
+                                .all(|s| prompt.contains(s)
+                                    && params["objective"].as_str().is_some_and(|g| g.contains(s)))
+                            && !prompt.contains("rift solve finish"),
+                        "wrong agent protocol"
+                    );
+                }
                 let (template, context) = ("adaptive.md", "context.md");
                 let context_path = cwd.join("../../input").join(context).canonicalize()?;
                 let template = std::fs::read_to_string(cwd.join("..").join(template))?;
@@ -514,6 +532,20 @@ fn serve(
                     if real {
                         start_replay(cli, &environment)?;
                     }
+                } else if scenario == "solver_plain" {
+                    std::fs::write("candidate.sol", "=obj= 0\nX 1\n")?;
+                    run_report(
+                        cli,
+                        &environment,
+                        &["report", "solution", "candidate.sol"],
+                        true,
+                    )?;
+                    run_report(
+                        cli,
+                        &environment,
+                        &["report", "bound", "--value", "0"],
+                        true,
+                    )?;
                 } else if matches!(scenario.as_str(), "replay_real" | "solver_real") {
                     start_replay(cli, &environment)?;
                 } else if scenario == "inject" {
@@ -694,6 +726,12 @@ fn serve(
                         true,
                     )?;
                 }
+            }
+            "turn/steer" if scenario == "solver_plain" => {
+                let feedback =
+                    extract_fenced_json(params["input"][0]["text"].as_str().context("steer")?)?;
+                send(&mut output, json!({"id":id,"result":{"turnId":"turn-1"}}))?;
+                submit_plain(&environment, &feedback["snapshot"]["proof"])?;
             }
             "turn/steer" if scenario == "solver_real" => {
                 let feedback =
@@ -1138,6 +1176,82 @@ open RIFT
 theorem solution (h : IsLowerBound baseModel.denote 3){extras} :
     IsLowerBound baseModel.denote 2.97 → RIFT.Goal baseModel.denote :=
   fun _ x hx => le_trans (by norm_num [RIFT.Goal]) (h x hx)
+"#
+        ),
+    )?;
+    compile(env, "Final")?;
+    run_report(
+        Path::new("rift"),
+        env,
+        &["proof", "finish", "./olean"],
+        true,
+    )
+}
+
+fn submit_plain(env: &toml::Table, proof: &Value) -> Result<()> {
+    ensure!(proof["attempts"] == 0, "{proof}");
+    let module = proof["module"].as_str().context("goal module")?;
+    wait_for_state(env, Duration::from_secs(120), |s| {
+        s["proof"]["status"] == "awaiting_proof" && s["binding"]["status"] == "translated"
+    })?;
+    std::fs::create_dir_all("olean")?;
+    let model =
+        Path::new(env["RIFT_SOURCE"].as_str().context("source")?).with_file_name("BaseModel.olean");
+    std::fs::copy(model, "olean/BaseModel.olean")?;
+    std::fs::write(
+        "ToyAux.lean",
+        r#"import RIFT
+def aux : RIFT.Model (Fin 1) where
+  index := .fin 1
+  column _ := ⟨"x", .real .negInf .posInf⟩
+  objective := ⟨.min, RIFT.Affine.const 0⟩
+  groups := #[]
+def discrete : RIFT.Model (Fin 1) :=
+  { aux with column := fun _ => ⟨"z", .integer (.finite 0) (.finite 1)⟩ }
+"#,
+    )?;
+    compile(env, "ToyAux")?;
+    std::fs::write(
+        "Solve.lean",
+        r#"import ToyAux
+def main : IO Unit := do
+  for job in [RIFT.HiGHS.solve aux, RIFT.CPSAT.solve discrete] do
+    if let .error e ← job then throw (IO.userError (toString e))
+"#,
+    )?;
+    let path = env["LEAN_PATH"].as_str().context("LEAN_PATH")?;
+    let out = command(Path::new("lean"), env)
+        .env("LEAN_PATH", format!("olean:{path}"))
+        .args(["--run", "Solve.lean"])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "solver failure {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(
+        "Final.lean",
+        format!(
+            r#"import BaseModel
+import {module}
+import ToyAux
+theorem solution (h : RIFT.IsLowerBound aux.denote 0)
+    (_ : RIFT.IsLowerBound discrete.denote 0) : SparseGoal baseModel := by
+  intro x _
+  have hc : FixedBase.constant = 0 := by native_decide
+  have ht : FixedBase.costs = #[] := by native_decide
+  have ok : aux.denote.feasible (fun _ => 0) := by
+    constructor
+    · intro i
+      exact ⟨True.intro,True.intro⟩
+    · intro g hg
+      change g ∈ (#[] : Array _) at hg
+      simp at hg
+  have t := h _ ok
+  change (0 : ℝ) ≤ FixedBase.objective x
+  change (0 : ℝ) ≤ ((0:Rat) : ℝ) + ([]:List ℝ).sum at t
+  simpa [FixedBase.objective, FixedBase.direction, hc, ht] using t
 "#
         ),
     )?;

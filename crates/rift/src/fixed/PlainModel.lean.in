@@ -1,0 +1,25 @@
+
+def cols : Array Column := if n == 0 then #[] else (colData.splitOn ";").toArray.map readCol
+def rows : Array (Row n) := if m == 0 then #[] else (rowData.splitOn ";").toArray.map (readRow n)
+def col (v : Fin n) : Column := cols[v.val]!
+def row (i : Fin m) : Row n := rows[i.val]!
+def costs := readTerms n costData
+def constant : Rat := coeff offset
+abbrev Point := Fin n → ℝ
+
+noncomputable def feasible (x : Point) : Prop :=
+  (∀ v : Fin n, ((col v).integer = true → ∃ z : ℤ, x v = z) ∧
+    (match (col v).lower with | none => True | some q => (q : ℝ) ≤ x v) ∧
+    (match (col v).upper with | none => True | some q => x v ≤ (q : ℝ))) ∧
+  (∀ i : Fin m,
+    let lhs := ((row i).terms.toList.map fun t => (t.2 : ℝ) * x t.1).sum
+    (match (row i).lower with | none => True | some q => (q : ℝ) ≤ lhs) ∧
+    (match (row i).upper with | none => True | some q => lhs ≤ (q : ℝ)))
+
+noncomputable def objective (x : Point) : ℝ :=
+  let value := (constant : ℝ) + (costs.toList.map fun t => (t.2 : ℝ) * x t.1).sum
+  match direction with | .min => value | .max => -value
+end FixedBase
+
+noncomputable def baseModel : (FixedBase.Point → Prop) × (FixedBase.Point → ℝ) :=
+  (FixedBase.feasible, FixedBase.objective)

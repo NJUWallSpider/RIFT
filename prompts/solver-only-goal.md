@@ -1,0 +1,1 @@
+尽快完成原始 MPS 的求解和证明。原始问题只提供 BaseModel 中的普通 Lean 定义，禁止对固定模型及其证明使用任何 RIFT Lean 基础设施。RIFT Lean 仅可用于实际受管求解器的辅助输入、调用及前提接口。使用系统发布的 BaseModel.olean，最新 `solution` 的结论必须为 `SparseGoal baseModel`。通过 `rift proof finish ./olean` 提交，直至独立核验通过。禁止 sorry、admit、自设公理和绕过核验。

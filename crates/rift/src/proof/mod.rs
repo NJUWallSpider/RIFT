@@ -54,6 +54,10 @@ fn elapsed(start: Instant) -> u64 {
 }
 
 fn source(goal: &ProofGoal) -> String {
+    goal_source(goal, crate::design::solver_only_lean())
+}
+
+fn goal_source(goal: &ProofGoal, plain: bool) -> String {
     let prop = match goal.kind {
         GoalKind::LowerBound => {
             let target = goal.target.as_deref().expect("bound target");
@@ -65,11 +69,22 @@ fn source(goal: &ProofGoal) -> String {
             } else {
                 magnitude
             };
-            format!("RIFT.IsLowerBound P ({value} : ℝ)")
+            if plain {
+                format!("∀ x, P.1 x → ({value} : ℝ) ≤ P.2 x")
+            } else {
+                format!("RIFT.IsLowerBound P ({value} : ℝ)")
+            }
         }
+        GoalKind::Infeasible if plain => "∀ x, ¬ P.1 x".into(),
+        GoalKind::Unbounded if plain => "∀ b : ℝ, ∃ x, P.1 x ∧ P.2 x < b".into(),
         GoalKind::Infeasible => "RIFT.IsInfeasible P".into(),
         GoalKind::Unbounded => "RIFT.IsUnboundedBelow P".into(),
     };
+    if plain {
+        return format!(
+            "import Mathlib.Basic.Real.Basic\ndef SparseGoal {{D : Type}} (P : (D → Prop) × (D → ℝ)) : Prop := {prop}\n"
+        );
+    }
     format!("import RIFT\ndef RIFT.Goal {{D : Type}} (P : RIFT.Problem D) : Prop := {prop}\n")
 }
 
@@ -206,7 +221,8 @@ impl Replay {
             .kernel(
                 serde_json::json!({
                     "goal":goal.module,"directory":dir.path(),"modules":modules,
-                    "directInput":crate::design::fixed_base()
+                    "directInput":crate::design::fixed_base(),
+                    "solverOnlyLean":crate::design::solver_only_lean()
                 }),
                 resources,
             )

@@ -4,7 +4,7 @@ use recovery::Recovery;
 use super::{
     auth::Installation,
     codex::{Client, Notification, RpcError},
-    environment::{AGENT_API, Environment, PROFILE},
+    environment::{Environment, PROFILE, agent_api},
 };
 use crate::{
     artifact::{ArtifactKind, ArtifactStore},
@@ -46,7 +46,13 @@ struct Prompts {
 }
 
 fn prompts(no_verify: bool) -> Prompts {
-    if crate::design::fixed_base() {
+    if crate::design::solver_only_lean() {
+        Prompts {
+            instructions: include_str!("../../../../prompts/solver-only.md"),
+            goal: include_str!("../../../../prompts/solver-only-goal.md"),
+            feedback: include_str!("../../../../prompts/solver-only-feedback.md"),
+        }
+    } else if crate::design::fixed_base() {
         Prompts {
             instructions: include_str!("../../../../prompts/fixed.md"),
             goal: include_str!("../../../../prompts/fixed-goal.md"),
@@ -312,6 +318,10 @@ impl Adaptive {
                             let snapshot = self.snapshots.borrow().adaptive_status();
                             let detail = if crate::design::fixed_base() && feedback.kind == rift_core::controller::FeedbackKind::ProofGoal {
                                 match snapshot.proof.goal.as_ref() {
+                                    Some(goal) if crate::design::solver_only_lean() => format!(
+                                        "Import {} and BaseModel. The required conclusion is SparseGoal baseModel. RIFT Lean is allowed only for managed auxiliary solver calls and their premise interface. Submit the supplied BaseModel.olean unmodified with rift proof finish ./olean.",
+                                        goal.module
+                                    ),
                                     Some(goal) => format!(
                                         "Read the current goal at \"$RIFT_API/../lean/RIFTGoal/G{}.lean\". When proof.status is awaiting_proof, import {} and BaseModel and prove theorem solution : RIFT.Goal baseModel.denote. Include the supplied BaseModel.olean unmodified when submitting via rift proof finish ./olean.",
                                         goal.goal_id, goal.module
@@ -588,7 +598,8 @@ impl Adaptive {
                 context_json["binding"] = json!({
                     "source":path(&self.paths.input.join("BaseModel.lean")),
                     "object":path(&self.paths.input.join("BaseModel.olean")),
-                    "method":"direct_translation","automatic":true,"status":"rift status --json",
+                    "method":if crate::design::solver_only_lean() {"plain_lean_translation"} else {"direct_translation"},
+                    "automatic":true,"status":"rift status --json",
                 });
             }
             context_json["finish"] = json!("rift proof finish ./olean");
@@ -616,7 +627,7 @@ pub fn freeze_prompts(root: &Path, no_verify: bool) -> Result<String> {
     }
     // The on-demand reference and templates are part of Adaptive's instructions.
     if !no_verify {
-        for (file, contents) in AGENT_API {
+        for (file, contents) in agent_api() {
             hash.update(file.as_bytes());
             hash.update(contents.as_bytes());
         }

@@ -1,0 +1,52 @@
+import Mathlib.Basic.Real.Basic
+
+/- Direct sparse input with exact rational entries and no modeling library. -/
+namespace FixedBase
+
+inductive Sense where
+  | min | max
+  deriving DecidableEq
+
+structure Column where
+  name : String
+  integer : Bool
+  lower : Option Rat
+  upper : Option Rat
+  deriving Inhabited
+
+structure Row (n : Nat) where
+  name : String
+  lower : Option Rat
+  upper : Option Rat
+  terms : Array (Fin n × Rat)
+  deriving Inhabited
+
+def readName (s : String) : String :=
+  ((s.replace "%3B" ";").replace "%7C" "|").replace "%25" "%"
+
+def coeff (s : String) : Rat :=
+  match s.splitOn "/" with
+  | [a,b] => (a.toInt?.getD 0 : Rat) / (b.toNat?.getD 0 : Rat)
+  | _ => (s.toInt?.getD 0 : Rat)
+
+def readTerms (n : Nat) (s : String) : Array (Fin n × Rat) := Id.run do
+  let mut out := #[]
+  for term in s.splitOn " " do
+    if let [i,k] := term.splitOn "," then
+      let j := i.toNat?.getD n
+      if h : j < n then
+        out := out.push (⟨j,h⟩, coeff k)
+  return out
+
+def bound (text : String) : Option Rat :=
+  if text.isEmpty then none else some (coeff text)
+
+def readCol (s : String) : Column :=
+  match s.splitOn "|" with
+  | [name,kind,lb,ub] => ⟨readName name, kind == "int", bound lb, bound ub⟩
+  | _ => panic! "invalid column"
+
+def readRow (n : Nat) (s : String) : Row n :=
+  match s.splitOn "|" with
+  | [name,lb,ub,terms] => ⟨readName name, bound lb, bound ub, readTerms n terms⟩
+  | _ => panic! "invalid row"

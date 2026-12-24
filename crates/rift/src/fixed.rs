@@ -72,6 +72,17 @@ struct Translation {
     nnz: usize,
 }
 fn generate(stream: impl BufRead) -> Result<Translation> {
+    translate(stream, crate::design::solver_only_lean())
+}
+fn translate(stream: impl BufRead, plain: bool) -> Result<Translation> {
+    let (prefix, suffix) = if plain {
+        (
+            include_str!("fixed/PlainBase.lean.in"),
+            include_str!("fixed/PlainModel.lean.in"),
+        )
+    } else {
+        (PREFIX, SUFFIX)
+    };
     let mut lines = stream.lines();
     let mut line = || -> Result<String> { Ok(lines.next().context("truncated original model")??) };
     let (tag, version, sense, offset, n, m): (String, u8, String, String, usize, usize) =
@@ -81,7 +92,7 @@ fn generate(stream: impl BufRead) -> Result<Translation> {
         "expected sparse MPS records"
     );
     let mut out = format!(
-        "{PREFIX}\ndef n := {n}\ndef m := {m}\ndef direction : Sense := .{sense}\ndef offset := {}\n",
+        "{prefix}\ndef n := {n}\ndef m := {m}\ndef direction : Sense := .{sense}\ndef offset := {}\n",
         serde_json::to_string(&offset)?
     );
     let mut data = String::new();
@@ -129,7 +140,7 @@ fn generate(stream: impl BufRead) -> Result<Translation> {
     ensure!(lines.next().is_none(), "unexpected trailing records");
     writeln!(out, "def nnz := {nnz}")?;
     literal(&mut out, "rowData", &data)?;
-    out.push_str(SUFFIX);
+    out.push_str(suffix);
     Ok(Translation {
         source: out,
         columns: n,
@@ -246,6 +257,26 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn plain_input_has_identical_records_without_rift() -> Result<()> {
+        let plain = translate(EXAMPLE.as_bytes(), true)?;
+        let normal = translate(EXAMPLE.as_bytes(), false)?;
+        assert!(!plain.source.contains("RIFT"));
+        for field in [
+            "def n ",
+            "def m ",
+            "def colData ",
+            "def costData ",
+            "def rowData ",
+            "def nnz ",
+            "def direction ",
+            "def offset ",
+        ] {
+            let value = |s: &str| s.lines().find(|l| l.starts_with(field)).unwrap().to_owned();
+            assert_eq!(value(&plain.source), value(&normal.source));
+        }
+        Ok(())
+    }
+    #[test]
     fn supplied_object_is_pinned() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let file = tmp.path().join("BaseModel.olean");
@@ -260,6 +291,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RIFT_FIXED_TEST_MODEL, RIFT_FIXED_TEST_OUTPUT, LEAN_PATH and lean"]
     async fn emit_fixed_model() -> Result<()> {
+        crate::design::init()?;
         let input = std::env::var("RIFT_FIXED_TEST_MODEL")?;
         let dst = std::env::var("RIFT_FIXED_TEST_OUTPUT")?;
         let id = rift_core::SessionId(uuid::Uuid::new_v4());

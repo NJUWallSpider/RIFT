@@ -1321,3 +1321,46 @@ fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
             .contains("session solver records")
     );
 }
+
+#[test]
+#[ignore = "requires Lean, Mathlib, pinned Python solvers and the host sandbox"]
+fn real_lean_solver_only_uses_managed_exports_with_plain_base() {
+    let f = Fixture::with_lean();
+    fs::write(
+        &f.model,
+        "NAME test FREE\nROWS\n N cost\n G cap\nCOLUMNS\n X cap 1\nRHS\n b cap 1\nENDATA\n",
+    )
+    .unwrap();
+    let cmd = f
+        .solve("limit", 180., true, "json")
+        .env(
+            "RIFT_LEAN_PREFIX",
+            std::env::var_os("RIFT_LEAN_PREFIX").unwrap(),
+        )
+        .env(
+            "RIFT_TEST_SOLVER_PYTHON",
+            std::env::var_os("RIFT_PYTHON").unwrap(),
+        )
+        .args(["--relative-gap", "0", "--agent-backends", "open"])
+        .args(["--baseline-threads", "2", "--adaptive-threads", "6"])
+        .env("RIFT_TEST_CODEX_SCENARIO", "solver_plain")
+        .env("RIFT_EXPERIMENT_DESIGN", "solver-only-lean")
+        .output()
+        .unwrap();
+    if !cmd.status.success() {
+        eprintln!("{}", String::from_utf8_lossy(&cmd.stderr));
+    }
+    let root = f.root();
+    for log in ["adaptive/stderr.log", "tools/export.log"] {
+        eprintln!("{}", fs::read_to_string(root.join(log)).unwrap_or_default());
+    }
+    let result = checked(cmd, 0);
+    assert!(!root.join("tools/bind.py").exists());
+    assert!(root.join("tools/solver_export.py").exists());
+    assert_eq!(result.status, TerminationReason::Optimal);
+    assert_eq!(result.proof.status, rift_core::proof::ProofStatus::Verified);
+    assert_eq!(
+        result.proof.replay.as_ref().unwrap().solver_premise_count,
+        2
+    );
+}
