@@ -1,5 +1,5 @@
-def cols : Array ColumnSpec := (colData.splitOn ";").toArray.map readCol
-def rows : Array (NamedConstraint (Fin n)) := (rowData.splitOn ";").toArray.map (readRow n)
+def cols : Array ColumnSpec := if n == 0 then #[] else (colData.splitOn ";").toArray.map readCol
+def rows : Array (NamedConstraint (Fin n)) := if m == 0 then #[] else (rowData.splitOn ";").toArray.map (readRow n)
 def obj : Objective (Fin n) := ⟨direction, ⟨coeff offset, readTerms n costData⟩⟩
 def col (i : Fin n) : ColumnSpec := cols[i.val]?.getD badCol
 def row (j : Fin m) : NamedConstraint (Fin n) := rows[j.val]?.getD (badRow n)

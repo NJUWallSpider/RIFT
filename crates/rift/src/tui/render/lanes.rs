@@ -401,13 +401,18 @@ pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         return;
     }
     let title = Span::styled(
-        cx.t("Model binding", "模型绑定"),
+        if crate::design::fixed_base() {
+            cx.t("MPS translation", "MPS 直译")
+        } else {
+            cx.t("Model binding", "模型绑定")
+        },
         Style::new().fg(p.binding).add_modifier(Modifier::BOLD),
     );
     let mut lines = Vec::new();
     if let Some(check) = &cx.state.binding {
         let (status, color) = match check.status {
             BindingStatus::Checking => (cx.t("checking", "核对中"), p.binding),
+            BindingStatus::Translated => (cx.t("translated", "已直译"), p.ok),
             BindingStatus::Passed => (cx.t("matched", "一致"), p.ok),
             BindingStatus::Failed => (cx.t("failed", "未通过"), p.warning),
             BindingStatus::Interrupted => (cx.t("interrupted", "已中断"), p.muted),
@@ -425,7 +430,14 @@ pub fn binding(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     } else {
         lines.push(Line::from(vec![
             title,
-            Span::styled(cx.t("  No submission", "  尚未提交"), cx.muted()),
+            Span::styled(
+                if crate::design::fixed_base() {
+                    cx.t("  Preparing", "  准备中")
+                } else {
+                    cx.t("  No submission", "  尚未提交")
+                },
+                cx.muted(),
+            ),
         ]));
     }
     let proof = &cx.state.proof;

@@ -42,7 +42,8 @@ ROWS
  L cap
  E cancel
 COLUMNS
- X cost 9007199254740993 cap 0.1
+ X cost 9007199254740992 cap 0.1
+ X cost 1
  X cap 0.2 cancel 1.2
  X cancel -1.2
  Y cap 1E-24
@@ -79,6 +80,32 @@ ENDATA
             json!(["r", "cancel", "E", "0", []]),
         ]
     );
+    let stream = SolutionChecker::new(file.path())
+        .unwrap()
+        .sparse_model(|| false)
+        .unwrap();
+    let sparse: Vec<serde_json::Value> = BufReader::new(stream)
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    assert_eq!(sparse[0], json!(["rift-sparse", 1, "max", "1/8", 2, 2]));
+    assert_eq!(sparse[1..3], records[1..3]);
+    assert_eq!(sparse[3], json!(["o", [[0, "9007199254740992"], [0, "1"]]]));
+    assert_eq!(
+        sparse[4],
+        json!([
+            "r",
+            "cap",
+            "7/10",
+            "4/5",
+            [[0, "1/10"], [0, "1/5"], [1, "1/1000000000000000000000000"]]
+        ])
+    );
+    assert_eq!(
+        sparse[5],
+        json!(["r", "cancel", "0", "0", [[0, "6/5"], [0, "-6/5"]]])
+    );
+    assert_eq!(sparse.len(), 6);
 }
 
 #[test]

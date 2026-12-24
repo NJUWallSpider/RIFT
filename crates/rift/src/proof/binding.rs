@@ -1,4 +1,4 @@
-//! Compare the same kernel declaration closure on both sides of the MPS check.
+//! Identify the proof input by its bound declarations or its supplied object.
 use super::*;
 use rift_core::{ModelId, SessionId, event::ModelBinding};
 use serde::Deserialize;
@@ -30,6 +30,16 @@ pub(super) async fn model_hash(root: &Path, line: &str, modules: &[String]) -> R
         modules.contains(&base_module),
         "unexpected baseModel module {base_module}"
     );
+    if crate::design::fixed_base() {
+        // The proof must import the literal host module. No comparison to
+        // the MPS and no model export are involved.
+        ensure!(
+            base_module == "BaseModel",
+            "expected the fixed BaseModel module"
+        );
+        let root = root.to_owned();
+        return tokio::task::spawn_blocking(move || crate::fixed::object_id(&root)).await?;
+    }
     let path = root.join(".base-model");
     tokio::task::spawn_blocking(move || {
         ensure!(

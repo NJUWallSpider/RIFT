@@ -106,15 +106,17 @@ void metadata(const Model& model)
 
 // The versioned binding projection never passes through binary64. A column
 // ordinal refers to the order in this stream, not to the spelling of a SOL alias.
-void exactModel(const Model& model)
+void exactModel(const Model& model, bool sparse)
 {
-    size_t count = 0;
-    for (const Constraint* constraint : model.orderedConss)
-    {
-        const auto& row = static_cast<const LinearConstraint&>(*constraint);
-        count += row.hasLower() && row.hasUpper() && row.lhs != row.rhs ? 2 : 1;
-    }
-    std::cout << "[\"rift-linear\",1,\""
+    size_t count = model.numConss();
+    if (!sparse)
+        for (const Constraint* constraint : model.orderedConss)
+        {
+            const auto& row = static_cast<const LinearConstraint&>(*constraint);
+            if (row.hasLower() && row.hasUpper() && row.lhs != row.rhs)
+                ++count;
+        }
+    std::cout << (sparse ? "[\"rift-sparse\",1,\"" : "[\"rift-linear\",1,\"")
               << (model.objSense == Model::MINIMIZE ? "min" : "max") << "\",";
     string(model.objOffset.toString());
     std::cout << ',' << model.numVars() << ',' << count << "]\n";
@@ -136,25 +138,30 @@ void exactModel(const Model& model)
     }
     std::cout << "[\"o\",[";
     bool comma = false;
-    for (const Var* v : model.orderedVars)
-        if (!v->objCoef.isZero())
-        {
-            if (comma)
-                std::cout << ',';
-            std::cout << '[' << v->index << ',';
-            string(v->objCoef.toString());
-            std::cout << ']';
-            comma = true;
-        }
+    auto emitCost = [&](unsigned int index, const Rational& coefficient) {
+        if (comma)
+            std::cout << ',';
+        std::cout << '[' << index << ',';
+        string(coefficient.toString());
+        std::cout << ']';
+        comma = true;
+    };
+    if (sparse)
+    {
+        for (const auto& entry : model.objectiveEntries)
+            emitCost(entry.first, entry.second);
+    }
+    else
+    {
+        for (const Var* v : model.orderedVars)
+            if (!v->objCoef.isZero())
+                emitCost(v->index, v->objCoef);
+    }
     std::cout << "]]\n";
     for (const Constraint* constraint : model.orderedConss)
     {
         const auto& row = static_cast<const LinearConstraint&>(*constraint);
-        auto emit = [&](const char* suffix, char op, const Rational& rhs) {
-            std::cout << "[\"r\",";
-            string(model.originalName(row.name) + suffix);
-            std::cout << ",\"" << op << "\",";
-            string(rhs.toString());
+        auto terms = [&]() {
             std::cout << ",[";
             bool comma = false;
             for (size_t i = 0; i < row.coefs.size(); ++i)
@@ -168,6 +175,31 @@ void exactModel(const Model& model)
                     comma = true;
                 }
             std::cout << "]]\n";
+        };
+        if (sparse)
+        {
+            // A ranged constraint retains both bounds on the same row.
+            std::cout << "[\"r\",";
+            string(model.originalName(row.name));
+            std::cout << ',';
+            if (row.hasLower())
+                string(row.lhs.toString());
+            else
+                std::cout << "null";
+            std::cout << ',';
+            if (row.hasUpper())
+                string(row.rhs.toString());
+            else
+                std::cout << "null";
+            terms();
+            continue;
+        }
+        auto emit = [&](const char* suffix, char op, const Rational& rhs) {
+            std::cout << "[\"r\",";
+            string(model.originalName(row.name) + suffix);
+            std::cout << ",\"" << op << "\",";
+            string(rhs.toString());
+            terms();
         };
         if (row.hasLower() && row.hasUpper() && row.lhs == row.rhs)
             emit("", 'E', row.lhs);
@@ -278,6 +310,7 @@ int main(int argc, char** argv)
     }
 
     const bool inspect = argc == 3 && !std::strcmp(argv[1], "--metadata");
+    const bool sparse = argc == 3 && !std::strcmp(argv[1], "--sparse");
     const bool exact = argc == 3 && !std::strcmp(argv[1], "--exact");
     const bool exportModel = argc == 3 && !std::strcmp(argv[1], "--model");
     if (!(argc == 3 || argc == 5))
@@ -290,12 +323,12 @@ int main(int argc, char** argv)
     {
         Model model;
         MpsInput parser;
-        if (!parser.readMps(argv[inspect || exportModel || exact ? 2 : 1], &model))
+        if (!parser.readMps(argv[inspect || exportModel || exact || sparse ? 2 : 1], &model, sparse))
             return 3;
         if (inspect)
             metadata(model);
-        else if (exact)
-            exactModel(model);
+        else if (exact || sparse)
+            exactModel(model, sparse);
         else if (exportModel)
             solverModel(model);
         else

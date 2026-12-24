@@ -602,11 +602,14 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
     if let Some(binding) = &snapshot.binding {
         let status = match binding.status {
             BindingStatus::Checking => pick("in progress", "核对中"),
+            BindingStatus::Translated => pick("translated", "已直译"),
             BindingStatus::Passed => pick("matched", "一致"),
             BindingStatus::Failed => pick("failed", "未通过"),
             BindingStatus::Interrupted => pick("interrupted", "已中断"),
         };
-        if zh {
+        if binding.status == BindingStatus::Translated {
+            text.push_str(pick(" MPS translated to Lean.", "原始 MPS 已直译为 Lean。"));
+        } else if zh {
             text.push_str(&format!("模型绑定 #{} {status}。", binding.revision));
         } else {
             text.push_str(&format!(" Model binding #{} {status}.", binding.revision));
@@ -629,6 +632,17 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
             pick(
                 " Lean proof accepted with session solver premises.",
                 "证明已通过验收，依赖本次会话的求解器结论。",
+            )
+        }
+        ProofStatus::Verified
+            if snapshot
+                .binding
+                .as_ref()
+                .is_some_and(|b| b.status == BindingStatus::Translated) =>
+        {
+            pick(
+                " Lean verified the goal on the translated model.",
+                "直译模型上的证明已通过 Lean 验收。",
             )
         }
         ProofStatus::Verified => pick(

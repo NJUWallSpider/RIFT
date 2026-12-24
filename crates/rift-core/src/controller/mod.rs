@@ -293,7 +293,7 @@ impl Controller {
                 {
                     if matches!(
                         binding.status,
-                        BindingStatus::Passed | BindingStatus::Failed
+                        BindingStatus::Passed | BindingStatus::Failed | BindingStatus::Translated
                     ) {
                         self.progress(crate::state::ResumeReason::BindingFinished);
                     }

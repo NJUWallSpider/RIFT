@@ -388,7 +388,7 @@ void MpsInput::readRows()
 }
 
 /* Process COLUMNS section. */
-void MpsInput::readCols()
+void MpsInput::readCols(bool keepEntries)
 {
    Var* var = NULL;
    while (readLine())
@@ -407,8 +407,9 @@ void MpsInput::readCols()
             section = MPS_ENDATA;
          else
             break;
-         for (Constraint* cons : model->orderedConss)
-            static_cast<LinearConstraint*>(cons)->combineCoefficients();
+         if (!keepEntries)
+            for (Constraint* cons : model->orderedConss)
+               static_cast<LinearConstraint*>(cons)->combineCoefficients();
          return;
       }
       if (f1 == NULL || (f2 != NULL && f3 == NULL) || (f4 != NULL && f5 == NULL))
@@ -430,9 +431,22 @@ void MpsInput::readCols()
          Rational coefficient;
          coefficient.fromString(value);
          if (model->objName == row)
-            var->objCoef += coefficient;
+         {
+            if (!keepEntries)
+               var->objCoef += coefficient;
+            else if (!coefficient.isZero())
+               model->objectiveEntries.emplace_back(var->index, coefficient);
+         }
          else if (auto* cons = static_cast<LinearConstraint*>(model->getCons(row)))
-            cons->push(var, coefficient);
+         {
+            if (!keepEntries)
+               cons->push(var, coefficient);
+            else if (!coefficient.isZero())
+            {
+               cons->vars.push_back(var);
+               cons->coefs.push_back(coefficient);
+            }
+         }
          else if (!freeRows.count(row))
             throw std::invalid_argument(std::string("unknown row: ") + row);
       };
@@ -783,7 +797,7 @@ void MpsInput::readIndicators()
  *  If this happens it may complain and read nothing or read "something".
  */
 
-bool MpsInput::readMps(const char* filename, Model* destination)
+bool MpsInput::readMps(const char* filename, Model* destination, bool keepEntries)
 {
    gzfp = gzopen(filename, "rb");
    if (gzfp == NULL)
@@ -826,7 +840,7 @@ bool MpsInput::readMps(const char* filename, Model* destination)
          throw std::invalid_argument("OBJNAME must identify an N row");
       if (section != MPS_COLUMNS)
          throw SyntaxError(buf, lineno);
-      readCols();
+      readCols(keepEntries);
       if (section == MPS_RHS)
          readRhs();
       if (section == MPS_RANGES)

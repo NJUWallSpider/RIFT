@@ -134,7 +134,18 @@ impl Controller {
                     && b.base_model_hash == outcome.base_model_hash
             })
         {
-            outcome.error = Some("binding_mismatch: the submitted baseModel, module or dependencies differ from the passed binding. Rebuild the matching modules or bind the updated model and resubmit.".into());
+            outcome.error = Some(
+                if self
+                    .snapshot
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.status == crate::event::BindingStatus::Translated)
+                {
+                    "binding_mismatch: submit the supplied BaseModel.olean unmodified.".into()
+                } else {
+                    "binding_mismatch: the submitted baseModel, module or dependencies differ from the passed binding. Rebuild the matching modules or bind the updated model and resubmit.".into()
+                },
+            );
         }
         if outcome.error.is_none()
             && (outcome.solver_dependencies.len() != outcome.solver_premise_count
@@ -183,15 +194,21 @@ impl Controller {
         state.adaptive.status = crate::state::LaneStatus::Completed;
         termination.trust = Some(TrustLevel::LeanReplayed);
         let count = state.proof.replay.as_ref().unwrap().solver_premise_count;
-        let revision = state.binding.as_ref().expect("verified binding").revision;
+        let input = state.binding.as_ref().expect("verified input");
+        let revision = input.revision;
+        let origin = if input.status == crate::event::BindingStatus::Translated {
+            "directly translated"
+        } else {
+            "bound"
+        };
         termination.detail = Some(if count == 0 {
             format!(
-                "independent Lean Replay of {} on bound baseModel revision {revision}",
+                "independent Lean Replay of {} on {origin} baseModel revision {revision}",
                 goal.module
             )
         } else {
             format!(
-                "Lean Replay of {} on bound baseModel revision {revision} with {count} premises verified against session solver records",
+                "Lean Replay of {} on {origin} baseModel revision {revision} with {count} premises verified against session solver records",
                 goal.module
             )
         });

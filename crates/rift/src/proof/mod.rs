@@ -93,7 +93,7 @@ impl Replay {
         })
     }
 
-    fn lean(&self) -> Command {
+    pub(crate) fn lean(&self) -> Command {
         let mut cmd = Command::new(self.prefix.join("bin/lean"));
         cmd.current_dir(self.root.join("lean"))
             .env_clear()
@@ -205,7 +205,8 @@ impl Replay {
         let line = self
             .kernel(
                 serde_json::json!({
-                    "goal":goal.module,"directory":dir.path(),"modules":modules
+                    "goal":goal.module,"directory":dir.path(),"modules":modules,
+                    "directInput":crate::design::fixed_base()
                 }),
                 resources,
             )

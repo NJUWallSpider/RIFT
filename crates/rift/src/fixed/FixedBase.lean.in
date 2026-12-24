@@ -1,9 +1,12 @@
 import RIFT
 open RIFT
 
-/- The source contains the original sparse records in file order. Rebuilding
-   and re-expanding this definition must pass RIFT's exact MPS comparison. -/
+/- Direct sparse MPS translation. Each record stores one original row
+   with both bounds and every nonzero matrix entry. -/
 namespace FixedBase
+
+def readName (s : String) : String :=
+  ((s.replace "%3B" ";").replace "%7C" "|").replace "%25" "%"
 
 def coeff (s : String) : Rat :=
   match s.splitOn "/" with
@@ -25,15 +28,15 @@ def readCol (s : String) : ColumnSpec :=
   | [name,kind,lb,ub] =>
     let lo : LowerBound := if lb.isEmpty then .negInf else .finite (coeff lb)
     let hi : UpperBound := if ub.isEmpty then .posInf else .finite (coeff ub)
-    ⟨name, if kind == "int" then .integer lo hi else .real lo hi⟩
+    ⟨readName name, if kind == "int" then .integer lo hi else .real lo hi⟩
   | _ => badCol
 
 def badRow (n : Nat) : NamedConstraint (Fin n) := ⟨"", .linear 0 .negInf .posInf⟩
 def readRow (n : Nat) (s : String) : NamedConstraint (Fin n) :=
   match s.splitOn "|" with
-  | [name,rel,rhs,terms] =>
+  | [name,lb,ub,terms] =>
     let a : Affine (Fin n) := ⟨0,readTerms n terms⟩
-    let b := coeff rhs
-    ⟨name, .linear a (if rel == "L" then .negInf else .finite b)
-                     (if rel == "G" then .posInf else .finite b)⟩
+    let lo : LowerBound := if lb.isEmpty then .negInf else .finite (coeff lb)
+    let hi : UpperBound := if ub.isEmpty then .posInf else .finite (coeff ub)
+    ⟨readName name, .linear a lo hi⟩
   | _ => badRow n

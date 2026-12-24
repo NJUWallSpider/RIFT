@@ -11,6 +11,7 @@
 #include "gmputils.h"
 #include <string>
 #include <vector>
+#include <utility>
 #include <iosfwd>
 #include <map>
 
@@ -467,6 +468,8 @@ public:
    Rational objOffset; //< objective offset
    bool hasObjectiveValue; //< do we have the objective value of the solution as reported by the solver?
    Rational objectiveValue; //< objective value of the solution as reported by the solver
+   // Only the direct translator needs individual objective entries.
+   std::vector<std::pair<unsigned int, Rational>> objectiveEntries;
    std::vector<Var*> orderedVars;
    std::vector<Constraint*> orderedConss;
    // \}

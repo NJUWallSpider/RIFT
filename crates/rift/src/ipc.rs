@@ -277,7 +277,7 @@ async fn handle(
                 .await?;
             ensure!(
                 !crate::design::fixed_base(),
-                "the fixed base is host-bound and cannot be replaced"
+                "the directly translated input cannot be replaced"
             );
             let permit = bindings
                 .sender

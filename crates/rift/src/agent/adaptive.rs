@@ -50,7 +50,7 @@ fn prompts(no_verify: bool) -> Prompts {
         Prompts {
             instructions: include_str!("../../../../prompts/fixed.md"),
             goal: include_str!("../../../../prompts/fixed-goal.md"),
-            feedback: FEEDBACK,
+            feedback: include_str!("../../../../prompts/fixed-feedback.md"),
         }
     } else if crate::design::orchestration() {
         Prompts {
@@ -310,12 +310,23 @@ impl Adaptive {
                         let feedback = feedback_view.borrow_and_update().clone();
                         if let Some(feedback) = feedback {
                             let snapshot = self.snapshots.borrow().adaptive_status();
+                            let detail = if crate::design::fixed_base() && feedback.kind == rift_core::controller::FeedbackKind::ProofGoal {
+                                match snapshot.proof.goal.as_ref() {
+                                    Some(goal) => format!(
+                                        "Read the current goal at \"$RIFT_API/../lean/RIFTGoal/G{}.lean\". When proof.status is awaiting_proof, import {} and BaseModel and prove theorem solution : RIFT.Goal baseModel.denote. Include the supplied BaseModel.olean unmodified when submitting via rift proof finish ./olean.",
+                                        goal.goal_id, goal.module
+                                    ),
+                                    None => "Check rift status --json for the current proof goal.".to_string(),
+                                }
+                            } else {
+                                feedback.detail
+                            };
                             let prompt = render_json(
                                 prompts.feedback,
                                 "{{feedback_json}}",
                                 &json!({
                                     "kind": feedback.kind,
-                                    "detail": feedback.detail,
+                                    "detail": detail,
                                     "claim_ids": feedback.related_claims,
                                     "revoked_claim_ids": feedback.revoked_claims,
                                     "current_primal": feedback.current_primal,
@@ -379,6 +390,19 @@ impl Adaptive {
         artifacts: &ArtifactStore,
         replay: Option<&crate::proof::Replay>,
     ) -> Result<()> {
+        if crate::design::fixed_base() {
+            let lean = replay.context("direct translation requires Lean")?.lean();
+            let binding = crate::fixed::prepare(
+                &self.paths,
+                lean,
+                &self.stop,
+                &self.resources,
+                self.config.budget.time_limit,
+            )
+            .await?;
+            self.sink.event(Event::BindingUpdated { binding }).await?;
+            return Ok(());
+        }
         let session_id = self.snapshots.borrow().session_id;
         let model_id = self.snapshots.borrow().model_id;
         let prepare = || {
@@ -388,24 +412,7 @@ impl Adaptive {
         // Warm only trusted inputs while the agent starts. No workspace file
         // is read until the controller supplies a model-source snapshot.
         let mut ready = Some(prepare().await);
-        loop {
-            let mut binding = if crate::design::fixed_base() {
-                if let Some(Err(e)) = ready.as_ref() {
-                    bail!("cannot prepare fixed base: {e:#}");
-                }
-                let binding = crate::fixed::prepare(&self.paths, artifacts).await?;
-                self.sink
-                    .event(Event::BindingUpdated {
-                        binding: binding.clone(),
-                    })
-                    .await?;
-                binding
-            } else {
-                let Some(binding) = bindings.recv().await else {
-                    break;
-                };
-                binding
-            };
+        while let Some(mut binding) = bindings.recv().await {
             let archive = artifacts.path(ArtifactKind::ModelSource, binding.snapshot);
             let worker = match ready.take() {
                 Some(worker) => worker,
@@ -441,7 +448,6 @@ impl Adaptive {
                 .event(Event::BindingUpdated { binding })
                 .await
                 .is_err()
-                || crate::design::fixed_base()
             {
                 break;
             }
@@ -581,7 +587,8 @@ impl Adaptive {
             if crate::design::fixed_base() {
                 context_json["binding"] = json!({
                     "source":path(&self.paths.input.join("BaseModel.lean")),
-                    "automatic":true,"status":"rift status --json",
+                    "object":path(&self.paths.input.join("BaseModel.olean")),
+                    "method":"direct_translation","automatic":true,"status":"rift status --json",
                 });
             }
             context_json["finish"] = json!("rift proof finish ./olean");

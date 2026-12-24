@@ -52,7 +52,8 @@ pub struct ModelBinding {
     pub module: String,
     pub declaration: String,
     pub snapshot: ArtifactId,
-    /// Host-compiled baseModel and its transitive declarations, scoped to the module.
+    /// Identity of the bound declaration closure, or of the host-supplied
+    /// BaseModel.olean for a direct MPS translation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_model_hash: Option<ArtifactId>,
     pub status: BindingStatus,
@@ -71,6 +72,12 @@ impl ModelBinding {
             BindingStatus::Failed | BindingStatus::Interrupted => {
                 Err("binding_required: check binding.detail, correct the model and bind again")
             }
+            BindingStatus::Translated
+                if b.module == "BaseModel" && b.revision == 1 && b.base_model_hash.is_some() =>
+            {
+                Ok(b)
+            }
+            BindingStatus::Translated => Err("invalid fixed input module"),
             BindingStatus::Passed if b.base_model_hash.is_some() => Ok(b),
             BindingStatus::Passed => Err("binding_required: missing model identity, bind again"),
         }
@@ -80,6 +87,8 @@ impl ModelBinding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingStatus {
+    /// Host translated the input directly. No equivalence check took place.
+    Translated,
     Checking,
     Passed,
     Failed,

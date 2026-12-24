@@ -14,6 +14,7 @@ structure Request where
   directory : String
   modules : Array String
   binding : Option String := none
+  directInput : Option Bool := none
   model : Option RIFT.Solver.Term := none
   cachedRoots : Option (Array (Array String)) := none
   deriving FromJson
@@ -382,7 +383,9 @@ unsafe def verify (req : Request) (cache : IO.Ref Trusted) (regions : Regions) :
   let result ← try
     let facts ← if proofMode then validate checked else pure #[]
     let native ← audit checked (if proofMode then [`solution, `baseModel] else [`baseModel])
-    saveClosure trusted.env.toKernelEnv checked #[`baseModel] (root / ".base-model")
+    -- Direct inputs use the host object itself as the proof's reference.
+    unless proofMode && req.directInput.getD false do
+      saveClosure trusted.env.toKernelEnv checked #[`baseModel] (root / ".base-model")
     let (groups, summaries) ← identities trusted.env.toKernelEnv checked root (facts.map Prod.snd)
     pure [("model_groups", toJson groups), ("model_summaries", toJson summaries),
       ("native_axioms", toJson native), ("solution_module", toJson owner.toString),

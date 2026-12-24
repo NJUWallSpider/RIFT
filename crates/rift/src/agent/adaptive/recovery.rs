@@ -168,6 +168,9 @@ pub(super) fn prompt(reason: ResumeReason, no_verify: bool) -> Value {
     let update = match reason {
         ResumeReason::FirstBlock => "请重新评估阻碍，尝试其他数学方法、建模方式或求解路线。",
         ResumeReason::BoundsImproved => "Baseline 已改善原问题的界或可行解。",
+        ResumeReason::BindingFinished if crate::design::fixed_base() => {
+            "固定原模型已直译完成，可直接导入 BaseModel。"
+        }
         ResumeReason::BindingFinished => "模型绑定已有结果。",
         ResumeReason::ProofGoal => "已有新的证明目标。",
         ResumeReason::ProofRejected => "证明验收已返回错误，请检查并修复。",

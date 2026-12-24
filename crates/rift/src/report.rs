@@ -203,7 +203,12 @@ pub async fn status(json: bool) -> Result<()> {
         }
         if let Some(binding) = status.binding {
             println!(
-                "binding #{} {:?} | {} | {} | {}",
+                "{} #{} {:?} | {} | {} | {}",
+                if binding.status == rift_core::event::BindingStatus::Translated {
+                    "input"
+                } else {
+                    "binding"
+                },
                 binding.revision,
                 binding.status,
                 binding.module,

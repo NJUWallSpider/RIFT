@@ -43,6 +43,20 @@ impl SolutionChecker {
         )
     }
 
+    /// Stream each constraint and its nonzero entries once, without combining
+    /// repeated entries or splitting ranged rows. Used by direct Lean translation.
+    pub fn sparse_model(
+        &self,
+        interrupted: impl FnMut() -> bool,
+    ) -> Result<File, VerificationError> {
+        process::invoke(
+            Command::new(&self.executable)
+                .arg("--sparse")
+                .arg(&self.model),
+            interrupted,
+        )
+    }
+
     pub fn inspect(
         &self,
         interrupted: impl FnMut() -> bool,

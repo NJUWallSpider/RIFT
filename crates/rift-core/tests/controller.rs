@@ -1069,6 +1069,34 @@ fn adaptive_submission_requires_the_latest_passed_base_model() {
 }
 
 #[test]
+fn direct_input_accepts_only_a_proof_using_the_supplied_lean_object() {
+    let mut run = Run::min();
+    let input = ModelBinding {
+        base_model_hash: Some(ArtifactId::of(b"host BaseModel.olean")),
+        ..binding(1, BindingStatus::Translated)
+    };
+    run.event(Event::BindingUpdated { binding: input });
+    run.claim(Lane::Adaptive, Claim::Infeasible);
+    assert!(!run.controller.can_commit());
+    let mut event = run.submission();
+    let Event::ReplayCompleted { outcome, .. } = &mut event else {
+        unreachable!()
+    };
+    outcome.base_model_hash = Some(ArtifactId::of(b"substitute"));
+    run.event(event);
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Rejected
+    );
+    assert!(!run.controller.can_commit());
+    run.finish(TerminationReason::Infeasible);
+    assert_eq!(
+        run.controller.snapshot().proof.status,
+        ProofStatus::Verified
+    );
+}
+
+#[test]
 fn replay_must_return_the_bound_identity_and_revision() {
     let mut run = Run::min();
     run.claim(Lane::Adaptive, Claim::Unbounded);

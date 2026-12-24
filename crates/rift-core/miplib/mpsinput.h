@@ -53,7 +53,7 @@ public:
     * @param _model model to fill with the data read from file
     * @return true if the read was successful, false otherwise
     */
-   bool readMps(const char* _filename, Model* _model);
+   bool readMps(const char* _filename, Model* _model, bool keepEntries = false);
 protected:
    /**
     * Section of the MPS format we are into
@@ -101,7 +101,7 @@ protected:
    void readObjsen();
    void readObjname();
    void readRows();
-   void readCols();
+   void readCols(bool keepEntries);
    void readRhs();
    void readRanges();
    void readBounds();
