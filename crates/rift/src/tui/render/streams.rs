@@ -13,7 +13,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-/// Draws bottom-anchored lines with the app's scroll offset (rows up from the end).
+/// While following, pin to the newest row. While reading, keep the first visible row.
 fn scrolled(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lines: Vec<Line<'_>>, wrap: bool) {
     if area.height == 0 {
         return;
@@ -24,11 +24,15 @@ fn scrolled(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lines: Vec<Line<'_>
         lines
     };
     let height = area.height as usize;
-    let offset = if cx.app.follow { 0 } else { cx.app.scroll };
-    let end = lines
-        .len()
-        .saturating_sub(offset.min(lines.len().saturating_sub(height)));
-    let start = end.saturating_sub(height);
+    let last = lines.len().saturating_sub(height);
+    cx.app.scroll_end.set(last);
+    cx.app.page_size.set(height.saturating_sub(1).max(1));
+    let start = if cx.app.follow {
+        last
+    } else {
+        cx.app.scroll.min(last)
+    };
+    let end = (start + height).min(lines.len());
     let visible: Vec<Line> = lines.into_iter().skip(start).take(end - start).collect();
     frame.render_widget(Paragraph::new(visible), area);
     if !cx.app.follow && area.width > 12 {
@@ -39,7 +43,7 @@ fn scrolled(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lines: Vec<Line<'_>
         .right_aligned();
         frame.render_widget(
             Paragraph::new(tag),
-            Rect::new(area.x, area.bottom() - 1, area.width, 1),
+            Rect::new(area.x, area.y.saturating_sub(1), area.width, 1),
         );
     }
 }
@@ -168,11 +172,10 @@ fn headline(entry: &Entry) -> bool {
     match entry.mark {
         Mark::Accepted => entry.who == Who::Adaptive || entry.value.is_some(),
         Mark::Claim => entry.who == Who::Adaptive,
-        Mark::Rejected | Mark::Revoked | Mark::Feedback | Mark::Stop | Mark::Done | Mark::Exit => {
-            true
-        }
+        Mark::Rejected | Mark::Revoked | Mark::Feedback | Mark::Stop | Mark::Done => true,
         Mark::Start => entry.who != Who::Controller && entry.severity != Severity::Quiet,
-        Mark::Status => matches!(entry.who, Who::Adaptive | Who::Binding),
+        Mark::Status => matches!(entry.who, Who::Adaptive | Who::Binding | Who::Controller),
+        Mark::Exit => entry.severity == Severity::Warn || entry.severity == Severity::Bad,
         Mark::Report => false,
     }
 }
@@ -280,6 +283,23 @@ fn reports(cx: &Ctx<'_>) -> Vec<(u64, String)> {
         .filter(|e| e.mark == Mark::Report)
         .map(|e| (e.ms, e.text.clone()))
         .collect()
+}
+
+pub(super) fn details(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    cx: &Ctx<'_>,
+    title: &str,
+    lines: Vec<Line<'_>>,
+) {
+    super::section(frame, area, cx, title, Line::default());
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(1),
+    );
+    scrolled(frame, body, cx, lines, true);
 }
 
 pub fn observer(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {

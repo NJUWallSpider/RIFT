@@ -261,13 +261,18 @@ impl Timeline {
                     Some("proof_submitted") => {
                         (Severity::Info, self.t("Proof submitted", "已提交证明"))
                     }
-                    Some("replay_completed") if event["outcome"]["error"].is_null() => {
-                        (Severity::Info, self.t("Replay completed", "重放结束"))
-                    }
+                    Some("replay_completed") if event["outcome"]["error"].is_null() => (
+                        Severity::Info,
+                        self.t("Independent check completed", "独立核验结束"),
+                    ),
                     _ => (Severity::Warn, self.t("Proof check failed", "证明验收失败")),
                 };
                 out.push(entry(
-                    Who::Adaptive,
+                    if event["type"] == "proof_submitted" {
+                        Who::Adaptive
+                    } else {
+                        Who::Controller
+                    },
                     Mark::Status,
                     severity,
                     format!("{label} G{}", event["goal_id"]),
@@ -316,13 +321,9 @@ impl Timeline {
                 let accepted_now = effects(event).any(|effect| {
                     effect["type"] == "claim_changed" && effect["disposition"] == "accepted"
                 });
-                if accepted_now && kind == "dual" {
+                if accepted_now && kind == "dual" && who == Who::Baseline {
                     out.push(Entry {
-                        key: Some(if who == Who::Baseline {
-                            "dual-baseline"
-                        } else {
-                            "dual-adaptive"
-                        }),
+                        key: Some("dual-baseline"),
                         ..entry(
                             who,
                             Mark::Accepted,
@@ -515,6 +516,30 @@ impl Timeline {
                         Mark::Rejected,
                         Severity::Bad,
                         self.t("Claim rejected", "声明被拒绝").into(),
+                        None,
+                    ));
+                }
+                Some("begin_finalization") => {
+                    let stop = &effect["termination"];
+                    let detail = match stop["trust"].as_str() {
+                        Some("lean_replayed") => self.t(
+                            "Stop supported by an independently checked proof",
+                            "独立核验通过，依据证明终止",
+                        ),
+                        Some("solver_reported") => {
+                            self.t("Stop supported by Baseline", "依据基线结论终止")
+                        }
+                        Some("agent_reported") => self.t(
+                            "Stop on agent report without proof",
+                            "依据未经验收的 Agent 报告终止",
+                        ),
+                        _ => continue,
+                    };
+                    out.push(entry(
+                        Who::Controller,
+                        Mark::Done,
+                        Severity::Info,
+                        detail.into(),
                         None,
                     ));
                 }

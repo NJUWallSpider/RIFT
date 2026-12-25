@@ -55,7 +55,7 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     lines.push(Line::default());
     lines.push(
         Line::styled(
-            cx.t("The AI-Native Optimization Engine", "AI 原生优化引擎"),
+            cx.t("Algorithms on Demand", "按需设计算法"),
             Style::new().fg(p.foreground).add_modifier(Modifier::BOLD),
         )
         .centered(),
@@ -63,8 +63,8 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     lines.push(
         Line::styled(
             cx.t(
-                "Don't just solve problems. Invent how to solve them.",
-                "不只是求解问题，而是发明求解的方法。",
+                "Verifiable solve-time algorithm design",
+                "可验证的求解时算法设计",
             ),
             cx.muted(),
         )
@@ -88,14 +88,34 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 }
 
 pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let rows = [
-        (
-            "1 – 4",
-            cx.t(
-                "Overview, Observer, Baseline, Timeline",
-                "总览、观察员、基线、时间线",
+    let replay = cx.app.replay.is_some();
+    let mut rows = Vec::new();
+    if replay {
+        rows.extend([
+            ("Space", cx.t("Pause, play or restart", "暂停、播放或重播")),
+            (
+                "←  →",
+                cx.t("Step through recorded milestones", "跳到前后关键事件"),
             ),
-        ),
+            ("+  -  R", cx.t("Change speed or restart", "变速或从头回放")),
+            (
+                "1 – 5",
+                cx.t(
+                    "Dashboard, Notes, Baseline, Timeline, Proof",
+                    "仪表盘、讲解、基线、时间线、证明",
+                ),
+            ),
+        ]);
+    } else {
+        rows.push((
+            "1 – 5",
+            cx.t(
+                "Dashboard, Observer, Baseline, Timeline, Proof",
+                "仪表盘、观察员、基线、时间线、证明",
+            ),
+        ));
+    }
+    rows.extend([
         ("Tab", cx.t("Next view", "下一个视图")),
         ("Esc", cx.t("Back to overview", "返回总览")),
         (
@@ -106,7 +126,9 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         ("T", cx.t("Switch light or dark", "切换浅色或深色")),
         ("PgUp PgDn", cx.t("Scroll a page", "翻页")),
         ("Home End", cx.t("Start or end", "开头或末尾")),
-        if cx.state.phase == rift_core::state::SessionPhase::Finished {
+        if replay {
+            ("Q  Ctrl+C", cx.t("Exit offline replay", "退出离线回放"))
+        } else if cx.state.phase == rift_core::state::SessionPhase::Finished {
             (
                 "Q  Ctrl+C",
                 cx.t("Close (results are saved)", "退出（结果已保存）"),
@@ -121,7 +143,15 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             )
         },
         ("?", cx.t("Close help", "关闭帮助")),
-    ];
+    ]);
+    if area.height < rows.len() as u16 + 4 {
+        rows.retain(|(k, _)| {
+            matches!(
+                *k,
+                "Space" | "←  →" | "+  -  R" | "1 – 5" | "Q  Ctrl+C" | "?"
+            )
+        });
+    }
     let mut lines = vec![Line::default()];
     lines.extend(rows.into_iter().map(|(key, text)| {
         Line::from(vec![

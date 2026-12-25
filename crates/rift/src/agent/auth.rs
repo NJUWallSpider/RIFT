@@ -52,7 +52,15 @@ impl Installation {
         let executable = native_linux_executable(executable)?;
         let mut command = Command::new(&executable);
         command.arg("--version");
-        let (status, reported, _) = capture(command, Duration::from_secs(5)).await?;
+        // macOS may take several seconds to check a newly installed executable.
+        let (status, reported, _) = capture(command, Duration::from_secs(45))
+            .await
+            .with_context(|| {
+                format!(
+                    "check Codex CLI at {}. Run rift setup to resume",
+                    executable.display()
+                )
+            })?;
         ensure!(status.success(), "could not read Codex CLI version");
         let version = reported
             .trim()

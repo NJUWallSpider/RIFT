@@ -176,8 +176,10 @@ fn lean_installation() -> Result<Installation> {
     let prefix = env::var_os("RIFT_LEAN_PREFIX")
         .map(PathBuf::from)
         .or_else(|| {
-            let home = env::var_os("ELAN_HOME")
-                .map(PathBuf::from)
+            let home = crate::bootstrap::private_elan()
+                .ok()
+                .filter(|p| p.join("bin/lake").is_file())
+                .or_else(|| env::var_os("ELAN_HOME").map(PathBuf::from))
                 .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".elan")))?;
             Some(home.join("toolchains/leanprover--lean4---v4.36.0"))
         })
@@ -336,7 +338,12 @@ impl Environment {
         ] {
             fs::write(dir.join(name), text)?;
         }
-        let status = Command::new("sh")
+        let root = crate::bootstrap::private_elan()?;
+        let mut cmd = Command::new("sh");
+        if root.join("bin/lake").is_file() && env::var_os("RIFT_LEAN_PREFIX").is_none() {
+            cmd.env("ELAN_HOME", &root);
+        }
+        let status = cmd
             .arg(dir.join("setup.sh"))
             .env("RIFT_DATA_DIR", crate::config::data_dir()?)
             .kill_on_drop(true)

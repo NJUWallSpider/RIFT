@@ -4,7 +4,7 @@ For a usage question or bug report, include the RIFT version or commit, operatin
 
 ## Develop locally
 
-Use the repository's Rust toolchain and install the shared GMP and zlib development libraries. The integration tests expect uv 0.13.12 on `PATH`. [Build prerequisites](docs/installation.md#build-from-source)
+Use the repository's Rust toolchain and install the shared GMP and zlib development libraries. Integration tests use a stable `uv >=0.11.23,<0.15.0` on `PATH`. [Build prerequisites](docs/installation.md#build-from-source)
 
 ```sh
 cargo fmt --all -- --check

@@ -141,16 +141,25 @@ rift solve examples/first.mps --threads 2
 
 ## Terminal display
 
-In an interactive terminal, `--format text` uses the TUI when enabled. By default, the overview shows both solver lanes and the latest model binding, including the revision and diagnostic. It stays visible with `--no-observer`. Observer reports on solving, modeling and proof progress. The display closes automatically when a verified Adaptive proof ends the run. After other termination reasons, the final state stays on screen until you quit.
+`./rift demo` plays a recorded case on the same dashboard as `./rift start` and `./rift solve`. The main bounds and gap show what can currently justify termination. In the default mode the pending Adaptive report and the Controller's proof goal appear separately. During the replay, pause at 93.040 s to compare the reported lower bound of 1 with the current lower bound of 0. The latter changes to 0.9999 when the proof passes. [Interpret a result](result-semantics.md#completion-and-trust)
+
+The history shows step changes at observed event times. Long runs use a logarithmic time scale. Wide bound ranges use a symmetric logarithmic scale that preserves sign and zero. The resource panel shows elapsed time, CPU thread budgets and token usage. Node counts follow available solver readings. The compact layout keeps bounds visible as space permits. Increase the terminal size for the full graph and source details.
 
 | Key | Action |
 | --- | --- |
-| `1`–`4` or Tab | Browse the overview, Observer reports, Baseline log, and timeline. |
-| Esc | Return to the overview. |
-| ↑ / ↓, Page Up / Page Down, Home / End, `f` | Browse output or toggle following the latest entry. |
-| `t` or `?` | Toggle the theme or show help, respectively. |
-| `q` or Ctrl-C | Cancel the active solve or exit the completed view. |
+| `1` | Dashboard with bound history and the current decision |
+| `2` | Observer reports in a live solve, chapter notes in the replay |
+| `3`, `4`, `5` | Baseline, event timeline, and proof details including binding and the active goal |
+| Tab / Shift+Tab, Esc | Cycle views, close help or return to the dashboard |
+| ↑ / ↓, `k` / `j`, Page Up / Page Down | Scroll the active view |
+| Home / End, `f` | Jump to the start or latest entry, toggle following new entries |
+| `t`, `?` | Switch between dark and light themes, open or close help |
+| `q` or Ctrl+C | Leave a replay or completed solve. **Cancels a running live solve.** |
 
-Use `--theme dark` or `--theme light` to set the palette. The default `auto` detects the terminal background and falls back to dark. Use `--language en` or `--language zh` for the interface and Observer reports.
+**Replay controls.** Space pauses or resumes playback and restarts at the end. ← and → jump between chapters and pause at the selected one. Use `+` and `-` for speeds from 0.25× through 4×, and `r` to restart. `./rift demo --no-tui` prints the timestamps and outcome once.
+
+**Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. Other final states remain visible until you quit. `--no-tui` prints the result and session path. Use `./rift solve` with `--format json` or `--format jsonl` for scripts.
+
+Set `--language en` or `--language zh` for display and Observer reports. `demo` and `solve` accept `--theme dark`, `--theme light` and `--theme auto`. Automatic detection falls back to dark.
 
 [Installation](installation.md) · [Result semantics](result-semantics.md)

@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 unset LEAN_PATH LEAN_SYSROOT
 if [ -n "${RIFT_LEAN_PREFIX:-}" ]; then
     export PATH="$RIFT_LEAN_PREFIX/bin:$PATH"
+elif [ -n "${ELAN_HOME:-}" ] && [ -x "$ELAN_HOME/bin/lake" ]; then
+    export PATH="$ELAN_HOME/bin:$PATH"
 fi
 case "$(uname -s)" in
     Darwin) default="$HOME/Library/Application Support/rift" ;;
@@ -18,8 +20,19 @@ install -m 444 RIFT.lean Export.lean solver.py "$project/"
 install -m 444 RIFT/*.lean "$project/RIFT/"
 install -m 444 RIFT/Solver/*.lean "$project/RIFT/Solver/"
 cd "$project"
-if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ]; then
-    lake exe cache get
+# On high-core-count hosts, parallel cache extraction can exceed a shell's
+# default open-file limit. Scope both settings to this installation only.
+case "$(ulimit -Sn)" in
+    unlimited) ;;
+    *) if [ "$(ulimit -Sn)" -lt 8192 ]; then
+           ulimit -Sn 8192 2>/dev/null || ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+       fi ;;
+esac
+if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ] || [ -f .rift-cache-pending ]; then
+    # An interrupted unpack can leave the top-level .olean without its imports.
+    touch .rift-cache-pending
+    RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-8}" lake exe cache get
+    rm -f .rift-cache-pending
 fi
 version=$(lake env lean --version)
 echo "$version"

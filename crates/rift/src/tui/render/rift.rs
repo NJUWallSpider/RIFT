@@ -1,168 +1,145 @@
-//! Current bounds, their sources and the numerical gap.
-
-use super::{
-    super::app::{DUAL, GAP, PRIMAL, last_change},
-    Ctx, format,
-};
+//! Values and provenance stay together. Only a Controller decision signals success.
+use super::{Ctx, format};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
+    layout::Rect,
+    style::{Color, Modifier, Style},
     text::Line,
-    widgets::Paragraph,
+    widgets::{Block, Paragraph},
 };
-use rift_core::{
-    bounds::Gap,
-    state::{AcceptedBound, TerminationReason},
-};
+use rift_core::{bounds::Gap, claim::TrustLevel, state::AcceptedBound};
+use unicode_width::UnicodeWidthStr;
 
-pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
-    let [labels, values, sources] = Layout::vertical([Constraint::Length(1); 3]).areas(Rect::new(
-        area.x + 1,
-        area.y,
-        area.width.saturating_sub(2),
-        area.height,
-    ));
-    let p = cx.p;
-    let effective = &cx.state.effective;
-    let primal = effective.primal.map(|x| x.bound);
-    let dual = effective.dual;
+pub(crate) fn gap_text(gap: Gap) -> String {
+    match gap {
+        Gap::Finite(n) => format::percent(n.get()),
+        Gap::Infinite => "∞".into(),
+        Gap::Unknown => "—".into(),
+    }
+}
 
-    frame.render_widget(
-        Paragraph::new(Line::styled(
-            super::spaced(cx.t("Primal", "原始界")),
-            cx.label(),
-        )),
-        labels,
-    );
-    frame.render_widget(
-        Paragraph::new(Line::styled(super::spaced(cx.t("Gap", "差距")), cx.label()).centered()),
-        labels,
-    );
-    frame.render_widget(
-        Paragraph::new(
-            Line::styled(super::spaced(cx.t("Dual", "对偶界")), cx.label()).right_aligned(),
-        ),
-        labels,
-    );
-
-    let number = |bound: Option<AcceptedBound>| {
-        bound.map_or_else(|| "—".into(), |b| format::value(b.value.get()))
+fn source(cx: &Ctx<'_>, bound: Option<AcceptedBound>, width: usize) -> String {
+    let Some(b) = bound else {
+        return cx.t("Waiting", "等待中").to_string();
     };
-    let bold = Modifier::BOLD;
-    frame.render_widget(
-        Paragraph::new(Line::styled(
-            number(primal),
-            Style::new().fg(p.primal).add_modifier(bold),
-        )),
-        values,
-    );
-    frame.render_widget(
-        Paragraph::new(
-            Line::styled(number(dual), Style::new().fg(p.dual).add_modifier(bold)).right_aligned(),
-        ),
-        values,
-    );
-    let (gap_text, gap_style) = gap_label(cx);
-    frame.render_widget(
-        Paragraph::new(Line::styled(gap_text, gap_style).centered()),
-        values,
-    );
+    let lane = cx.app.lang.lane(b.source);
+    let trust = match b.trust {
+        TrustLevel::MiplibVerified => cx.t("checked", "已检查"),
+        TrustLevel::SolverReported => cx.t("solver", "求解器"),
+        TrustLevel::LeanReplayed => "Lean",
+        TrustLevel::AgentReported => return cx.t("Reported", "未证报告").into(),
+    };
+    let label = format!("{lane} · {trust}");
+    if label.width() <= width {
+        label
+    } else if b.trust == TrustLevel::LeanReplayed {
+        "Lean".into()
+    } else {
+        lane.into()
+    }
+}
 
-    let source = |bound: Option<AcceptedBound>, series: usize| -> String {
-        let Some(bound) = bound else {
-            return cx.t("no accepted value yet", "尚无已接受的值").into();
+pub(super) fn compact_value(v: f64, width: usize) -> String {
+    let value = format::value(v);
+    if value.len() <= width {
+        return value;
+    }
+    let plain = value.replace(',', "");
+    if plain.len() <= width {
+        return plain;
+    }
+    for n in (0..=6).rev() {
+        let scientific = format!("{v:.n$e}");
+        if scientific.len() <= width {
+            return scientific;
+        }
+    }
+    "…".into()
+}
+
+pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
+    let p = cx.p;
+    let primal = cx.bounds.primal.map(|v| v.bound);
+    let dual = cx.bounds.dual;
+    let count = if a.width >= 72 { 4 } else { 3 };
+    let gap = gap_text(cx.bounds.gap);
+    let target = format::percent(cx.app.info.gap_limit);
+    for i in 0..count {
+        let start = i * a.width / count;
+        let end = (i + 1) * a.width / count;
+        let mut col = Rect::new(a.x + start, a.y, end - start - 1, a.height);
+        frame.render_widget(Block::new().style(Style::new().bg(p.surface)), col);
+        col.x += 1;
+        col.width -= 1;
+        let w = col.width as usize;
+        let number = |b: Option<AcceptedBound>| {
+            b.map_or_else(|| "—".into(), |b| compact_value(b.value.get(), w))
         };
-        let mut text = format!(
-            "{} · {}",
-            cx.app.lang.lane(bound.source),
-            cx.app.lang.trust(bound.trust)
-        );
-        if let Some(ms) = last_change(cx.points, series) {
-            text.push_str(" · ");
-            text.push_str(
-                &cx.app
-                    .lang
-                    .ago(&format::span(cx.elapsed.saturating_sub(ms))),
+        let (label, value, detail, color): (&str, String, String, Color) = match i {
+            0 => (
+                cx.t("PRIMAL", "原始界"),
+                number(primal),
+                source(cx, primal, w),
+                p.primal,
+            ),
+            1 => (
+                cx.t("DUAL", "对偶界"),
+                number(dual),
+                source(cx, dual, w),
+                p.dual,
+            ),
+            2 => {
+                let goal = if w >= 17 {
+                    format!("{} {target}", cx.t("Target", "目标"))
+                } else {
+                    format!("≤ {target}")
+                };
+                let value = gap.clone();
+                let reported = dual.is_some_and(|d| d.trust == TrustLevel::AgentReported);
+                (
+                    if reported {
+                        cx.t(
+                            if w >= 12 { "REPORTED GAP" } else { "REPORTED" },
+                            "报告间隙",
+                        )
+                    } else if w >= 16 {
+                        cx.t("RELATIVE GAP", "相对间隙")
+                    } else {
+                        "GAP"
+                    },
+                    value,
+                    goal,
+                    if reported { p.warning } else { p.foreground },
+                )
+            }
+            _ => {
+                let remaining = cx.app.info.time_limit_ms.saturating_sub(cx.spent());
+                let spent = cx.spent() as f64 / cx.app.info.time_limit_ms.max(1) as f64;
+                let note = format!("{:.1}% {}", spent * 100.0, cx.t("used", "已用"));
+                (
+                    cx.t("TIME LEFT", "剩余时间"),
+                    format::clock(remaining),
+                    note,
+                    p.foreground,
+                )
+            }
+        };
+        for (dy, (text, style)) in [
+            (label.to_string(), cx.label()),
+            (value, Style::new().fg(color).add_modifier(Modifier::BOLD)),
+            (detail, cx.muted()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            frame.render_widget(
+                Paragraph::new(Line::styled(text, style)),
+                Rect {
+                    height: 1,
+                    y: a.y + dy as u16,
+                    ..col
+                },
             );
         }
-        text
-    };
-    let lane_color = |bound: Option<AcceptedBound>| match bound.map(|b| b.source) {
-        Some(rift_core::event::Lane::Adaptive) => p.rift,
-        Some(rift_core::event::Lane::Baseline) => p.old,
-        None => p.faint,
-    };
-    // Sources sit at the ends; the trend takes the middle only if it fits between them.
-    let left = Line::styled(source(primal, PRIMAL), Style::new().fg(lane_color(primal)));
-    let right = Line::styled(source(dual, DUAL), Style::new().fg(lane_color(dual)));
-    let middle = Line::styled(trend(cx), cx.muted());
-    let width = sources.width as usize;
-    let sides = left.width().max(right.width()) * 2;
-    if width >= sides + middle.width() + 4 {
-        frame.render_widget(Paragraph::new(left), sources);
-        frame.render_widget(Paragraph::new(right.right_aligned()), sources);
-        frame.render_widget(Paragraph::new(middle.centered()), sources);
-    } else if width >= left.width() + right.width() + 2 {
-        frame.render_widget(Paragraph::new(left), sources);
-        frame.render_widget(Paragraph::new(right.right_aligned()), sources);
-    } else {
-        frame.render_widget(Paragraph::new(middle.centered()), sources);
-    }
-}
-
-fn gap_label(cx: &Ctx<'_>) -> (String, Style) {
-    let p = cx.p;
-    let bold = Modifier::BOLD;
-    if let Some(termination) = &cx.state.termination
-        && matches!(
-            termination.reason,
-            TerminationReason::Infeasible | TerminationReason::Unbounded
-        )
-    {
-        return (
-            cx.app.lang.reason(termination.reason).into(),
-            Style::new().fg(p.ok).add_modifier(bold),
-        );
-    }
-    match cx.state.effective.gap {
-        Gap::Finite(gap) if gap.get() <= cx.app.info.gap_limit => (
-            format!("{}  ✓", format::percent(gap.get())),
-            Style::new().fg(p.ok).add_modifier(bold),
-        ),
-        Gap::Finite(gap) => (
-            format::percent(gap.get()),
-            Style::new().fg(p.rift).add_modifier(bold),
-        ),
-        Gap::Infinite => ("∞".into(), Style::new().fg(p.rift).add_modifier(bold)),
-        Gap::Unknown => ("—".into(), cx.muted().add_modifier(bold)),
-    }
-}
-
-/// How the gap moved over the last minute.
-fn trend(cx: &Ctx<'_>) -> String {
-    let target = format!(
-        "{} {}",
-        cx.t("target", "目标"),
-        format::percent(cx.app.info.gap_limit)
-    );
-    let Some(now) = cx.state.effective.gap.finite().map(|g| g.get()) else {
-        return target;
-    };
-    let window = 60_000;
-    let cutoff = cx.elapsed.saturating_sub(window);
-    let before = cx
-        .points
-        .iter()
-        .rev()
-        .find(|point| point.ms <= cutoff)
-        .and_then(|point| point.values[GAP]);
-    match before {
-        Some(before) if before > now && cx.elapsed >= window => format!(
-            "▼ {} {}  ·  {target}",
-            cx.t("from", "自"),
-            format::percent(before)
-        ),
-        _ => target,
     }
 }

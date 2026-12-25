@@ -1,6 +1,6 @@
 [project]
 name = "rift-adaptive"
-version = "0.5.0"
+version = "0.6.0rc1"
 license = "Apache-2.0"
 requires-python = "==3.13.18"
 dependencies = [
@@ -30,9 +30,8 @@ dependencies = [
 
 [tool.uv]
 package = false
-required-version = "==0.13.12"
-prerelease = "disallow"
-prerelease-package = { python-sat = "allow" }
+required-version = ">=0.11.23,<0.15.0"
+prerelease = "explicit"
 environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",

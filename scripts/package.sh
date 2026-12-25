@@ -14,12 +14,20 @@ case "$host" in
     *) echo "Unsupported release target $host" >&2; exit 1 ;;
 esac
 
+# Keep developer home paths out of diagnostics embedded in distributed binaries.
+# Preserve user-supplied compiler flags for custom builds.
+if [[ -z "${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home/builder"
+    CARGO_ENCODED_RUSTFLAGS+=$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    CARGO_ENCODED_RUSTFLAGS+=$'\x1f'"--remap-path-prefix=$(rustc --print sysroot)=/rust"
+    CARGO_ENCODED_RUSTFLAGS+=$'\x1f'"--remap-path-prefix=$PWD=/rift"
+fi
 workers=(rift-worker-highs rift-worker-scip rift-worker-gurobi rift-worker-copt)
 binaries=(--bin rift)
 for worker in "${workers[@]}"; do
     binaries+=(--bin "$worker")
 done
-checker=$("$cargo" build --release --locked --target "$host" -p rift -p rift-workers \
+checker=$(RIFT_PACKAGE_BUILD=1 "$cargo" build --release --locked --target "$host" -p rift -p rift-workers \
     --features rift-workers/scip,rift-workers/gurobi,rift-workers/copt \
     "${binaries[@]}" --message-format=json-render-diagnostics |
     python3 -c '
@@ -57,6 +65,7 @@ trap 'rm -rf "$temporary"' EXIT
 stage="$temporary/$name"
 mkdir -p "$stage/bin"
 install -m 755 "$bin_dir/rift" "$checker" "$stage/bin/"
+install -m 755 rift "$stage/"
 for worker in "${workers[@]}"; do
     install -m 755 "$bin_dir/$worker" "$stage/bin/"
 done
@@ -65,8 +74,8 @@ mkdir -p "$stage/examples" "$stage/docs/assets" "$stage/brand/logos"
 install -m 644 prompts/*.md "$stage/prompts/"
 install -m 644 schemas/README.md schemas/*.json "$stage/schemas/"
 install -m 644 examples/{first,demand,ranged}.mps "$stage/examples/"
-install -m 644 docs/{installation,configuration,architecture,modeling,result-semantics,reproducibility}.md "$stage/docs/"
-install -m 644 docs/assets/{first-tui.png,rmatr200-p5-tui.png,benchmark-cumulative.svg,benchmark-cumulative.csv} "$stage/docs/assets/"
+install -m 644 docs/{installation,windows,windows.zh-CN,configuration,architecture,modeling,result-semantics,reproducibility}.md docs/plot-benchmark.py "$stage/docs/"
+install -m 644 docs/assets/{markshare2.gif,markshare2-zh.gif,benchmark-cumulative.svg,benchmark-cumulative.csv} "$stage/docs/assets/"
 install -m 644 brand/logos/rift-horizontal-on-{dark,light}.svg "$stage/brand/logos/"
 mkdir -p "$stage/lean/RIFT/Solver" "$stage/lean/tests" "$stage/lean/agent"
 install -m 644 lean/agent/*.lean lean/agent/README.md "$stage/lean/agent/"

@@ -24,6 +24,31 @@ mod tests {
     use super::{Backend, Downloads, LOCK, SolverStatus};
 
     #[test]
+    fn uv_range_accepts_stable_releases_and_the_downloadable_default() {
+        use super::compatible_uv;
+        for version in [
+            "0.11.23",
+            "0.12.0",
+            "0.13.12",
+            "0.14.0",
+            &LOCK.versions["uv_fallback"],
+        ] {
+            assert!(compatible_uv(version), "{version}");
+        }
+        for version in ["0.11.22", "0.12.0-rc.1", "0.15.0", "1.0.0", "invalid"] {
+            assert!(!compatible_uv(version), "{version}");
+        }
+        for target in LOCK.targets.values() {
+            let uv = &target.archives["uv"];
+            assert!(
+                uv.download
+                    .url
+                    .contains(&format!("/{}/", LOCK.versions["uv_fallback"]))
+            );
+        }
+    }
+
+    #[test]
     fn highs_uses_only_prebuilt_dependencies() {
         for target in LOCK.targets.values() {
             assert!(!target.archives.contains_key("highs-source"));
@@ -54,6 +79,7 @@ mod tests {
 #[derive(Default)]
 struct Downloads {
     setup_uv: Option<PathBuf>,
+    install_elan: bool,
     lean: bool,
     archives: Vec<&'static str>,
     wheels: Vec<(&'static str, &'static Download)>,
@@ -169,6 +195,8 @@ async fn survey() -> [(Backend, SolverStatus); 4] {
 
 fn archive_label(name: &str) -> String {
     match name {
+        "uv" => format!("uv {} (RIFT only)", dependencies::version("uv_fallback")),
+        "elan" => format!("elan {} (RIFT only)", dependencies::version("elan")),
         "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
         _ => {
             let label = match name {
@@ -201,13 +229,48 @@ fn download_label(name: &str) -> String {
 }
 
 pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
-    let uv = local_uv().await?;
+    provision(requested, yes, false).await
+}
+
+/// Give the quick start the standard environment without suggesting optional solvers.
+pub async fn quick_setup(yes: bool) -> Result<()> {
+    if using_fixtures() {
+        return Ok(());
+    }
+    provision(Vec::new(), yes, true).await
+}
+
+fn needs_elan() -> Result<bool> {
+    Ok(std::env::var_os("RIFT_LEAN_PREFIX").is_none()
+        && !private_elan()?.join("bin/lake").is_file()
+        && find_executable("lake", std::iter::empty()).is_none())
+}
+
+pub fn private_elan() -> Result<PathBuf> {
+    Ok(dependencies::data_dir()?.join("tools/elan"))
+}
+
+async fn provision(requested: Vec<Backend>, yes: bool, quick: bool) -> Result<()> {
     let solvers = survey().await;
     let mut downloads = Downloads {
-        setup_uv: Some(uv),
         lean: crate::agent::Environment::check_lean().is_err(),
         ..Default::default()
     };
+    let uv = match local_uv().await {
+        Ok(path) => path,
+        Err(error) => {
+            ensure!(dependencies::installed("uv").is_none(), "{error:#}");
+            downloads.add("uv");
+            dependencies::root()?.join("uv/uv")
+        }
+    };
+    if !quick || crate::package::Python::installed(uv.clone()).is_err() {
+        downloads.setup_uv = Some(uv);
+    }
+    if downloads.lean && needs_elan()? {
+        downloads.install_elan = true;
+        downloads.add("elan");
+    }
     downloads.add("gmp");
     downloads.python()?;
     downloads.codex();
@@ -220,7 +283,9 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
             if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
                 downloads.add("highs-cli");
             }
-        } else if matches!(status, SolverStatus::Missing) && !backend.requires_local_installation()
+        } else if !quick
+            && matches!(status, SolverStatus::Missing)
+            && !backend.requires_local_installation()
         {
             choices.push(Choice {
                 label: download_label(backend.name()),
@@ -241,13 +306,36 @@ pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
             downloads.add(backend.name());
         }
     }
+    let build_lean = downloads.lean || !quick;
+    if downloads.lean {
+        for tool in ["git", "curl", "tar"] {
+            ensure!(
+                find_executable(tool, std::iter::empty()).is_some(),
+                "Install {tool} and rerun rift setup"
+            );
+        }
+        #[cfg(target_os = "linux")]
+        ensure!(
+            Path::new("/usr/bin/bwrap").is_file(),
+            "Install bubblewrap with sudo apt install bubblewrap, then rerun rift setup"
+        );
+    }
     install(downloads).await?;
-    Installation::locate().await?;
-    crate::agent::Environment::setup_lean().await?;
-    println!(
-        "RIFT dependencies are ready in {}. Run rift login to sign in.",
-        dependencies::root()?.display()
-    );
+    if !quick {
+        eprintln!("Checking the Codex CLI");
+        Installation::locate().await?;
+    }
+    if build_lean {
+        eprintln!("Preparing Lean and Mathlib. The first setup may take several minutes.");
+        crate::agent::Environment::setup_lean().await?;
+    }
+    if !quick {
+        println!(
+            "RIFT is ready in {}. Run {1} start to sign in if needed and solve the example.",
+            dependencies::root()?.display(),
+            crate::tui::command_name()
+        );
+    }
     Ok(())
 }
 
@@ -346,25 +434,43 @@ async fn approve(
     .await?
 }
 
-pub async fn local_uv() -> Result<PathBuf> {
-    let expected = dependencies::version("uv");
-    let path = find_executable("uv", std::iter::empty())
-        .with_context(|| format!("install uv {expected} and add it to PATH (https://github.com/astral-sh/uv/releases/tag/{expected})"))?;
-    let mut command = tokio::process::Command::new(&path);
+fn compatible_uv(version: &str) -> bool {
+    let range = semver::VersionReq::parse(dependencies::version("uv")).expect("valid uv range");
+    semver::Version::parse(version).is_ok_and(|v| range.matches(&v))
+}
+
+pub async fn uv_version(path: &Path) -> Result<String> {
+    let mut command = tokio::process::Command::new(path);
     command.arg("--version");
     let (status, output, _) = capture(command, Duration::from_secs(5))
         .await
         .with_context(|| format!("read uv version at {}", path.display()))?;
     let version = output
         .strip_prefix("uv ")
-        .and_then(|value| value.split_whitespace().next());
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap_or("unknown");
     ensure!(
-        status.success() && version == Some(expected),
-        "RIFT requires uv {expected} on PATH. {} reports {}",
+        status.success() && compatible_uv(version),
+        "uv {version} at {} is outside {}. Run rift setup to install a compatible copy",
         path.display(),
-        version.unwrap_or("an unknown version")
+        dependencies::version("uv")
     );
-    Ok(path)
+    Ok(version.to_owned())
+}
+
+/// Prefer a compatible existing tool. Never replace a user's system installation.
+pub async fn local_uv() -> Result<PathBuf> {
+    let system = find_executable("uv", std::iter::empty());
+    let fallback = dependencies::executable("uv");
+    for path in system.into_iter().chain(fallback) {
+        if uv_version(&path).await.is_ok() {
+            return Ok(path);
+        }
+    }
+    anyhow::bail!(
+        "No compatible uv ({}). Run rift setup to install a private copy",
+        dependencies::version("uv")
+    )
 }
 
 pub async fn checker(yes: bool) -> Result<()> {
@@ -390,7 +496,11 @@ pub fn using_fixtures() -> bool {
 }
 
 async fn install(downloads: Downloads) -> Result<()> {
-    if downloads.archives.is_empty() && downloads.setup_uv.is_none() {
+    if downloads.archives.is_empty()
+        && downloads.wheels.is_empty()
+        && downloads.setup_uv.is_none()
+        && !downloads.install_elan
+    {
         return Ok(());
     }
     tokio::task::spawn_blocking(move || install_locked(downloads)).await?
@@ -446,17 +556,48 @@ fn install_locked(downloads: Downloads) -> Result<()> {
     if !downloads.wheels.is_empty() {
         let directory = root.join("wheelhouse");
         fs::create_dir_all(&directory)?;
-        for (name, wheel) in downloads.wheels {
-            let destination = directory.join(wheel_filename(wheel));
-            if destination.is_file() {
-                continue;
-            }
-            let staging = tempfile::NamedTempFile::new_in(&directory)?;
-            fetch(name, wheel, staging.path())?;
-            staging.persist(destination)?;
+        // A first install needs many independent wheels. Limit concurrency and
+        // publish each file only after its own checksum has passed.
+        for batch in downloads.wheels.chunks(4) {
+            std::thread::scope(|scope| -> Result<()> {
+                let mut pending = Vec::new();
+                for &(name, wheel) in batch {
+                    let destination = directory.join(wheel_filename(wheel));
+                    if destination.is_file() {
+                        continue;
+                    }
+                    let staging = tempfile::NamedTempFile::new_in(&directory)?;
+                    pending.push(scope.spawn(move || -> Result<()> {
+                        fetch(name, wheel, staging.path(), true)?;
+                        staging.persist(destination)?;
+                        Ok(())
+                    }));
+                }
+                for job in pending {
+                    job.join()
+                        .map_err(|_| anyhow::anyhow!("Python download interrupted"))??;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    if downloads.install_elan {
+        let home = private_elan()?;
+        if !home.join("bin/lake").is_file() {
+            let status =
+                Command::new(dependencies::executable("elan").context("missing elan installer")?)
+                    .args(["-y", "--no-modify-path", "--default-toolchain", "none"])
+                    .env("ELAN_HOME", &home)
+                    .status()
+                    .context("install local Lean tool manager")?;
+            ensure!(
+                status.success() && home.join("bin/lake").is_file(),
+                "failed to install elan"
+            );
         }
     }
     if let Some(uv) = downloads.setup_uv {
+        eprintln!("Preparing the shared Python environment");
         crate::package::setup(&root, &uv)?;
     }
     Ok(())
@@ -464,7 +605,7 @@ fn install_locked(downloads: Downloads) -> Result<()> {
 
 fn unpack(name: &str, artifact: &Download, strip: u8, directory: &Path) -> Result<()> {
     let download = directory.with_extension("tar.gz");
-    fetch(name, artifact, &download)?;
+    fetch(name, artifact, &download, false)?;
     fs::create_dir(directory)?;
     let status = Command::new("tar")
         .env("COPYFILE_DISABLE", "1")
@@ -479,9 +620,10 @@ fn unpack(name: &str, artifact: &Download, strip: u8, directory: &Path) -> Resul
     Ok(())
 }
 
-fn fetch(name: &str, download: &Download, output: &Path) -> Result<()> {
+fn fetch(name: &str, download: &Download, output: &Path, parallel: bool) -> Result<()> {
     eprintln!("Downloading {name}");
     let status = Command::new("/bin/bash")
+        .env("RIFT_HIDE_PROGRESS", if parallel { "1" } else { "0" })
         .args([
             "-c",
             DOWNLOADER,

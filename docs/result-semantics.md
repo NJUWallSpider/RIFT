@@ -16,7 +16,7 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 ## Completion and trust
 
-**Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. During search, a stronger Adaptive report can improve the displayed gap. Baseline termination uses its own bound and `solver_reported` trust.
+**Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. In the default mode, the dashboard separates a pending Adaptive claim from the dual bound used to display the gap. View `5` shows the current goal and evidence. Baseline termination uses its own bound and `solver_reported` trust.
 
 **Comparison runs with `--no-verify`.** The controller can accept a consistent Adaptive mathematical report after pending candidate checks and queued conflicts are resolved. The same decimal gap threshold applies. The reported dual is retained, so a report of 100 against a checked primal of 100 gives gap zero. When the report ends the run, `termination.trust` is `agent_reported`. The mathematical conclusion needs independent review. Baseline can still win with `solver_reported` trust.
 
@@ -109,4 +109,4 @@ The session also saves the effective `config.toml` and a `manifest.json` identif
 
 For a decision that depends on a global conclusion, trace `termination.supporting_claims` back to the evidence. Confirm that the evidence applies to the original, unrestricted model and uses compatible numerical tolerances. Reproduce the bound with an independent solver where possible, or review and replay the supplied mathematical proof under your own acceptance criteria.
 
-The paper's 225 solved instances passed a separate post-run review of the experimental records. RIFT reported 227 successful terminations in that run, and two failed the paper's acceptance criteria. The experimental count reflects the outcome of that review. [Reproducibility](reproducibility.md)
+Of the 236 accepted finishes on MIPLIB 2017 Benchmark v2, 125 used the Baseline solver's global conclusion and 111 relied on an independently checked Adaptive proof. Credit follows the decisive global claim even when the other lane found the best feasible solution. [Experimental protocol](reproducibility.md#benchmark-protocol) · [The markshare2 example](reproducibility.md#the-markshare2-run)

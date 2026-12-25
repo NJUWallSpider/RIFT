@@ -96,6 +96,38 @@ fn checked(output: Output, exit_code: i32) -> SolveResult {
 }
 
 #[test]
+fn start_uses_the_requested_file_and_finishes_through_the_normal_controller() {
+    let f = Fixture::new();
+    let result = f
+        .rift()
+        .arg("start")
+        .arg(&f.model)
+        .args(["--no-tui", "--time-limit", "5"])
+        .env("RIFT_TEST_CODEX_SCENARIO", "await_stop")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let summary = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        summary.contains("Primal 4") && summary.contains("solver_reported"),
+        "{summary}"
+    );
+    let run = f.root();
+    assert_eq!(
+        fs::read(run.join("input/model.mps")).unwrap(),
+        fs::read(f.model).unwrap()
+    );
+    let saved: SolveResult =
+        serde_json::from_slice(&fs::read(run.join("result.json")).unwrap()).unwrap();
+    assert!(!saved.no_verify);
+    assert_eq!(saved.status, TerminationReason::Optimal);
+}
+
+#[test]
 fn solve_requires_shared_python_even_with_download_approval() {
     let fixture = Fixture::new();
     for backends in ["highs", "cp-sat"] {

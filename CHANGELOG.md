@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.0-rc.1]
+
+- Follow a recorded `markshare2` solve with `rift demo`, including a bilingual guide, chapter navigation, playback speed and text output. The replay runs offline without an account.
+- Use one dashboard for live and recorded runs. Compare bound history, gap, solver activity and resource budgets, then inspect the binding, proof goal and termination evidence in view `5`.
+- Run `./rift start` to prepare dependencies, sign in and solve the bundled example or a supplied MPS file. The launcher supports both source checkouts and extracted archives.
+- Reuse stable uv versions in `>=0.11.23,<0.15.0` and offer verified private tools when needed. Fetch up to four wheels concurrently and resume interrupted Mathlib setup.
+- Update the English and Chinese guides for *Algorithms on Demand*, including the five benchmark configurations and a WSL 2 setup guide.
+
 ## [0.5.0]
 
 - Use one Adaptive agent for solving and Lean proofs. Keep the read-only Observer and native Baseline.

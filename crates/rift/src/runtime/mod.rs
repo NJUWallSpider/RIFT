@@ -154,6 +154,7 @@ pub async fn solve(
     if solver.backend == Backend::Highs && solver.inject_solutions {
         worker.injections = Some(view.clone());
     }
+    worker.display = history.clone();
     tasks.spawn(backend::run(
         worker,
         paths.clone(),

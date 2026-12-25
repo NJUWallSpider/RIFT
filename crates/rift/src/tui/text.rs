@@ -84,10 +84,10 @@ impl Lang {
         }
     }
 
-    pub fn views(self) -> [&'static str; 4] {
+    pub fn views(self) -> [&'static str; 5] {
         match self {
-            Self::En => ["Overview", "Observer", "Baseline", "Timeline"],
-            Self::Zh => ["总览", "观察员", "基线", "时间线"],
+            Self::En => ["Dashboard", "Observer", "Baseline", "Timeline", "Proof"],
+            Self::Zh => ["仪表盘", "观察员", "基线", "时间线", "证明"],
         }
     }
 }

@@ -1,4 +1,5 @@
 mod app;
+pub(crate) mod demo;
 mod feed;
 mod render;
 pub(crate) mod setup;
@@ -24,6 +25,84 @@ use std::{
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+/// Keep the archive's copyable commands usable before users add bin/ to PATH.
+pub(crate) fn command_name() -> &'static str {
+    if std::env::args_os()
+        .next()
+        .is_some_and(|name| name == "./rift")
+    {
+        "./rift"
+    } else {
+        "rift"
+    }
+}
+
+pub fn welcome() {
+    let exe = command_name();
+    let lang = text::Lang::from_setting("auto");
+    println!(
+        "RIFT  /  Algorithms on Demand    v{}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    for (cmd, description) in [
+        (
+            "demo",
+            lang.pick("Watch a real solve offline", "离线回放真实案例"),
+        ),
+        (
+            "start [model.mps]",
+            lang.pick(
+                "Set up and solve, or try the bundled example",
+                "一键配置并求解，省略文件时运行内置示例",
+            ),
+        ),
+        (
+            "setup",
+            lang.pick("Prepare the solver and Lean", "准备求解器和 Lean 环境"),
+        ),
+        ("login", lang.pick("Connect the agent", "登录 Codex")),
+        (
+            "solve model.mps",
+            lang.pick("Solve your model", "求解自己的模型"),
+        ),
+    ] {
+        println!("  {exe} {cmd:<20}{description}");
+    }
+    println!(
+        "\n{exe} --help   {}",
+        lang.pick(
+            "Live solves use remote inference.",
+            "实际求解会使用远端模型推理。"
+        )
+    );
+}
+
+pub fn print_outcome(r: &rift_core::result::SolveResult) {
+    use rift_core::claim::TrustLevel;
+    let reported = r.dual_trust == Some(TrustLevel::AgentReported);
+    let value = |x: Option<rift_core::bounds::Finite>| {
+        x.map_or_else(|| "—".to_owned(), |v| render::format::value(v.get()))
+    };
+    let kind = if reported { "Reported " } else { "" };
+    println!("{:?} | {:.3} s", r.status, r.elapsed_seconds);
+    if r.primal_bound.is_some() || r.dual_bound.is_some() {
+        println!(
+            "Primal {}  |  {kind}Dual {}  |  {kind}Gap {}",
+            value(r.primal_bound),
+            value(r.dual_bound),
+            render::gap_text(r.gap)
+        );
+    }
+    match r.termination.trust {
+        Some(TrustLevel::LeanReplayed) => {
+            println!("Adaptive proof accepted by independent Lean check")
+        }
+        Some(TrustLevel::SolverReported) => println!("Baseline solver supported termination"),
+        Some(TrustLevel::AgentReported) => println!("Agent report accepted without a proof"),
+        _ => {}
+    }
+}
 
 pub fn enabled(config: &SolveConfig) -> bool {
     config.settings.ui.enabled && io::stdin().is_terminal() && io::stdout().is_terminal()
@@ -60,6 +139,7 @@ pub fn run(live: Live) -> Result<()> {
             dirty |= app.poll()?;
             if dirty {
                 let points = live.history.points();
+                app.nodes = live.history.nodes().map(|v| v.to_string());
                 screen
                     .terminal
                     .draw(|frame| render::draw(frame, &app, &snapshot, &points, elapsed))?;

@@ -6,8 +6,10 @@
     "gurobi": "14.0.0",
     "copt": "8.0.7",
     "python": "3.13.18",
-    "uv": "0.13.12",
-    "codex": "0.180.0"
+    "uv": ">=0.11.23,<0.15.0",
+    "codex": "0.180.0",
+    "uv_fallback": "0.13.12",
+    "elan": "4.5.0"
   },
   "targets": {
     "aarch64-apple-darwin": {
@@ -59,6 +61,18 @@
           "files": [
             "codex-package.json"
           ]
+        },
+        "uv": {
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-aarch64-apple-darwin.tar.gz",
+          "sha256": "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c",
+          "strip": 1,
+          "executable": "uv"
+        },
+        "elan": {
+          "url": "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-aarch64-apple-darwin.tar.gz",
+          "sha256": "168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6",
+          "strip": 0,
+          "executable": "elan-init"
         }
       },
       "wheels": {
@@ -172,6 +186,18 @@
           "files": [
             "codex-package.json"
           ]
+        },
+        "uv": {
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee",
+          "strip": 1,
+          "executable": "uv"
+        },
+        "elan": {
+          "url": "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4",
+          "strip": 0,
+          "executable": "elan-init"
         }
       },
       "wheels": {

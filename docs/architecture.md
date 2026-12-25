@@ -70,7 +70,15 @@ The controller matches the goal ID, attempt, snapshot hash, binding revision and
 
 ## Observer and terminal UI
 
-Observer uses its own read-only Codex session. It can inspect the Baseline log, Adaptive transcript and workspace, binding receipts and Controller events. It can report model or proof progress even with unchanged bounds. The TUI shows both lanes and the latest binding with or without Observer. The journal distinguishes `binding_updated`, `proof_goal_published`, `proof_goal_ready`, `proof_submitted` and `replay_completed`. Observer has no vote in any termination or trust decision. JSON and JSON Lines carry the same final provenance.
+Observer uses its own read-only Codex session. It can inspect the Baseline log, Adaptive transcript and workspace, binding receipts and Controller events. It can report model or proof progress even with unchanged bounds. It has no vote in any termination or trust decision.
+
+The [dashboard](configuration.md#terminal-display) reads Controller snapshots. With default verification, a provisional Adaptive dual appears beside the active goal. The main dual and gap use the Baseline bound until an Adaptive proof is accepted. The `--no-verify` comparison mode labels reported claims separately. The proof view follows binding, goal generation, submission and independent checking with or without Observer. The journal distinguishes `binding_updated`, `proof_goal_published`, `proof_goal_ready`, `proof_submitted` and `replay_completed`. JSON and JSON Lines carry the same final provenance.
+
+## Offline case replay
+
+`rift demo` embeds a curated record of the [markshare2 run](reproducibility.md#the-markshare2-run). It feeds 84 time-stamped events through an in-memory Controller and joins them with 75 rounded node readings from the HiGHS log. It never dispatches the resulting actions to a worker or agent. Playback and live solving share the dashboard renderer. Chapter notes and playback controls are local to the demo.
+
+Playback reconstructs the recorded decisions. The independent Lean check took place during the original run. Playback needs no solver, Lean project, model file, login or network connection. It loads no user journal and creates no run directory.
 
 ## Repository map
 

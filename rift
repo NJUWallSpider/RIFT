@@ -1,0 +1,40 @@
+#!/bin/bash
+# The same command works in an unpacked archive and in a source checkout.
+set -euo pipefail
+case "${BASH_SOURCE[0]}" in
+    */*) root=$(cd -- "${BASH_SOURCE[0]%/*}" && pwd -P) ;;
+    *) root=$PWD ;;
+esac
+if [[ -x "$root/bin/rift" ]]; then
+    exec -a "$0" "$root/bin/rift" "$@"
+fi
+if [[ ! -f "$root/Cargo.toml" ]]; then
+    echo "Keep the extracted RIFT directory together. The executable is bin/rift." >&2
+    exit 1
+fi
+for tool in cargo python3; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "Building from source needs $tool. See $root/docs/installation.md." >&2
+        exit 1
+    fi
+done
+targets=(-p rift --bin rift)
+case "${1:-}" in
+    ""|demo|--help|-h|--version|-V|help) ;;
+    *) targets+=(-p rift-workers --features rift-workers/scip,rift-workers/gurobi,rift-workers/copt
+        --bin rift-worker-highs --bin rift-worker-scip --bin rift-worker-gurobi --bin rift-worker-copt) ;;
+esac
+# Ask Cargo for the binary path so a custom target directory also works.
+exe=$(
+    cd "$root"
+    cargo build --locked --release "${targets[@]}" --message-format=json-render-diagnostics |
+        python3 -c '
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("executable") and msg["target"]["name"] == "rift":
+        print(msg["executable"])
+'
+)
+[[ -x "$exe" ]] || { echo "Could not locate the RIFT executable." >&2; exit 1; }
+exec -a "$0" "$exe" "$@"

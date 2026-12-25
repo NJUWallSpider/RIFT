@@ -1,6 +1,6 @@
 //! Number and time formatting shared by the display.
 
-/// Objective values with thin-space thousands grouping and trimmed decimals.
+/// Objective values with comma thousands grouping and trimmed decimals.
 pub fn value(value: f64) -> String {
     if value == 0.0 {
         return "0".into();
@@ -46,17 +46,18 @@ fn group(text: &str) -> String {
 
 pub fn percent(gap: f64) -> String {
     let p = gap * 100.0;
-    if p == 0.0 {
-        "0 %".into()
-    } else if p >= 100.0 {
-        format!("{p:.0} %")
-    } else if p >= 1.0 {
-        format!("{p:.2} %")
-    } else if p >= 0.01 {
-        format!("{p:.3} %")
-    } else {
-        format!("{p:.1e} %")
+    if p > 0.0 && !(0.001..1e7).contains(&p) {
+        return format!("{p:.2e}%");
     }
+    let precision = if p >= 100. {
+        1
+    } else if p >= 1. {
+        2
+    } else {
+        4
+    };
+    let number = format!("{p:.precision$}");
+    format!("{}%", number.trim_end_matches('0').trim_end_matches('.'))
 }
 
 pub fn clock(milliseconds: u64) -> String {
@@ -107,8 +108,12 @@ mod tests {
         assert_eq!(value(-1234567.891), "-1,234,567.89");
         assert_eq!(value(4015.25), "4,015.25");
         assert_eq!(value(0.000_25), "2.5000e-4");
-        assert_eq!(percent(0.0031), "0.310 %");
-        assert_eq!(percent(0.25), "25.00 %");
+        assert_eq!(percent(0.0031), "0.31%");
+        assert_eq!(percent(0.25), "25%");
+        assert_eq!(percent(1.), "100%");
+        assert_eq!(percent(0.), "0%");
+        assert_eq!(percent(0.0001), "0.01%");
+        assert_eq!(percent(0.0000001), "1.00e-5%");
         assert_eq!(span(192_000), "3 m 12 s");
         assert_eq!(clock(3_725_000), "1:02:05");
     }

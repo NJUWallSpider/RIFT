@@ -32,7 +32,9 @@ use tokio_util::sync::CancellationToken;
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     let result = if std::env::args_os().len() == 1 {
-        bootstrap::setup(Vec::new(), false).await.map(|()| 0)
+        // Starting RIFT should work before installing the solve toolchain.
+        tui::welcome();
+        Ok(0)
     } else {
         dispatch(Cli::parse()).await
     };
@@ -48,6 +50,32 @@ async fn main() -> ExitCode {
 async fn dispatch(cli: Cli) -> Result<u8> {
     match cli.command {
         None => solve(cli.solve).await,
+        Some(Command::Demo {
+            no_tui,
+            language,
+            theme,
+        }) => {
+            tui::demo::run(no_tui, language.as_deref(), theme)?;
+            Ok(0)
+        }
+        Some(Command::Start {
+            mps,
+            yes,
+            device_auth,
+            no_tui,
+            language,
+            time_limit,
+        }) => {
+            let args = SolveArgs {
+                mps,
+                yes,
+                no_tui,
+                language,
+                time_limit,
+                ..Default::default()
+            };
+            start(args, device_auth).await
+        }
         Some(Command::Solve { args }) => solve(*args).await,
         Some(Command::Proof {
             command: cli::FinishCommand::Finish { olean },
@@ -130,7 +158,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 Ok(uv) => {
                     println!(
                         "uv             {} ({})",
-                        dependencies::version("uv"),
+                        bootstrap::uv_version(&uv).await?,
                         uv.display()
                     );
                     match package::Python::installed(uv) {
@@ -194,9 +222,36 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     }
 }
 
+async fn start(mut args: SolveArgs, device_auth: bool) -> Result<u8> {
+    // Keep the example available from any working directory. Never use a file
+    // named first.mps in the caller's directory unless explicitly requested.
+    let example;
+    if let Some(path) = &args.mps {
+        ensure!(path.is_file(), "No model file at {}", path.display());
+    } else {
+        example = tempfile::tempdir()?;
+        let path = example.path().join("first.mps");
+        std::fs::write(&path, include_bytes!("../../../examples/first.mps"))?;
+        args.mps = Some(path);
+        eprintln!("Using the bundled first.mps example. Expected objective 4.");
+    }
+    // Validate options before approving downloads or asking for authentication.
+    let yes = args.yes;
+    let config = Settings::load()?.resolve(args)?;
+    eprintln!(
+        "Live solve · remote inference may use account quota. Model data and tool output may enter the agent context."
+    );
+    eprintln!("[1/3] Checking the solver, Python and Lean");
+    bootstrap::quick_setup(yes).await?;
+    launch(config, yes, Some(device_auth)).await
+}
+
 async fn solve(args: SolveArgs) -> Result<u8> {
     let yes = args.yes;
-    let mut config = Settings::load()?.resolve(args)?;
+    launch(Settings::load()?.resolve(args)?, yes, None).await
+}
+
+async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>) -> Result<u8> {
     let metadata =
         std::fs::metadata(&config.mps).with_context(|| format!("open {}", config.mps.display()))?;
     ensure!(
@@ -209,7 +264,26 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())),
         agent::auth::Installation::locate(),
     )?;
-    codex.require_login(config.settings.ui.enabled).await?;
+    if let Some(device_auth) = start {
+        use std::io::IsTerminal;
+        eprintln!("[2/3] Checking Codex sign-in");
+        if !codex.authenticated().await? {
+            ensure!(
+                std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+                "AUTH_REQUIRED: run {0} login in a terminal and rerun {0} start",
+                tui::command_name()
+            );
+            codex
+                .login(
+                    false,
+                    device_auth || std::env::var_os("SSH_CONNECTION").is_some(),
+                )
+                .await?;
+        }
+        eprintln!("[3/3] Starting the solve");
+    } else {
+        codex.require_login(config.settings.ui.enabled).await?;
+    }
     let format = config.format;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
@@ -221,7 +295,7 @@ async fn solve(args: SolveArgs) -> Result<u8> {
         Format::Jsonl => {}
         Format::Text => {
             let r = &outcome.result;
-            println!("{:?} | {:.3} s", r.status, r.elapsed_seconds);
+            tui::print_outcome(r);
             if r.no_verify {
                 println!("--no-verify · formal verification off, MIPLIB solution checks on");
             }

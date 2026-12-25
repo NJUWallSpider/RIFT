@@ -44,6 +44,7 @@ pub struct Worker {
     pub path: PathBuf,
     pub manifest: BaselineManifest,
     pub(crate) injections: Option<watch::Receiver<SolveSnapshot>>,
+    pub(crate) display: Option<Arc<crate::tui::History>>,
     library: Option<PathBuf>,
 }
 
@@ -75,6 +76,7 @@ impl Worker {
             path,
             library,
             injections: None,
+            display: None,
             manifest: BaselineManifest {
                 name: probe.backend,
                 version: probe.version,
@@ -300,7 +302,14 @@ async fn drive(
     })
     .await?;
     let exchange = async {
-        let events = read_events(stdout, paths, &worker.manifest.version, &artifacts, sink);
+        let events = read_events(
+            stdout,
+            paths,
+            &worker.manifest.version,
+            &artifacts,
+            sink,
+            worker.display.as_deref(),
+        );
         tokio::pin!(events);
         if let (Some(view), Some(input)) = (worker.injections, process.child.stdin.take()) {
             // Keep draining solver events even if the optional input pipe closes.
@@ -392,6 +401,7 @@ async fn read_events(
     version: &str,
     artifacts: &ArtifactStore,
     sink: &EventSink,
+    display: Option<&crate::tui::History>,
 ) -> Result<Option<String>> {
     let mut stdout = BufReader::new(stdout);
     let mut log = tokio::fs::File::create(paths.baseline.join("stdout.log")).await?;
@@ -415,7 +425,11 @@ async fn read_events(
                 log.write_all(text.as_bytes()).await?;
                 forwarded.write_all(text.as_bytes()).await?;
             }
-            WorkerMessage::Progress { .. } => {}
+            WorkerMessage::Progress { nodes } => {
+                if let Some(display) = display {
+                    display.record_nodes(nodes);
+                }
+            }
             WorkerMessage::Incumbent { solution_bytes } => {
                 if confirmations.len() == 2 {
                     finish_incumbent(&mut confirmations, &mut incumbent).await?;

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Run parallel LP/MILP solve lanes on an MPS model",
+    about = "Solve LP and MIP models with a native solver and a proof-producing agent",
+    after_help = "Start with an offline case study\n  rift demo\n\nSet up and solve in one command\n  rift start [model.mps]\n\nOr run each step separately\n  rift setup\n  rift login\n  rift solve model.mps\n\nLive solves use remote inference. Model data and tool output can enter the agent context.",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
     arg_required_else_help = true
@@ -20,6 +21,41 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Watch the recorded markshare2 solve offline. No setup or login required.
+    Demo {
+        /// Print a plain-text timeline instead of opening the dashboard.
+        #[arg(long)]
+        no_tui: bool,
+        /// Display language. Defaults to the terminal locale.
+        #[arg(long, value_parser = ["en", "zh"])]
+        language: Option<String>,
+        /// Terminal palette.
+        #[arg(long, value_enum, default_value = "auto")]
+        theme: Theme,
+    },
+    /// Prepare RIFT, sign in if needed, then solve a model or the bundled example.
+    #[command(
+        after_help = "Live solves use remote inference and may consume account quota. For a free offline walkthrough, run rift demo."
+    )]
+    Start {
+        /// Your .mps or .mps.gz file. Defaults to the built-in first.mps example.
+        mps: Option<PathBuf>,
+        /// Approve the required dependency downloads.
+        #[arg(short, long)]
+        yes: bool,
+        /// Use a device code when signing in on a headless machine.
+        #[arg(long)]
+        device_auth: bool,
+        /// Print the result without opening the dashboard.
+        #[arg(long)]
+        no_tui: bool,
+        /// Wall-clock budget in seconds for the solve.
+        #[arg(long)]
+        time_limit: Option<f64>,
+        /// Dashboard and Observer language.
+        #[arg(long, value_parser = ["en", "zh"])]
+        language: Option<String>,
+    },
     /// Solve an LP or MILP model.
     Solve {
         #[command(flatten)]
@@ -52,8 +88,10 @@ pub enum Command {
     },
     /// Check RIFT's Codex login and sign in if needed.
     Login {
+        /// Use OPENAI_API_KEY from the environment.
         #[arg(long, conflicts_with = "device_auth")]
         with_api_key: bool,
+        /// Sign in from an SSH or headless session using a device code.
         #[arg(long)]
         device_auth: bool,
         /// Approve downloading the pinned Codex CLI if missing.
@@ -141,15 +179,18 @@ pub enum SandboxProbe {
     },
 }
 
-#[derive(Clone, Args)]
+#[derive(Clone, Default, Args)]
 pub struct SolveArgs {
+    /// Path to a .mps or .mps.gz model.
     #[arg(required = true)]
     pub mps: Option<PathBuf>,
     /// Approve the downloads required for this solve.
     #[arg(short, long)]
     pub yes: bool,
+    /// Native solver for Baseline (default HiGHS).
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,
+    /// Wall-clock budget in seconds, including agent work and proof checks.
     #[arg(long)]
     pub time_limit: Option<f64>,
     /// Relative gap tolerance for optimality, expressed as a fraction.
@@ -173,28 +214,40 @@ pub struct SolveArgs {
     /// Shared solve memory cap in MiB (Linux, requires delegated cgroup v2).
     #[arg(long)]
     pub memory_limit_mib: Option<std::num::NonZeroU32>,
+    /// Adaptive solver access. Use open, baseline-only, all or a comma-separated list.
     #[arg(long)]
     pub agent_backends: Option<BackendPolicy>,
+    /// Network access for agent tools. Remote inference is still required when off.
     #[arg(long, value_enum)]
     pub network: Option<NetworkPolicy>,
+    /// Skip the read-only Observer and its inference calls.
     #[arg(long)]
     pub no_observer: bool,
+    /// Print the result without opening the live dashboard.
     #[arg(long)]
     pub no_tui: bool,
+    /// Dashboard palette.
     #[arg(long, value_enum)]
     pub theme: Option<Theme>,
+    /// Dashboard and Observer language (en, zh or auto).
     #[arg(long)]
     pub language: Option<String>,
+    /// Model for the Adaptive agent.
     #[arg(long)]
     pub model: Option<String>,
+    /// Reasoning effort for Adaptive.
     #[arg(long)]
     pub effort: Option<String>,
+    /// Model for the read-only Observer.
     #[arg(long)]
     pub observer_model: Option<String>,
+    /// Reasoning effort for the Observer.
     #[arg(long)]
     pub observer_effort: Option<String>,
+    /// Save another copy of the final result as JSON.
     #[arg(long)]
     pub output: Option<PathBuf>,
+    /// Output mode. JSON and JSONL disable the dashboard.
     #[arg(long, value_enum)]
     pub format: Option<Format>,
 }
@@ -250,7 +303,8 @@ mod tests {
             assert!(!listed(name), "{name} appeared in public help");
         }
         for name in [
-            "solve", "setup", "login", "logout", "verify", "backends", "doctor", "config",
+            "demo", "start", "solve", "setup", "login", "logout", "verify", "backends", "doctor",
+            "config",
         ] {
             assert!(listed(name), "{name} was missing from public help");
         }

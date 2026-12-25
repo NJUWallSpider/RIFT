@@ -113,7 +113,7 @@ mod tests {
         );
         assert_eq!(
             project["tool"]["uv"]["required-version"].as_str().unwrap(),
-            format!("=={}", dependencies::version("uv"))
+            dependencies::version("uv")
         );
         assert_eq!(
             include_str!("../../../.python-version").trim(),

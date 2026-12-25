@@ -1,111 +1,92 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/logos/rift-horizontal-on-dark.svg">
-    <img src="brand/logos/rift-horizontal-on-light.svg" width="330" alt="RIFT">
+    <img src="brand/logos/rift-horizontal-on-light.svg" width="238" alt="RIFT">
   </picture>
 </h1>
 
-**Mixed-Integer Programming with LLM-Driven Solve-Time Algorithm Design**
+**Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
 
-[Get started](#installation) · [Paper](https://arxiv.org/abs/2612.10892) · [Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Reproducibility](#reproducibility) · [License](#license) · [简体中文](README.zh-CN.md)
+[Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
 
-## What is RIFT?
+RIFT pairs a conventional mixed-integer programming solver with an LLM agent. The agent designs algorithms for the current instance. RIFT decides which global claims would justify stopping and independently checks a Lean proof before relying on an agent's claim.
 
-RIFT runs a native LP/MILP solver alongside one Adaptive Codex agent. By default, Adaptive searches with authorized tools and proves bounds, infeasibility or unboundedness in Lean. Adaptive must bind its Lean model to the original MPS by exact rational comparison. A resident Lean process independently checks the proof on that same model. A read-only Observer reports progress. [Lean modeling guide](docs/modeling.md)
+**236 of 240 instances solved** on MIPLIB 2017 Benchmark v2. Agent proofs were decisive in **111** cases, including **8 of the 9** instances Gurobi-8 left unsolved. The one-hour budget per instance included remote inference, algorithm design, execution and proof checking. The target relative gap was **0.01%**.
 
-For a comparison using the v0.1 acceptance rules, run `rift solve examples/first.mps --no-verify`. RIFT skips Lean preparation, binding and proof review. Adaptive can finish with a global bound that closes the gap against a MIPLIB-checked solution, or a consistent infeasibility or unboundedness report. Group runs by the `no_verify` field in `result.json`. Conclusions based on these reports retain `termination.trust = "agent_reported"` and need independent review.
+## Watch a solve
 
-For MIP models, RIFT sends verified improvements from Adaptive to the running HiGHS 1.16.1 solver for pruning. Use `--no-inject-solutions` to [disable injection](docs/configuration.md#highs-solution-injection).
+On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **0**? Watch the lower bound stay at 0 while the agent builds a proof.
+
+[![Recorded markshare2 dashboard. The agent reports 1. The dual bound changes from 0 to 0.9999 only after independent proof acceptance.](docs/assets/markshare2.gif)](docs/reproducibility.md#the-markshare2-run)
+
+```bash
+./rift demo
+```
+
+Run this in a checkout of `main` or an unpacked **0.6.0-rc.1** archive. A [source build](docs/installation.md#build-from-source) needs Rust, a C++ toolchain and development libraries. The archive works offline immediately. Playback needs no account, Lean setup, solver installation or inference quota.
+
+**Space** pauses or resumes. **← / →** step through the case. **+ / −** adjust speed. Press **5** for the proof, **1** for the dashboard, **?** for help or **Q** to leave. Use `./rift demo --no-tui` for a text walkthrough.
+
+## Run your own model
+
+[macOS on Apple Silicon and Ubuntu x86-64](docs/installation.md) · [Windows x64 with WSL 2](docs/windows.md)
 
 > [!IMPORTANT]
-> **Model contents and tool output may enter remote model context.** The default `--network off` restricts Agent tools' public network access and disables web search. Codex still connects to a remote model service. The `baseline-only` backend policy limits which solver Adaptive can use. Adaptive still runs. [Data and tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
+> Live solves use remote Codex inference and may consume account quota. Model contents and tool output may enter the remote context, including with `--network off`. Use data you are authorized to share. [Tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
 
-## Demo
-
-[![Actual RIFT terminal after solving first.mps. The primal and dual bounds are both 4, the gap is zero, and the terminal marks the solution MIPLIB verified.](docs/assets/first-tui.png)](docs/assets/first-tui.png)
-
-The screenshot and benchmark describe the original RIFT release. The small example has objective **4**. On a larger instance, Adaptive generated a C++ enumerator during the solve, screened more than 2.5 billion subsets, and supplied the bound that closed the gap. [See the terminal run and the method](docs/reproducibility.md#algorithm-design-on-rmatr200-p5)
-
-## Benchmark Results
-
-MIPLIB 2017 Benchmark v2 · 240 instances · 3,600 s per instance · 0.01% target relative gap
-
-| System | Instances solved |
-| --- | ---: |
-| **RIFT** | **225** |
-| Gurobi 14.0, 8 cores | 222 |
-| HiGHS + CP-SAT, 4 + 4 cores | 161 |
-| HiGHS 1.16.0, 8 cores | 156 |
-
-[![Cumulative instances solved from 0.1 seconds to one hour. Gurobi leads early. At one hour RIFT reaches 225, Gurobi 222, the fixed portfolio 161, and HiGHS 156.](docs/assets/benchmark-cumulative.svg)](docs/assets/benchmark-cumulative.svg)
-
-All systems used the same anonymized and permuted inputs and the same local limits of 8 cores and 24 GiB per instance. RIFT also used remote model inference. Post-run review accepted 225 of RIFT's 227 reported successful terminations. [Protocol and aggregate data](docs/reproducibility.md#benchmark-protocol)
-
-## Installation
-
-RIFT targets Apple Silicon on macOS 15 or later and x86-64 on Ubuntu 24.04. With uv 0.13.12 on `PATH`, extract the matching release archive and add its `bin/` directory to `PATH`. The archive includes the example below. The installation guide covers checksum verification, building from source, and getting a CI artifact. [GitHub Releases](https://github.com/NJUWallSpider/RIFT/releases) · [Installation guide](docs/installation.md)
-
-## Quick Start
-
-Put `rift`, Git and elan on `PATH`. Run these commands from an extracted release or source checkout. Setup prepares one shared Python environment with `highspy`, builds the Lean library and checks native model compilation. Rerun `rift setup` after upgrading. Solves reuse the installed packages.
-
-```sh
-rift setup
-rift login
-rift solve examples/first.mps
+```bash
+./rift start
 ```
 
-The example has objective **4**. RIFT prints the path to `result.json` when the display closes. To use your own model, pass its `.mps` or `.mps.gz` path. [Command-line and configuration guide](docs/configuration.md)
+The first run prepares HiGHS, Python and Lean, checks your sign-in and solves [first.mps](examples/first.mps). Expect an objective of **4**. Review the downloads and sign in when prompted. [Setup](docs/installation.md#set-up-runtime-dependencies) reuses any stable `uv` in `>=0.11.23,<0.15.0` and offers a private copy otherwise.
 
-Use `--threads 4` for four threads per lane or `--baseline-threads 2 --adaptive-threads 6` to set separate budgets. See [CPU and memory limits](docs/configuration.md#cpu-and-memory-limits) for the Linux cgroup requirements and a systemd example.
+To solve your own model on the first launch, pass its path.
 
-## How It Works
-
-```mermaid
-flowchart TD
-  M["MPS model"] --> B["Baseline solver"]
-  M --> A["Adaptive · search and proof"]
-  A <-->|Search| S["Authorized tools"]
-  A <-->|Optional solver calls| L["Lean · HiGHS or CP-SAT"]
-  A -->|Model snapshot| E["Exact MPS comparison"]
-  E -->|Binding status| C["Controller"]
-  B -->|Bounds and solutions| C
-  A -->|Reports and compiled modules| C
-  C -->|Versioned goal| A
-  C <-->|Goal and frozen modules / verdict| K["Lean Replay"]
-  C <-->|Check solutions| V["MIPLIB Checker"]
-  C --> R["Result, journal and TUI"]
-  R --> O["Read-only Observer"]
+```bash
+./rift start path/to/model.mps.gz
 ```
 
-Baseline can stop immediately when its own dual meets the configured gap against either lane’s best verified solution, or when it establishes infeasibility or unboundedness. Adaptive reports progress at any time. By default, the controller issues a proof goal when a report can close the run. Adaptive runs `rift model bind --module BaseModel --decl baseModel` as soon as the original model is ready. Once binding passes, it can submit the proof with `rift proof finish ./olean` and retry after rejection. [Architecture](docs/architecture.md)
+After setup, use `./rift solve` for the full set of options. Press **Q** after the solve finishes to see the path to `result.json`. During a live run **Q** requests cancellation.
 
-## Reproducibility
-
-The repository includes the smoke-test model, the exact software revision used for the benchmark, the experimental protocol, and data for redrawing the cumulative comparison. The case walkthrough identifies what Adaptive generated and what was checked. [Reproducibility guide](docs/reproducibility.md)
-
-## Correctness and Trust
-
-The MIPLIB Checker verifies candidates and recomputes their objectives. `agent_reported` identifies Adaptive mathematical reports. `solver_reported` identifies Baseline conclusions. `lean_replayed` means the kernel checked the theorem for the model bound to the input MPS and RIFT matched any solver premises against host-managed solves in this session. See `proof.replay.solver_dependencies`. Replay does not recompute native checks from `native_decide`, `decide +native` or `bv_decide`. Check `proof`, `termination.trust` and the actual bounds. [Result semantics and verification](docs/result-semantics.md)
-
-## Citation
-
-If you reference RIFT's methods or benchmark results, cite the paper by Haozhen Bai, Qian Hu, and Caihua Chen (2026). [arXiv:2612.10892](https://arxiv.org/abs/2612.10892)
-
-```bibtex
-@misc{bai2026mixedintegerprogrammingllmdrivensolvetime,
-  title         = {Mixed-Integer Programming with {LLM}-Driven Solve-Time Algorithm Design},
-  author        = {Haozhen Bai and Qian Hu and Caihua Chen},
-  year          = {2026},
-  eprint        = {2612.10892},
-  archivePrefix = {arXiv},
-  primaryClass  = {math.OC},
-  url           = {https://arxiv.org/abs/2612.10892}
-}
+```bash
+./rift solve examples/demand.mps --time-limit 300 --relative-gap 0.0001
+./rift solve examples/first.mps --format json --output result.json
 ```
 
-## License
+Prefer to review each step separately? Run `./rift setup`, `./rift login` and `./rift solve examples/first.mps`. Check the environment with `./rift doctor`.
 
-RIFT's source code and prompts are licensed under Apache 2.0. Third-party components carry their own license terms. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
+## What permits a stop?
 
-[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+| Evidence | What the Controller can use |
+| --- | --- |
+| Checked candidate | The MIPLIB Checker tests the assignment against the input with numerical tolerances and recomputes its objective. An improvement can help the live HiGHS search. |
+| Baseline conclusion | The conventional solver can finish independently under its own trust assumptions. |
+| Adaptive claim | With proof checks enabled by default, the claim stays provisional until the proof passes for the model bound to the original MPS. |
+
+In the replay, the verified candidate has value 1. The agent rules out 0 with a custom search over four groups of binary variables. The Controller needs a lower bound of **0.9999** for its gap target. That is the bound recorded when the proof passes. [Follow the mathematics and timestamps](docs/reproducibility.md#the-markshare2-run).
+
+RIFT checks compiled proof terms and audits their dependencies. Native computation and managed solver results carry explicit trust assumptions. Inspect `termination.trust`, `dual_trust` and `proof.replay` in the result. [Result semantics](docs/result-semantics.md) · [Architecture](docs/architecture.md) · [Lean modeling](docs/modeling.md)
+
+## Benchmark results
+
+All five configurations used the same anonymized, row- and column-permuted instances. RIFT used two local cores for HiGHS and six for Adaptive, plus remote inference. The suffixes give physical core counts.
+
+| Method | Solved | Feasible | SGM-1 (s) | PAR-2 (s) |
+| --- | ---: | ---: | ---: | ---: |
+| **RIFT** | **236** | **233** | 144.23 | **435.20** |
+| Gurobi-8 | 231 | 231 | **43.12** | 488.62 |
+| HiGHS-8 | 169 | 224 | 296.82 | 2,458.31 |
+| HiGHS-4 | 162 | 225 | 344.37 | 2,657.73 |
+| HiGHS-4 ∥ CP-SAT-4 (simulated) | 172 | 227 | 232.12 | 2,331.76 |
+
+Gurobi-8 was faster on 190 of the 228 jointly solved instances. At one hour, RIFT had closed 229 gaps and proved infeasibility on 7 instances. Baseline supported 125 stops and independently checked Adaptive proofs supported 111.
+
+![Cumulative solved instances. At one minute Gurobi-8 leads 138 to 64. At 30 minutes RIFT leads 233 to 224.](docs/assets/benchmark-cumulative.svg)
+
+[Experimental protocol and case study](docs/reproducibility.md) · [Aggregate curve data](docs/assets/benchmark-cumulative.csv) · [Experiment revision v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
+
+## Project
+
+[Installation](docs/installation.md) · [Configuration and keys](docs/configuration.md) · [Software citation](CITATION.cff) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+RIFT's source code and prompts are licensed under Apache 2.0. Third-party components carry their own terms. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)

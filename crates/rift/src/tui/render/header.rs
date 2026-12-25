@@ -1,3 +1,4 @@
+//! Session identity, mode and time budget, including on narrow terminals.
 use super::{Ctx, format};
 use ratatui::{
     Frame,
@@ -8,176 +9,130 @@ use ratatui::{
 };
 use rift_core::{
     bounds::ObjectiveSense,
-    event::Lane,
+    claim::TrustLevel,
     state::{SessionPhase, TerminationReason},
 };
 
 pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let p = cx.p;
-    let info = &cx.app.info;
+    let (label, ink) = status(cx);
     let row = Rect::new(area.x, area.y, area.width, 1);
+    let time = format::clock(cx.spent());
+    let budget = format::clock(cx.app.info.time_limit_ms);
+    let timer = if area.width >= 64 {
+        format!("  {time} / {budget} ")
+    } else {
+        format!(" {time} ")
+    };
+    let mut right = Line::from(vec![
+        Span::styled(
+            format!("● {label}"),
+            Style::new().fg(ink).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(&timer, cx.fg()),
+    ]);
+    if right.width() + 28 > area.width as usize {
+        right = Line::styled(
+            format!(" {label} "),
+            Style::new().fg(ink).add_modifier(Modifier::BOLD),
+        );
+    }
+    let left = Rect {
+        width: area.width.saturating_sub(right.width() as u16 + 1),
+        ..row
+    };
     let sense = match cx.state.objective_sense {
         ObjectiveSense::Minimize => cx.t("min", "最小化"),
         ObjectiveSense::Maximize => cx.t("max", "最大化"),
     };
-    let mut left = vec![
-        Span::styled(" ◤", Style::new().fg(p.foreground)),
-        Span::styled("╱", Style::new().fg(p.rift).add_modifier(Modifier::BOLD)),
-        Span::styled("▌ ", Style::new().fg(p.foreground)),
-        Span::styled(
-            "R I F T",
-            Style::new().fg(p.foreground).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("   ", cx.faint()),
-        Span::styled(info.model.clone(), cx.fg().add_modifier(Modifier::BOLD)),
-        Span::styled(format!("  {sense}"), cx.muted()),
-    ];
-    if area.width >= 110 {
-        left.push(Span::styled("    ", cx.faint()));
-        left.push(Span::styled(info.baseline.clone(), Style::new().fg(p.old)));
-        left.push(Span::styled(" ╱ ", Style::new().fg(p.rift)));
-        let agent = cx
-            .state
-            .adaptive_model
-            .clone()
-            .unwrap_or_else(|| info.agent.clone());
-        left.push(Span::styled(agent, Style::new().fg(p.rift)));
-    }
-    frame.render_widget(Paragraph::new(Line::from(left)), row);
-
-    let (status, color) = status(cx);
-    let spent = cx.spent();
-    let limit = info.time_limit_ms.max(1);
-    let bar_width = if area.width >= 100 { 14 } else { 8 };
-    let filled = (spent as f64 / limit as f64 * bar_width as f64 * 8.0).round() as usize;
-    let mut right = vec![
-        Span::styled("● ", Style::new().fg(color)),
-        Span::styled(status, Style::new().fg(color).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            format!(
-                "   {} / {} ",
-                format::clock(spent),
-                format::clock(info.time_limit_ms)
-            ),
-            cx.fg(),
-        ),
-    ];
-    right.extend(bar(filled, bar_width, p.muted, p.hairline));
-    right.push(Span::raw(" "));
-    if area.width >= 64 {
-        frame.render_widget(Paragraph::new(Line::from(right).right_aligned()), row);
-    }
-
-    let second = Rect::new(area.x, area.y + 1, area.width, 1);
-    let mut detail = vec![Span::styled("    ", cx.faint())];
-    if let Some(termination) = &cx.state.termination {
-        let lane = proved_by(cx);
-        let mut text = String::new();
-        if let Some(lane) = lane {
-            text.push_str(&format!(
-                "{} {}",
-                cx.t("concluded by", "结论来自"),
-                cx.app.lang.lane(lane)
-            ));
-        }
-        if let Some(trust) = termination.trust {
-            if !text.is_empty() {
-                text.push_str(" · ");
-            }
-            text.push_str(cx.app.lang.trust(trust));
-        }
-        if let Some(detail_text) = &termination.detail {
-            if !text.is_empty() {
-                text.push_str(" · ");
-            }
-            text.push_str(&super::super::feed::first_line(detail_text, 100));
-        }
-        if text.is_empty() {
-            text = format!(
-                "{} {}",
-                cx.t("finished after", "运行时长"),
-                format::span(termination.elapsed_ms)
-            );
-        }
-        detail.push(Span::styled(text, Style::new().fg(color)));
+    let mut spans = if area.width < 58 {
+        vec![Span::styled(" RIFT ", cx.label())]
     } else {
-        let mut parts = vec![format!(
-            "{} {}",
-            cx.t("gap target", "差距目标"),
-            format::percent(info.gap_limit)
-        )];
-        if info.baseline_threads == info.adaptive_threads {
-            parts.push(format!(
-                "{} {}",
-                info.baseline_threads,
-                cx.t("cores per lane", "核/路线")
-            ));
-        } else {
-            parts.push(format!(
-                "{} {} / {} {} {}",
-                cx.t("Baseline", "基线"),
-                info.baseline_threads,
-                cx.t("Adaptive", "自适应"),
-                info.adaptive_threads,
-                cx.t("cores", "核")
-            ));
-        }
-        if cx.state.pending_verifications > 0 {
-            parts.push(format!(
-                "{} {}",
-                cx.state.pending_verifications,
-                cx.t("verifying", "个待核验")
-            ));
-        }
-        detail.push(Span::styled(parts.join("  ·  "), cx.muted()));
+        vec![
+            Span::styled(" ◢", cx.fg()),
+            Span::styled("╱", Style::new().fg(p.rift).add_modifier(Modifier::BOLD)),
+            Span::styled("◤ RIFT ", cx.fg().add_modifier(Modifier::BOLD)),
+        ]
+    };
+    if cx.app.replay.is_some() {
+        spans.push(Span::styled(
+            cx.t(" REPLAY ", " 回放 "),
+            Style::new()
+                .fg(p.background)
+                .bg(p.rift)
+                .add_modifier(Modifier::BOLD),
+        ));
     }
-    frame.render_widget(Paragraph::new(Line::from(detail)), second);
+    spans.push(Span::styled(
+        format!(
+            "  {}",
+            super::super::feed::first_line(&cx.app.info.model, 128)
+        ),
+        cx.fg().add_modifier(Modifier::BOLD),
+    ));
+    if spans.iter().map(Span::width).sum::<usize>()
+        + 2
+        + unicode_width::UnicodeWidthStr::width(sense)
+        <= left.width as usize
+    {
+        spans.push(Span::styled(format!("  {sense}"), cx.muted()));
+    }
+    if let Some(playback) = cx.app.replay
+        && area.width >= 88
+    {
+        spans.push(Span::styled(
+            format!("   {}", playback.label(cx.app.lang)),
+            Style::new().fg(p.rift),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), left);
+    frame.render_widget(Paragraph::new(right.right_aligned()), row);
+
+    let spent = cx.spent();
+    let limit = cx.app.info.time_limit_ms.max(1);
+    let used = ((area.width as u64 * spent) / limit) as usize;
+    let track = Line::from(vec![
+        Span::styled("━".repeat(used), Style::new().fg(p.rift)),
+        Span::styled(
+            "─".repeat(area.width as usize - used),
+            Style::new().fg(p.hairline),
+        ),
+    ]);
+    frame.render_widget(
+        Paragraph::new(track),
+        Rect {
+            y: area.y + 1,
+            ..row
+        },
+    );
 }
 
-fn bar(eighths: usize, width: usize, fill: Color, empty: Color) -> Vec<Span<'static>> {
-    const PARTS: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
-    let full = (eighths / 8).min(width);
-    let part = if full < width { PARTS[eighths % 8] } else { "" };
-    let rest = width - full - usize::from(!part.is_empty());
-    vec![
-        Span::styled("█".repeat(full), Style::new().fg(fill)),
-        Span::styled(part, Style::new().fg(fill).bg(empty)),
-        Span::styled("█".repeat(rest), Style::new().fg(empty)),
-    ]
-}
-
-pub fn status(cx: &Ctx<'_>) -> (String, Color) {
+pub fn status(cx: &Ctx<'_>) -> (&'static str, Color) {
     let p = cx.p;
-    if let Some(termination) = &cx.state.termination {
-        let color = match termination.reason {
+    if let Some(t) = &cx.state.termination {
+        let success = matches!(
+            t.reason,
             TerminationReason::Optimal
-            | TerminationReason::Infeasible
-            | TerminationReason::Unbounded => p.ok,
-            TerminationReason::Inconsistent | TerminationReason::Error => p.error,
+                | TerminationReason::Infeasible
+                | TerminationReason::Unbounded
+        );
+        if success && t.trust == Some(TrustLevel::AgentReported) {
+            return (cx.t("REPORTED", "未证报告"), p.warning);
+        }
+        if t.reason == TerminationReason::Optimal {
+            return (cx.t("SOLVED", "已达标"), p.ok);
+        }
+        let color = match t.reason {
+            TerminationReason::Infeasible | TerminationReason::Unbounded => p.ok,
+            TerminationReason::Error | TerminationReason::Inconsistent => p.error,
             _ => p.warning,
         };
-        return (cx.app.lang.reason(termination.reason).into(), color);
+        return (cx.app.lang.reason(t.reason), color);
     }
-    let color = match cx.state.phase {
-        SessionPhase::Running => p.rift,
-        _ => p.muted,
+    let color = if cx.state.phase == SessionPhase::Running {
+        p.rift
+    } else {
+        p.muted
     };
-    (cx.app.lang.phase(cx.state.phase).into(), color)
-}
-
-/// Which lane's claims support the conclusion, when they all come from one lane.
-pub fn proved_by(cx: &Ctx<'_>) -> Option<Lane> {
-    let termination = cx.state.termination.as_ref()?;
-    let supporting = &termination.supporting_claims;
-    let lanes: Vec<Lane> = [
-        cx.state.effective.primal.map(|p| p.bound),
-        cx.state.effective.dual,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|bound| supporting.contains(&bound.claim_id))
-    .map(|bound| bound.source)
-    .collect();
-    let first = *lanes.first()?;
-    lanes.iter().all(|&lane| lane == first).then_some(first)
+    (cx.app.lang.phase(cx.state.phase), color)
 }

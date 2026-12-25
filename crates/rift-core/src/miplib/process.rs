@@ -27,9 +27,13 @@ pub(super) fn executable() -> Result<PathBuf, VerificationError> {
     if sibling.is_file() {
         return Ok(sibling);
     }
-    let built = Path::new(env!("RIFT_BUILT_SOLCHECKER"));
-    if built.is_file() {
-        return Ok(built.to_owned());
+    // Only a source build can use its Cargo output directory. An extracted
+    // package must use its own checker (or the explicit override above).
+    if option_env!("RIFT_PACKAGE_BUILD").is_none() {
+        let built = Path::new(env!("RIFT_BUILT_SOLCHECKER"));
+        if built.is_file() {
+            return Ok(built.to_owned());
+        }
     }
     Err(checker_error(format!(
         "cannot find {}. Install the matching RIFT release or set RIFT_SOLCHECKER_PATH",

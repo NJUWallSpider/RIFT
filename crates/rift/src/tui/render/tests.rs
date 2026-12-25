@@ -94,13 +94,14 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
             let mut app = App::new(&paths, &config, mode);
             app.lang = lang;
             let (rift, baseline, observer) = match lang {
-                Lang::En => ("A D A P T I V E", "B A S E L I N E", "O B S E R V E R"),
+                Lang::En => ("Adaptive", "Baseline", "Observer"),
                 Lang::Zh => ("自适应", "基线", "观察员"),
             };
             for (width, height) in [(160, 45), (100, 32)] {
                 let (text, _) = screen(&app, &state, width, height);
-                let counts = lang.pick("Baseline 2 / Adaptive 6 cores", "基线 2 / 自适应 6 核");
-                for label in ["R I F T", "fixture.mps", rift, baseline, observer, counts] {
+                let counts = lang.pick("2 threads", "2 线程");
+                assert!(text.contains(lang.pick("6 threads", "6 线程")), "{text}");
+                for label in ["RIFT", "fixture.mps", rift, baseline, observer, counts] {
                     assert!(
                         text.contains(label),
                         "{mode:?} {lang:?} {width}x{height}: {label}\n{text}"
@@ -111,7 +112,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
             direct.no_verify = true;
             let (text, _) = screen(&app, &direct, 160, 45);
             assert!(
-                text.contains(lang.pick("Formal verification off", "形式化验证已关闭")),
+                text.contains(lang.pick("Proofs off", "证明已关闭")),
                 "{text}"
             );
             assert!(text.contains("MIPLIB"), "{text}");
@@ -125,7 +126,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
                     Lang::En => ("Adaptive", "Baseline"),
                     Lang::Zh => ("自适应", "基线"),
                 };
-                for label in ["R I F T", "fixture.mps", rift, baseline] {
+                for label in ["RIFT", "fixture.mps", rift, baseline] {
                     assert!(
                         text.contains(label),
                         "{mode:?} {lang:?} {width}x{height}: {label}\n{text}"
@@ -134,7 +135,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
             }
             let (text, _) = screen(&app, &preparing, 120, 36);
             assert!(
-                text.contains(app.lang.pick("Invent how", "发明求解")),
+                text.contains(app.lang.pick("Algorithms on Demand", "按需设计算法")),
                 "{text}"
             );
             let (text, _) = screen(&app, &state, 38, 10);
@@ -230,14 +231,25 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
                 (40, 12),
             ] {
                 let (text, _) = screen(&app, &state, width, height);
+                assert!(text.contains(lang.pick("matched", "一致")), "{text}");
+                app.view = View::Proof;
+                let (detail, _) = screen(&app, &state, width, height);
                 for label in ["Demand.base", "#2", lang.pick("matched", "一致"), "PASS"] {
-                    assert!(text.contains(label), "{label} in {width}x{height}\n{text}");
+                    assert!(
+                        detail.contains(label),
+                        "{label} in {width}x{height}\n{detail}"
+                    );
                 }
+                app.view = View::Overview;
                 if width >= 76 {
                     assert!(text.contains("SOLVING"), "{text}");
                 }
-                assert!(!text.contains(lang.pick("Lean verified", "Lean 验收通过")));
-                assert!(!text.contains(lang.pick("C O N V E R G E N C E", "收敛")));
+                assert!(!text.contains(lang.pick("Proof accepted", "证明已验收")));
+                assert!(
+                    text.contains(lang.pick("PRIMAL", "原始界"))
+                        && text.contains(lang.pick("DUAL", "对偶界")),
+                    "{text}"
+                );
             }
         }
         let (text, _) = screen(&app, &state, 160, 40);
@@ -251,7 +263,7 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
         assert!(
             screen(&app, &state, 100, 32)
                 .0
-                .contains(lang.pick("Lean verified", "Lean 验收通过"))
+                .contains(lang.pick("Proof accepted", "证明已验收"))
         );
         app.view = View::Timeline;
         assert!(
@@ -259,6 +271,49 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
                 .0
                 .contains(lang.pick("binding", "绑定"))
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn summary_uses_the_actual_decision_even_if_a_proof_exists() -> anyhow::Result<()> {
+    use rift_core::{
+        claim::TrustLevel::*,
+        state::{Termination, TerminationReason::*},
+    };
+    let args = crate::cli::Cli::try_parse_from(["rift", "case.mps"])?;
+    let temp = tempfile::tempdir()?;
+    let paths = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
+    let mut app = App::new(
+        &paths,
+        &Settings::default().resolve(args.solve)?,
+        Mode::Light,
+    );
+    app.lang = Lang::En;
+    let (mut state, _) = scenario(&mut app);
+    state.phase = SessionPhase::Finished;
+    for (reason, trust, label) in [
+        (Optimal, Some(SolverReported), "Baseline · solver result"),
+        (Infeasible, Some(SolverReported), "INFEASIBLE"),
+        (Unbounded, Some(SolverReported), "UNBOUNDED"),
+        (Optimal, Some(AgentReported), "REPORTED"),
+        (TimeLimit, None, "TIME LIMIT"),
+        (Inconsistent, None, "INCONSISTENT"),
+    ] {
+        state.no_verify = trust == Some(AgentReported);
+        state.termination = Some(Termination {
+            reason,
+            trust,
+            elapsed_ms: 60_000,
+            supporting_claims: vec![],
+            detail: None,
+        });
+        let (frame, _) = screen(&app, &state, 100, 32);
+        assert!(frame.contains(label), "{frame}");
+        assert!(!frame.contains("proof accepted"), "{frame}");
+        if reason != Optimal || state.no_verify {
+            assert!(!frame.contains("SOLVED"), "{frame}");
+        }
     }
     Ok(())
 }

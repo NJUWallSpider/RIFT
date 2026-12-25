@@ -31,10 +31,10 @@ jobs:
       - name: Install GMP headers on macOS
         if: runner.os == 'macOS'
         run: brew install gmp
-      - name: Install the required local uv
+      - name: Install uv in the supported range
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          version: '0.13.12'
+          version-file: pyproject.toml
           enable-cache: false
       - name: Check compiler and test workspace
         run: |
@@ -67,18 +67,28 @@ jobs:
           cmp scripts/licenses/gmp/COPYING.LESSERv3 "$release/third-party-licenses/gmp/COPYING.LESSERv3"
           cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
           test -s "$release/third-party-licenses/Rust-stdlib.html"
-          for file in examples/{first,demand,ranged}.mps docs/modeling.md schemas/*-v3.json \
+          for file in rift README*.md docs/*.md docs/plot-benchmark.py docs/assets/* \
+            examples/{first,demand,ranged}.mps schemas/*-v3.json \
             lean/{RIFT,Export,Replay}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
             lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
             cmp "$file" "$release/$file"
           done
-          mkdir "$RUNNER_TEMP/empty-path"
-          if env PATH="$RUNNER_TEMP/empty-path" RIFT_DATA_DIR="$RUNNER_TEMP/missing-uv" \
-            "$release/bin/rift" setup 2>"$RUNNER_TEMP/missing-uv.log"; then
+          mkdir "$RUNNER_TEMP/empty-path" "$RUNNER_TEMP/empty-home"
+          offline() {
+            env -i PATH="$RUNNER_TEMP/empty-path" HOME="$RUNNER_TEMP/empty-home" \
+              RIFT_DATA_DIR="$RUNNER_TEMP/offline-profile" "$release/rift" "$@"
+          }
+          offline demo --no-tui --language en >"$RUNNER_TEMP/demo-en.txt"
+          offline demo --no-tui --language zh >"$RUNNER_TEMP/demo-zh.txt"
+          grep -F 'Dual 0.9999' "$RUNNER_TEMP/demo-en.txt"
+          grep -F '对偶界 0.9999' "$RUNNER_TEMP/demo-zh.txt"
+          test -z "$(ls -A "$RUNNER_TEMP/empty-home")"
+          test ! -e "$RUNNER_TEMP/offline-profile"
+          if offline setup </dev/null 2>"$RUNNER_TEMP/missing-uv.log"; then
             exit 1
           fi
-          grep -F 'install uv 0.13.12 and add it to PATH' "$RUNNER_TEMP/missing-uv.log"
-          test ! -e "$RUNNER_TEMP/missing-uv"
+          grep -F 'downloads need approval for uv' "$RUNNER_TEMP/missing-uv.log"
+          test ! -e "$RUNNER_TEMP/offline-profile"
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
           if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
             exit 1
@@ -131,23 +141,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build --locked -p rift --bin rift
-          probe=$(cargo test --locked -p rift --bin rift --no-run --message-format=json |
-            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "rift") | .executable')
-          test -x "$probe"
-          build=$(dirname "$(dirname "$probe")")
-          uv=$(realpath "$(command -v uv)")
-          docker run --rm --network none --cap-add SYS_ADMIN \
-            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            --mount "type=bind,src=$RIFT_DATA_DIR,dst=/opt/rift-data-source,readonly" \
-            --mount "type=bind,src=$build,dst=$build,readonly" \
-            --mount "type=bind,src=$uv,dst=/usr/local/bin/uv,readonly" \
-            -e RIFT_DATA_DIR="$RIFT_DATA_DIR" \
-            ubuntu:24.04 bash -euc '
-              # Preserve absolute venv paths and give the probe user ownership.
-              mkdir -p "$RIFT_DATA_DIR"
-              cp -a --no-preserve=ownership /opt/rift-data-source/dependencies "$RIFT_DATA_DIR/"
-              exec "$@"
-            ' sandbox-probe "$probe" real_codex_enforces_filesystem_network_and_report_socket --ignored --nocapture
+          if bwrap --unshare-all --ro-bind / / /bin/true; then
+            cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
+          else
+            echo "::warning::Native Linux runner lacks unprivileged user namespaces for the isolation test"
+          fi
       - name: Exercise the Lean library built by setup
         run: |
           export RIFT_LEAN_PREFIX="$(cd "$RIFT_RELEASE/lean" && lean --print-prefix)"

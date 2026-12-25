@@ -1,58 +1,92 @@
-# RIFT
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logos/rift-horizontal-on-dark.svg">
+    <img src="brand/logos/rift-horizontal-on-light.svg" width="238" alt="RIFT">
+  </picture>
+</h1>
 
-**在求解过程中设计算法的混合整数规划工具**
+**Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
 
-RIFT 并行运行原生求解器 Baseline 和一个自适应求解 Agent。默认情况下，Adaptive 可直接使用授权工具探索，用 Lean 证明全局界、不可行或无界。宿主常驻的 Lean 进程独立重放证明。默认启用的只读 Observer 汇报求解、绑定和证明进展，可用 `--no-observer` 关闭。
+[真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
 
-参阅 [Agent API 速查与示例](lean/agent/README.md)，了解如何独立证明、使用求解器前提，或将松弛模型的界传回原问题。
+RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行工作。Agent 可以根据当前实例设计专用算法。若要用它提出的全局界、不可行性或无界性结论结束求解，RIFT 会指定证明目标，并独立核验 Agent 在 Lean 中构造的证明。
 
-HiGHS 1.16.1 求解混合整数模型时，Controller 默认把通过核验且刷新全局最好目标值的 Adaptive 解注入正在运行的 Baseline，供其剪枝。单次关闭用 `--no-inject-solutions`，长期关闭可在配置文件的 `[solver]` 下设置 `inject_solutions = false`。
+在 MIPLIB 2017 Benchmark v2 的 240 个实例中，**RIFT 求解了 236 个**。其中 **111 个**由独立核验通过的 Agent 证明支持终止，覆盖 Gurobi-8 未解 9 例中的 **8 例**。每例限时一小时，相对最优性间隙目标为 **0.01%**。远端推理、算法设计与执行、证明构造及核验均计入时限。
+
+## 真实案例回放
+
+在 `markshare2` 上，Agent 找到了目标值为 **1** 的解。还有可能做到 **0** 吗？回放展示了为什么在证明通过之前，主屏上的下界一直是 0。
+
+[![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
+
+```bash
+./rift demo --language zh
+```
+
+在 `main` 源码目录或已解压的 **0.6.0-rc.1** 安装包目录中运行。使用[源码](docs/installation.md#build-from-source)时，首次编译需要 Rust、C++ 工具链和开发库。使用安装包时可直接离线回放，无需登录、配置 Lean 或安装求解器，也不消耗推理额度。
+
+按 **空格** 暂停或继续，**← / →** 切换关键事件，**+ / −** 调速，**5** 查看证明，**1** 返回仪表盘，**?** 查看帮助，**Q** 退出。文字版可用 `./rift demo --language zh --no-tui`。
+
+## 一键求解
+
+[macOS Apple Silicon 和 Ubuntu x86-64](docs/installation.md) · [Windows x64 使用 WSL 2](docs/windows.zh-CN.md)
 
 > [!IMPORTANT]
-> 模型内容和工具输出可能进入远端模型上下文。`--network off` 限制工具访问公网并关闭网页搜索。Codex 仍需连接远端模型服务。`baseline-only` 只限制 Adaptive 可用的求解器。
+> 实际求解会使用远端 Codex 推理服务，可能消耗账户额度。即使使用 `--network off`，模型内容和工具输出也可能进入远端上下文。请仅使用获准处理的数据。[工具权限](docs/configuration.md#tool-permissions-and-remote-inference)
 
-## 开始使用
-
-发行包面向 Apple Silicon 上的 macOS 15+ 和 x86-64 上的 Ubuntu 24.04。安装 uv 0.13.12、Git 和 elan，解压发行包并将其 `bin/` 加入 `PATH`。首次使用时在解压目录运行以下命令。`rift setup` 会准备一套包含 `highspy` 的共享 Python 环境、构建 Lean 库并验证模型原生编译。升级后请重新运行 `rift setup`。每次求解直接复用已安装的包。
-
-```sh
-rift setup
-rift login
-rift solve examples/first.mps
+```bash
+./rift start --language zh
 ```
 
-示例的最优目标值为 **4**。另一个示例 `examples/demand.mps` 放宽了变量域，最优目标值为 **3**。两个样例都附有 [Lean 模型与运行方法](docs/modeling.md)。自己的模型也可直接传入 `.mps` 或 `.mps.gz` 文件。[安装指南](docs/installation.md) · [结果语义](docs/result-semantics.md)
+首次运行会准备 HiGHS、Python 和 Lean，检查登录状态，并求解内置的 [first.mps](examples/first.mps)。按提示确认下载和登录，示例的预期目标值为 **4**。[安装程序](docs/installation.md#set-up-runtime-dependencies)会优先复用 `>=0.11.23,<0.15.0` 范围内的稳定版 `uv`。如果本机没有兼容版本，RIFT 会提示下载专用副本。
 
-默认两路平分可用线程。用 `--threads 4` 给两路各分配 4 个线程，或用 `--baseline-threads 2 --adaptive-threads 6` 分别指定。Linux 上非对称分配需要 cgroup v2 授权，参见[启动示例和资源限制](docs/configuration.md#cpu-and-memory-limits)。
+第一次启动也可以直接指定自己的模型。
 
-## 关闭形式化验证做对照
-
-```sh
-rift solve examples/first.mps --no-verify
+```bash
+./rift start path/to/model.mps.gz --language zh
 ```
 
-该模式沿用 v0.1 对 Agent 数学报告的采纳规则。RIFT 跳过 Lean 准备、模型绑定和证明重放。候选解仍须通过 MIPLIB Checker。Adaptive 报告的全局界与已核验解达到目标 Gap，或其不可行、无界报告通过冲突检查后，控制器可直接结束。Baseline 的终止规则和解注入设置保持不变。
+环境就绪后，使用 `./rift solve` 设置时间、间隙和输出格式。求解完成后按 **Q**，终端会显示 `result.json` 的保存路径。求解过程中按 **Q** 会请求取消当前运行。
 
-按 `result.json` 的 `no_verify` 分组。由 Agent 数学报告结束时，`termination.trust` 为 `agent_reported`。这类结果需要单独复核。
+```bash
+./rift solve examples/demand.mps --time-limit 300 --relative-gap 0.0001
+./rift solve examples/first.mps --format json --output result.json
+```
 
-## 默认模式的证明验收与停机
+如果希望分步操作，依次运行 `./rift setup`、`./rift login` 和 `./rift solve examples/first.mps`。使用 `./rift doctor` 检查环境。
 
-Adaptive 必须在工作区内执行 `rift model bind --module BaseModel --decl baseModel`，宿主固定本次源码快照、重编译依赖并用精确有理数核对列域、行、目标和偏移。用 `rift status --json` 确认当前版本的 `binding.status` 为 `passed` 后才能提交证明。
+## 什么时候可以结束求解
 
-Baseline 自己的对偶界与任一路径的最佳已核验解达到相对 Gap 要求，或 Baseline 给出一致的不可行、无界结论时，控制器直接结束，记为 `solver_reported`。即使 Replay 正在进行，也无需等待。
+| 证据 | Controller 如何使用 |
+| --- | --- |
+| 通过检查的候选解 | MIPLIB Checker 在原模型上按数值容差检查赋值并重算目标值。更优解可反馈给运行中的 HiGHS。 |
+| Baseline 的结论 | 在传统求解器的信任条件下，Baseline 可以独立完成求解。 |
+| Adaptive 的全局结论 | 默认启用证明核验。Agent 提出的结论保持暂定，直到对绑定到原始 MPS 的模型所作的证明通过独立核验。 |
 
-Adaptive 随时报告进展，数学报告标为 `agent_reported`。条件满足后控制器自动派发目标。Adaptive 用 `rift proof finish ./olean` 提交编译产物，验收失败可修正重提。只有当前目标通过独立 Replay 后，Adaptive 才能以 `lean_replayed` 结束求解。`result.json` 的 `proof` 记录目标、快照、耗时和依赖，`proof_finished_ms` 记录通过时间。
+回放中，已通过可行性检查的解的目标值为 1。Agent 将二元变量分成四组，用专用搜索排除了目标值 0。为达到相对间隙目标，Controller 要求证明下界至少为 **0.9999**。这也是验收通过后记录的界。[查看时间线和数学推导](docs/reproducibility.md#the-markshare2-run)
 
-Replay 核对证明中的 `baseModel`、所属模块和依赖定义是否与通过绑定的版本一致。改动原模型或数据后须重新绑定。只改证明可以复用绑定。若 `solution` 有求解器前提，RIFT 会用本次会话中由主机管理的 HiGHS 或 CP-SAT 求解记录逐一核对。请查看 `proof.replay.solver_dependencies`。Replay 记录并信任 `native_decide`、`decide +native` 和 `bv_decide` 生成的计算公理，不独立重算。
+RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管求解器结论仍有各自的信任假设。可在结果中查看 `termination.trust`、`dual_trust` 和 `proof.replay`。[结果语义](docs/result-semantics.md) · [系统架构](docs/architecture.md) · [Lean 建模](docs/modeling.md)
 
-## 实验与结果
+## 实验结果
 
-论文原版在 MIPLIB 2017 Benchmark v2 的 240 例、单例 3,600 秒条件下，RIFT 有 **225** 例通过事后验收。对比结果使用相同的匿名化输入和本地资源限制，RIFT 额外使用远端模型推理。
+五种配置使用相同的匿名化、随机行列置换实例。RIFT 在本地为 HiGHS 分配 2 个物理核，为 Adaptive 分配 6 个物理核，另使用远端推理。方法名中的数字表示物理核数。
 
-使用结果时请查看 `relative_gap`、`termination.trust` 和 `dual_trust`，并按实际用途核查全局结论。[复现说明](docs/reproducibility.md) · [结果语义](docs/result-semantics.md)
+| 方法 | 求解成功 | 找到可行解 | SGM-1（秒） | PAR-2（秒） |
+| --- | ---: | ---: | ---: | ---: |
+| **RIFT** | **236** | **233** | 144.23 | **435.20** |
+| Gurobi-8 | 231 | 231 | **43.12** | 488.62 |
+| HiGHS-8 | 169 | 224 | 296.82 | 2,458.31 |
+| HiGHS-4 | 162 | 225 | 344.37 | 2,657.73 |
+| HiGHS-4 ∥ CP-SAT-4（模拟并行） | 172 | 227 | 232.12 | 2,331.76 |
 
-## 引用
+双方都求解成功的 228 例中，Gurobi-8 在 190 例上更快。一小时时限下，RIFT 有 229 例达到间隙要求，7 例判定为不可行。125 例由 Baseline 支持终止，111 例由独立核验通过的 Adaptive 证明支持终止。
 
-引用 RIFT 的方法或基准结果时，请引用 Bai、Hu 和 Chen 于 2026 年发布的论文。 [论文（arXiv:2612.10892）](https://arxiv.org/abs/2612.10892) · [BibTeX 引用指南](README.md#citation)
+![累计达标实例数。第一分钟 Gurobi-8 达到 138 例，RIFT 达到 64 例。30 分钟时 RIFT 达到 233 例，Gurobi-8 达到 224 例。](docs/assets/benchmark-cumulative.svg)
 
-[英文首页与终端演示](README.md) · [配置](docs/configuration.md) · [参与贡献](CONTRIBUTING.md) · [Apache 2.0 许可证](LICENSE)
+[实验设置与案例](docs/reproducibility.md) · [累计曲线数据](docs/assets/benchmark-cumulative.csv) · [实验分支 v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
+
+## 项目资料
+
+[安装指南](docs/installation.md) · [配置与快捷键](docs/configuration.md) · [软件引用](CITATION.cff) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)
+
+RIFT 源码和提示词采用 Apache 2.0 许可证。第三方组件遵循各自的许可条款。[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES)

@@ -49,7 +49,10 @@ components retain their upstream licenses, copyrights, and notices.
   `uv.lock` and `dependencies.json` come from upstream providers. RIFT
   installs the upstream wheels with their distribution metadata and bundled
   licensing files, and extracts the Python runtime with its notices.
-  Users install uv separately. Each component and bundled library follows
+  Setup uses a compatible local uv or obtains a verified download from
+  [Astral](https://github.com/astral-sh/uv). If needed, setup also installs
+  [elan](https://github.com/leanprover/elan) for the RIFT user data directory.
+  Each component and bundled library follows
   its own upstream terms. The pinned Z3 wheels declare MIT in their metadata.
   The corresponding upstream text is in `scripts/licenses/z3-MIT.txt` and
   the release includes it at `third-party-licenses/Z3-MIT.txt`.

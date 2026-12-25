@@ -21,10 +21,12 @@ case "$url" in
 esac
 
 progress=(--silent)
-if [[ -t 2 ]]; then
+if [[ -t 2 && ${RIFT_HIDE_PROGRESS:-0} != 1 ]]; then
     progress=(--progress-bar)
 fi
-curl -q -fSL "${progress[@]}" --retry 3 --connect-timeout 15 --max-time 600 \
+# A dropped connection can leave a partial archive (curl 18). Let curl
+# restart the staged file, then verify the completed bytes before extraction.
+curl -q -fSL "${progress[@]}" --retry 3 --retry-all-errors --connect-timeout 15 --max-time 600 \
     --proto '=https' --proto-redir '=https' ${headers[@]+"${headers[@]}"} --output "$output" "$url"
 if command -v sha256sum >/dev/null 2>&1; then
     digest=$(sha256sum < "$output")
