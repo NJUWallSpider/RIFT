@@ -2,7 +2,7 @@
 
 [简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-In Bash or Zsh, run this once from an unpacked **0.6.0-rc.3** archive or a [checkout with build tools](#build-from-source).
+In Bash or Zsh, run this once from an unpacked **0.6.0-rc.4** archive or a [checkout with build tools](#build-from-source).
 
 ```bash
 source ./install.sh
@@ -23,8 +23,8 @@ Expect the program under `~/.local/opt/rift/bin/rift`. If you have yet to obtain
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | `rift-v0.6.0-rc.3-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | `rift-v0.6.0-rc.3-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ on Apple Silicon | `rift-v0.6.0-rc.4-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | `rift-v0.6.0-rc.4-x86_64-unknown-linux-gnu.tar.gz` |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.6.0-rc.3-$target"
+pkg="rift-v0.6.0-rc.4-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```

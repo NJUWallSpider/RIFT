@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.6.0-rc.4]
+
+- Use English throughout Adaptive, including goals, feedback, recovery messages and the Lean proof guide. The dashboard and Observer still support English and Chinese.
+
 ## [0.6.0-rc.3]
 
 - Keep frozen MPS snapshots only during a solve by default. Use `--keep-input` with `start` or `solve` to archive an input.

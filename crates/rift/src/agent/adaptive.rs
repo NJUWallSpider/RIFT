@@ -612,3 +612,42 @@ fn turn_changed(error: &anyhow::Error) -> bool {
             || detail.contains("turn id mismatch")
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rift_core::state::ResumeReason;
+
+    #[test]
+    fn adaptive_instructions_stay_in_english_in_both_modes() {
+        // Only check our own text. User paths and model data may use any language.
+        let check = |text: &str| {
+            assert!(
+                !text
+                    .chars()
+                    .any(|ch| matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{3002}' | '\u{ff0c}'))
+            );
+        };
+        check(CONTEXT);
+        for (_, text) in AGENT_API {
+            check(text);
+        }
+        for no_verify in [false, true] {
+            let prompts = prompts(no_verify);
+            check(prompts.instructions);
+            check(prompts.goal);
+            check(prompts.feedback);
+            for reason in [
+                ResumeReason::FirstBlock,
+                ResumeReason::BoundsImproved,
+                ResumeReason::BindingFinished,
+                ResumeReason::ProofGoal,
+                ResumeReason::ProofRejected,
+                ResumeReason::ClaimsChanged,
+            ] {
+                let note = recovery::prompt(reason, no_verify);
+                check(note["text"].as_str().unwrap());
+            }
+        }
+    }
+}

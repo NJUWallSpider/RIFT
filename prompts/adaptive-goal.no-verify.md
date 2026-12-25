@@ -1,1 +1,1 @@
-尽可能快地求解原始 MPS。随时报告改进的可行解和经自己核实的全局界。已核验解与全局界达到目标 Gap，或确认原问题不可行或无界后，控制器自动结束。本次无需形式化验证。
+Solve the original MPS problem as quickly as possible. Report improving feasible solutions and global bounds you have checked yourself. The Controller stops automatically when a verified solution and a global bound meet the gap target or when it confirms that the original problem is infeasible or unbounded. This run does not require formal verification.

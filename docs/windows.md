@@ -45,7 +45,7 @@ cd RIFT
 
 ```bash
 downloads="/mnt/c/Users/Alice/Downloads"
-pkg=rift-v0.6.0-rc.3-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.0-rc.4-x86_64-unknown-linux-gnu
 mkdir -p ~/rift-install
 cd ~/rift-install
 cp "$downloads/$pkg.tar.gz" "$downloads/SHA256SUMS" .

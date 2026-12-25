@@ -295,7 +295,7 @@ fn serve(
                         status == "active"
                             && params["origin"] == "user"
                             && prompt.contains("rift report bound")
-                            && goal.contains("无需形式化验证")
+                            && goal.contains("does not require formal verification")
                             && !prompt.contains("rift proof")
                             && !prompt.contains("rift model bind"),
                         "wrong no-verify protocol"
@@ -406,7 +406,7 @@ fn serve(
                         && ["native_decide", "decide +native", "bv_decide"]
                             .iter()
                             .all(|s| prompt.contains(s))
-                        && ["sorry", "admit", "sorryAx", "自设公理"]
+                        && ["sorry", "admit", "sorryAx", "custom axioms"]
                             .iter()
                             .all(|s| prompt.contains(s)
                                 && params["objective"].as_str().is_some_and(|g| g.contains(s)))

@@ -1,7 +1,7 @@
-# RIFT 核验反馈
+# RIFT verification feedback
 
 ```json
 {{feedback_json}}
 ```
 
-以最新 `rift status --json` 为准。不要沿用已撤回的结论或过期目标。可在绑定期间继续证明，提交前须确认当前原模型的 `binding.status` 为 `passed`。若 Replay 拒绝证明，按 `proof.last_error` 修正并重提。
+Use the latest `rift status --json` output. Discard withdrawn claims and obsolete goals. You can continue proving during binding. Before submitting, confirm that `binding.status` is `passed` for the current revision of the original model. If Replay rejects the proof, use `proof.last_error` to correct it and resubmit.

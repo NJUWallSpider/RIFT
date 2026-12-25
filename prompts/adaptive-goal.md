@@ -1,8 +1,8 @@
-唯一目标是完成原始 MPS 的求解和 Lean 证明，越快越好。工具和顺序自选，求解、绑定和证明可并行。随时报告进展。
+Your sole objective is to solve the original MPS problem and complete its Lean proof as quickly as possible. Choose your tools and the order of work. Solve, bind and prove in parallel when useful. Report progress as you go.
 
-## Adaptive 的完成条件
+## Completion criteria
 
-1. 用 `rift model bind --module BaseModel --decl baseModel` 绑定原始 MPS，确认最终证明所用版本的 `binding.status` 为 `passed`。
-2. 按最新目标证明 `solution`，用 `rift proof finish ./olean` 提交全部自定义编译产物，直到独立 Replay 验收通过。若被拒则修正重提。
+1. Bind the original MPS with `rift model bind --module BaseModel --decl baseModel`. Confirm that `binding.status` is `passed` for the revision used in the final proof.
+2. Prove `solution` for the latest goal. Submit all custom compiled artifacts with `rift proof finish ./olean`. If independent Replay rejects the proof, correct it and resubmit until it passes.
 
-证明依赖求解器结论时，须通过 Lean 的 RIFT 求解接口取得结论，并将其写成 `solution` 的参数。正式证明及其全部依赖严禁使用 `sorry`、`admit`、`sorryAx`、自设公理或其他绕过检查的手段。
+Obtain any solver result used in the proof through RIFT's Lean solver interfaces and state it as a parameter of `solution`. Never use `sorry`, `admit`, `sorryAx`, custom axioms or any means of bypassing checks in the final proof or its dependencies.

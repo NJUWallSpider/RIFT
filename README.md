@@ -19,7 +19,7 @@ On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **
 
 [![Recorded markshare2 dashboard. The agent reports 1. The dual bound changes from 0 to 0.9999 only after independent proof acceptance.](docs/assets/markshare2.gif)](docs/reproducibility.md#the-markshare2-run)
 
-In Bash or Zsh, run the installer once from the extracted **0.6.0-rc.3** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
+In Bash or Zsh, run the installer once from the extracted **0.6.0-rc.4** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
 
 ```bash
 source ./install.sh

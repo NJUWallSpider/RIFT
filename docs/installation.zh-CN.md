@@ -6,7 +6,7 @@
 
 ## 安装
 
-已经解压了 **0.6.0-rc.3**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+已经解压了 **0.6.0-rc.4**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
 
 ```bash
 source ./install.sh
@@ -30,7 +30,7 @@ rift demo --language zh
 **macOS · Apple Silicon**
 
 ```bash
-pkg=rift-v0.6.0-rc.3-aarch64-apple-darwin
+pkg=rift-v0.6.0-rc.4-aarch64-apple-darwin
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -38,7 +38,7 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 **Ubuntu · x86-64，包括 WSL 2**
 
 ```bash
-pkg=rift-v0.6.0-rc.3-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.0-rc.4-x86_64-unknown-linux-gnu
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```

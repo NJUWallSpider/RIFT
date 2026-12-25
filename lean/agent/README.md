@@ -1,33 +1,39 @@
-# RIFT · Adaptive 速查
+# RIFT · Lean proof guide for Adaptive
 
-## 建模
+## Build a model
 
-`import RIFT` 后 `open RIFT`。`$RIFT_API` 的 `BaseModel.lean` 和 `Proof.lean` 演示最小化 `X + 2Y`、证明下界 3。`Ranged.lean` 演示稀疏数据、最大化、目标偏移和区间行。CP 约束见 `Schedule.lean`。
+Start with `import RIFT` and `open RIFT`. The examples in `$RIFT_API` cover several modeling and proof techniques.
 
-**按证明需要选择建模方式。** 索引空间 `s : IndexSpace I` 和系数函数 `c` 可分别用具体值或参数。具体值便于直接计算，但长枚举和大表展开时可能触发深递归。只参数化系数仍可能展开索引枚举。参数化便于复用证明，代价是实例化时要验证所用的数据条件。示例中，`boundFor` 证明通用下界，`direct` 代入数据并验证 `∀ i, 1 ≤ price i`。最终实例用顶层 `def baseModel` 定义。
+- `BaseModel.lean` and `Proof.lean` minimize `X + 2Y` and prove a lower bound of 3.
+- `Ranged.lean` demonstrates sparse data, maximization, an objective offset and ranged rows.
+- `Schedule.lean` demonstrates constraint programming.
 
-| 用途 | 常用写法 |
+**Choose a representation that suits the proof.** You can make the index space `s : IndexSpace I` and the coefficient function `c` concrete or parametric independently. Concrete values simplify computation, but expanding long enumerations or large tables can lead to deep recursion. Parameterizing only the coefficients may still cause Lean to expand the index enumeration. Parameters let you reuse a proof across instances, provided you verify the assumptions on each instance's data.
+
+In the example, `boundFor` proves a general lower bound. The theorem `direct` supplies the data and verifies `∀ i, 1 ≤ price i`. Use a top-level `def baseModel` for the final instance.
+
+| Task | Lean syntax |
 | --- | --- |
-| 变量键 | `Fin n` 配 `.fin n`，笛卡尔积 `.prod s t`，分组 `.sum s t`，稀疏键 `IndexSpace.ofArray keys` 或 `IndexSpace.ofList keys (by native_decide)` |
-| 二维数组 | `(a[i]!)[j]!`，`Fin` 索引用 `(a[i.val]!)[j.val]!` |
-| 列 | `⟨"X", .binary⟩`、`⟨"Y", .integer (.finite 0) (.finite 3)⟩`、`⟨"Z", .real .negInf .posInf⟩` |
-| 仿射式 | `(2 : Rat) * Affine.var i - Affine.const (1/3)`。复合式用 `Affine.var` 全名，避免误推成 `Rat.var` |
-| 求和 | `Affine.sum terms fun (i,q) => q * Affine.var i`，可遍历 `Array`、`List` 或 `IndexSpace` |
-| 目标 | `⟨.max, expr + Affine.const (7/4)⟩`，系数和常数用 `Rat` |
-| 约束 | `.ge a b`、`.le a b`、`.eq a b`、`.range lo expr hi`，均放入 `⟨行名, 约束⟩` |
-| 批量或单条 | `Family.on (.fin n) fun i => …`，`m.addConstraint ⟨"cap", .le expr 7⟩` |
+| Index variables | Use `Fin n` with `.fin n`, `.prod s t` for Cartesian products, `.sum s t` for disjoint groups, or `IndexSpace.ofArray keys` or `IndexSpace.ofList keys (by native_decide)` for sparse keys. |
+| Read a two-dimensional array | Use `(a[i]!)[j]!`, or `(a[i.val]!)[j.val]!` for `Fin` indices. |
+| Declare columns | `⟨"X", .binary⟩`, `⟨"Y", .integer (.finite 0) (.finite 3)⟩`, `⟨"Z", .real .negInf .posInf⟩` |
+| Form an affine expression | `(2 : Rat) * Affine.var i - Affine.const (1/3)`. Qualify `Affine.var` in compound expressions so Lean does not infer `Rat.var`. |
+| Sum terms | `Affine.sum terms fun (i,q) => q * Affine.var i` works with an `Array`, `List` or `IndexSpace`. |
+| Define the objective | `⟨.max, expr + Affine.const (7/4)⟩`. Use `Rat` for coefficients and constants. |
+| Name a constraint | Put `.ge a b`, `.le a b`, `.eq a b` or `.range lo expr hi` inside `⟨rowName, constraint⟩`. |
+| Add a family or a single row | `Family.on (.fin n) fun i => …` or `m.addConstraint ⟨"cap", .le expr 7⟩` |
 
-按原始 MPS 行方向写，`G` 用 `.ge`，`L` 用 `.le`，`E` 用 `.eq`。保留原名和精确系数，不要整行取负或缩放。行列可重排，重复项会合并，区间拆成 `:lower`、`:upper`。SOL 别名只用于提交解。
+Match the row senses in the original MPS. Use `.ge` for `G`, `.le` for `L` and `.eq` for `E`. Preserve the original names and exact coefficients. Do not negate or rescale entire rows. You may reorder rows and columns. RIFT combines duplicate terms and splits ranged rows into `:lower` and `:upper`. Use SOL aliases only when submitting solutions.
 
-**原模型必须通过绑定。** 在 `BaseModel.lean` 中定义闭合的 `baseModel` 后运行 `rift model bind --module BaseModel --decl baseModel`。用 `rift status --json` 确认对应版本的 `binding.status` 为 `passed`。Replay 会核对提交的模块、`baseModel` 及其依赖。改动这些定义或数据后重新绑定，单独修改证明无需重绑。
+**The original model must pass binding.** Define `baseModel` in `BaseModel.lean` with no free parameters. Run `rift model bind --module BaseModel --decl baseModel`. Use `rift status --json` to confirm that `binding.status` is `passed` for the submitted revision. Replay checks the submitted modules, `baseModel` and its dependencies. Bind again if you change these definitions or their data. If only the proof changes, reuse the binding.
 
-## 数学表达与结论传递
+## Express problems and transfer claims
 
-最终结论针对 `baseModel.denote`。证明可用任意 Lean 定义和定理。
+The final claim concerns `baseModel.denote`. You can use any Lean definitions and theorems in your proof.
 
-- `m : Model V` 用于展开、绑定 MPS 和调用求解器。`m.denote : Problem (V → ℝ)` 是它的数学语义。
-- 可自定义 `Problem D`，只需给出 `feasible : D → Prop` 和 `objective : D → ℝ`（最小化）。`D` 可以是排列、图等任意类型，纯数学推理无需转成 `Model`。
-- 对任意两个 `Problem`，可用 `def h : Relaxation P Q where` 定义从 `P` 到 `Q` 的映射 `map`，证明它保持可行性（`feasible_preserved`）且目标值不增加（`objective_le`）。下界或不可行性从 `Q` 传回 `P`。
+- Use `m : Model V` to expand a model, bind it to the MPS or call a solver. Its mathematical meaning is `m.denote : Problem (V → ℝ)`.
+- To define a custom `Problem D`, supply `feasible : D → Prop` and a minimization objective `objective : D → ℝ`. The domain `D` can be any type, including permutations or graphs. You can reason directly about it without converting it to a `Model`.
+- For two instances of `Problem`, use `def h : Relaxation P Q where` to define a `map` from assignments of `P` to assignments of `Q`. Prove that it preserves feasibility (`feasible_preserved`) and never increases the objective (`objective_le`). A lower bound or infeasibility result for `Q` then transfers back to `P`.
 
 ```lean
 import RIFT
@@ -42,15 +48,19 @@ example (h : Relaxation P Q) (hi : IsInfeasible Q) : IsInfeasible P :=
   h.transferInfeasible hi
 ```
 
-## 证明提示
+## Work with feasibility and bounds
 
-给定 `hx : (build s c name).denote.feasible x`，用 `hx.1 i` 取变量域，用 `family_holds_of_feasible hx (demand s) (by simp [build]) j` 取一行，再用 `simp [demand, Family.on]` 化简。构造可行点时分别证明变量域及各约束族成立。`#check` 看前提，`#print axioms` 查意外公理。
+Given `hx : (build s c name).denote.feasible x`, use `hx.1 i` to obtain the domain condition for variable `i`. Extract a row with `family_holds_of_feasible hx (demand s) (by simp [build]) j` and simplify it with `simp [demand, Family.on]`. To construct a feasible point, prove domain membership and satisfaction of each constraint family separately.
 
-- `List.sum_le_sum` 需 `import Mathlib.Algebra.Order.BigOperators.Group.List`。同一列表两次 `map` 再配对用 `List.zip_map'`。`Fintype.exists_ne_map_eq_of_card_lt` 需 `import Mathlib.Data.Fintype.Pigeonhole`。
+- Use `#check` to inspect hypotheses and `#print axioms` to identify unexpected axioms.
+- For `List.sum_le_sum`, add `import Mathlib.Algebra.Order.BigOperators.Group.List`. Use `List.zip_map'` to pair two applications of `map` to the same list.
+- For `Fintype.exists_ne_map_eq_of_card_lt`, add `import Mathlib.Data.Fintype.Pigeonhole`.
 
-## 需要求解器前提时
+## Use solver results as premises
 
-在求解脚本中导入已编译的模型模块，调用 `HiGHS.solve m` 或 `CPSAT.solve m`（见 `Solve.lean`）。循环或辅助函数里直接写 `HiGHS.solve (block l r) opts`，只传运行时的 `Model` 值会丢失定义来源。把求解结论写成 `solution` 的显式参数。例如求得示例模型下界 3，且当前目标正是 3 时
+Import the compiled model module in a solve script and call `HiGHS.solve m` or `CPSAT.solve m`, as shown in `Solve.lean`. In a loop or helper function, write the full model application directly, for example `HiGHS.solve (block l r) opts`. Passing only a runtime `Model` value loses the link to the definition.
+
+State each solver result as an explicit parameter of `solution`. For example, suppose the solver established a lower bound of 3 for the example model and the current goal asks for exactly that bound.
 
 ```lean
 import BaseModel
@@ -59,11 +69,14 @@ theorem solution (h : RIFT.IsLowerBound baseModel.denote 3) :
     RIFT.Goal baseModel.denote := h
 ```
 
-可有零个或多个前提，也可用 `→`。求解时可直接传入循环变量或计算得到的数值、布尔值。证明中用同一模型和具体参数，如 `(block 0 9).denote`，无需复现脚本的解析过程。仅支持 `IsLowerBound`、`IsInfeasible`、`IsUnboundedBelow`。界用精确数或分数。`raw.bestBound` 含偏移，最小化取原值，最大化取负，可放宽。`raw.objective` 仅为候选目标。照常提交，RIFT 自动核对记录。只改证明无需重新展开或求解。
+- You can use zero or more premises. You may also express them with `→`.
+- At solve time you can pass loop variables or computed numeric and Boolean values. In the proof, use the same model with the concrete arguments, such as `(block 0 9).denote`. You do not need to reproduce the script's parsing logic.
+- RIFT supports solver premises of the forms `IsLowerBound`, `IsInfeasible` and `IsUnboundedBelow`. Use exact numbers or fractions for bounds. The value `raw.bestBound` includes the offset. Use it directly for minimization and negate it for maximization. You may weaken the resulting bound. The value `raw.objective` is only a candidate objective value.
+- Submit the proof as usual. RIFT checks the solve records automatically. A proof-only change requires no new expansion or solve.
 
-## 编译与提交
+## Compile and submit
 
-以 `rift status --json` 中最新的 `proof.module` 为准。目标源码发布后即可查看，状态为 `awaiting_proof` 时可导入。假设 `proof.module` 为 `RIFTGoal.G3`，且 `Proof.lean` 中的 `direct` 恰好证明所需下界，则 `Final.lean` 可写成
+Check the latest `proof.module` with `rift status --json`. Read the goal source as soon as it is published and import the module once the status is `awaiting_proof`. Suppose `proof.module` is `RIFTGoal.G3` and `direct` in `Proof.lean` proves exactly the required bound. In that case, `Final.lean` can contain the following proof.
 
 ```lean
 import Proof
@@ -71,14 +84,16 @@ import RIFTGoal.G3
 theorem solution : RIFT.Goal baseModel.denote := direct
 ```
 
-用实际模块名替换 `RIFTGoal.G3`，对应源码为 `$RIFT_API/../lean/RIFTGoal/G3.lean`。`unfold RIFT.Goal` 可查看目标。更强的界可用传递性放宽。最大化已转为最小化。正式证明及其全部依赖禁用 `sorry`、`admit`、`sorryAx`、自设公理和任何绕过检查的手段。可选 `native_decide`、`decide +native` 或 `bv_decide`（`import Std.Tactic.BVDecide`）。
+Replace `RIFTGoal.G3` with the actual module name. In this example its source is `$RIFT_API/../lean/RIFTGoal/G3.lean`. Use `unfold RIFT.Goal` to inspect the target. You can weaken a stronger bound by transitivity. RIFT has already converted maximization to minimization.
+
+Never use `sorry`, `admit`, `sorryAx`, custom axioms or any means of bypassing checks in the final proof or its dependencies. You may use `native_decide`, `decide +native` or `bv_decide`. For the last tactic, add `import Std.Tactic.BVDecide`.
 
 ```sh
 mkdir -p olean
 export LEAN_PATH="olean:$LEAN_PATH"
 for m in BaseModel Proof Final; do lean -o "olean/$m.olean" "$m.lean" || exit 1; done
-# 确认当前原模型已通过绑定后提交
+# Submit only after the current revision of the original model has passed binding.
 rift proof finish ./olean
 ```
 
-按依赖顺序编译所有自定义模块，保留目录结构和配套文件，无需复制库或目标。提交成功表示已收到。等待 Replay，若被拒按 `proof.last_error` 修正重提，目标变更时更新导入并重编。
+Compile all custom modules in dependency order. Preserve the directory structure and companion files. You do not need to copy the library or goal modules. A successful submission confirms receipt only. Wait for Replay. If it rejects the proof, use `proof.last_error` to correct the problem and resubmit. If the goal changes, update the imports and recompile.

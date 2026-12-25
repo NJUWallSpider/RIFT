@@ -19,7 +19,7 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
-在解压后的 **0.6.0-rc.3** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+在解压后的 **0.6.0-rc.4** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
 
 ```bash
 source ./install.sh

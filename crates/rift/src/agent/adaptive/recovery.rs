@@ -166,19 +166,25 @@ impl Recovery {
 
 pub(super) fn prompt(reason: ResumeReason, no_verify: bool) -> Value {
     let update = match reason {
-        ResumeReason::FirstBlock => "请重新评估阻碍，尝试其他数学方法、建模方式或求解路线。",
-        ResumeReason::BoundsImproved => "Baseline 已改善原问题的界或可行解。",
-        ResumeReason::BindingFinished => "模型绑定已有结果。",
-        ResumeReason::ProofGoal => "已有新的证明目标。",
-        ResumeReason::ProofRejected => "证明验收已返回错误，请检查并修复。",
-        ResumeReason::ClaimsChanged => "数学报告的有效性有变化。",
+        ResumeReason::FirstBlock => {
+            "Reassess the obstacle and try a different mathematical approach, formulation or solution method."
+        }
+        ResumeReason::BoundsImproved => {
+            "Baseline has improved a bound or found a better feasible solution for the original problem."
+        }
+        ResumeReason::BindingFinished => "The model binding result is available.",
+        ResumeReason::ProofGoal => "A new proof goal is available.",
+        ResumeReason::ProofRejected => {
+            "Proof verification failed. Review the error and correct the proof."
+        }
+        ResumeReason::ClaimsChanged => "The validity of a reported mathematical claim has changed.",
     };
     let resume = if no_verify {
-        "继续在现有工作区求解并报告进展"
+        "Continue solving in the current workspace and report progress."
     } else {
-        "继续使用现有工作区、模型和求解回执"
+        "Continue using the current workspace, models and solver receipts."
     };
     json!({"type":"text","text":format!(
-        "任务尚未完成。{update}请查看 rift status --json，{resume}。若确实无法推进，可再次标记 blocked 并说明具体障碍。"
+        "The task is still open. {update} Run `rift status --json` to check the current state. {resume} If you still cannot make progress, mark the goal as `blocked` again and describe the specific obstacle."
     )})
 }
