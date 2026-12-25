@@ -31,6 +31,7 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     let model = Arc::new(PreparedModel {
         id: ModelId::of(mps),
         name: "check".into(),
+        summary: serde_json::Value::Null,
         sense: ObjectiveSense::Minimize,
         checker: SolutionChecker::new(&model_path)?,
     });

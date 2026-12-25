@@ -194,6 +194,7 @@ pub fn target() -> String {
 pub struct PreparedModel {
     pub id: ModelId,
     pub name: Box<str>,
+    pub summary: serde_json::Value,
     pub sense: ObjectiveSense,
     pub checker: SolutionChecker,
 }
@@ -225,6 +226,7 @@ pub fn prepare_model(
         .set_permissions(Permissions::from_mode(0o400))?;
     let frozen = paths.model();
     file.persist_noclobber(&frozen)?;
+    let metadata_len = hash.count();
     let id = ModelId(hash.finalize());
     let checker = SolutionChecker::new(&frozen)?;
     let metadata = checker.inspect(interrupted)?;
@@ -234,6 +236,17 @@ pub fn prepare_model(
     )?;
     Ok(PreparedModel {
         id,
+        summary: serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "model_hash": id,
+            "name": metadata.name,
+            "objective_sense": metadata.objective_sense,
+            "objective_offset": metadata.objective_offset,
+            "num_rows": metadata.num_rows,
+            "num_columns": metadata.num_columns,
+            "num_nonzeros": metadata.num_nonzeros,
+            "input_bytes": metadata_len,
+        }),
         name: metadata.name,
         sense: metadata.objective_sense,
         checker,

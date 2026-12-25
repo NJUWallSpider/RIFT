@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.6.0-rc.3]
+
+- Keep frozen MPS snapshots only during a solve by default. Use `--keep-input` with `start` or `solve` to archive an input.
+- Retain model identity, dimensions and results while releasing temporary comparison data, executable copies and compiled RIFT library files.
+
 ## [0.6.0-rc.2]
 
 - Install once from a release archive or source with `source ./install.sh`. Run `rift` from any directory in the current terminal and future Bash or Zsh sessions.

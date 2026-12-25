@@ -66,6 +66,7 @@ pub async fn solve(
             .extension()
             .is_some_and(|extension| extension == "gz"),
     )?;
+    let staged = crate::runs::Staged::new(&paths, config.settings.solver.keep_input);
     let (mut socket, bindings) = ReportSocket::bind()?;
     let solves = socket.enable_solves();
     let socket_path = socket.path().to_owned();
@@ -87,6 +88,10 @@ pub async fn solve(
         tokio::task::spawn_blocking(move || session::prepare_model(&source, &paths, clock, &cancel))
             .await?
     };
+    if prepared.is_err() {
+        cancel.cancel();
+        tasks.shutdown().await;
+    }
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
     let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
     manifest.adaptive = Some(session::AdaptiveManifest {
@@ -293,6 +298,9 @@ pub async fn solve(
     let root = paths.root.clone();
     let output = config.output.clone();
     let result = tokio::task::spawn_blocking(move || {
+        // All model readers and proof checks have stopped. Release snapshots
+        // before publishing the result, even if the TUI remains open.
+        staged.finish(&model.summary);
         session::write_json(&paths.status(), &final_status)?;
         session::write_json(&paths.root.join("manifest.json"), &manifest)?;
         let result_path = paths.root.join("result.json");

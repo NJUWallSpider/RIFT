@@ -101,7 +101,7 @@ rift verify examples/first.mps "$rift_session/artifacts/solutions/best.sol"
 less "$rift_session/events.jsonl"
 ```
 
-Expect `accepted: true`, `trust: "miplib_verified"`, and `quality.objective: 4.0`. The MIPLIB SOL format starts with `=obj= 4` and then has one variable and value per line. Any omitted variable is assigned zero. For another run, use its corresponding input, archived as `input/model.mps` or `input/model.mps.gz`, and the path reported in `solution_artifact`.
+Expect `accepted: true`, `trust: "miplib_verified"`, and `quality.objective: 4.0`. The MIPLIB SOL format starts with `=obj= 4` and then has one variable and value per line. Any omitted variable is assigned zero. For another run, supply the original MPS or MPS.GZ and the solution at `solution_artifact`. Check that the returned `model_id` matches the one in `result.json`. With [input archiving](configuration.md#run-storage) enabled, the same input also appears at `input/model.mps` or `input/model.mps.gz`.
 
 The session also saves the effective `config.toml` and a `manifest.json` identifying the Worker, shared library, prompts, and Adaptive environment. Keep these with `events.jsonl` if you need to audit a result.
 

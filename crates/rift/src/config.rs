@@ -167,6 +167,7 @@ pub struct SolverSettings {
     pub time_limit: f64,
     pub relative_gap: f64,
     pub inject_solutions: bool,
+    pub keep_input: bool,
     pub no_verify: bool,
 }
 
@@ -177,6 +178,7 @@ impl Default for SolverSettings {
             time_limit: 3600.0,
             relative_gap: 1e-4,
             inject_solutions: true,
+            keep_input: false,
             no_verify: false,
         }
     }
@@ -328,6 +330,7 @@ impl Settings {
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
         solver.relative_gap = args.relative_gap.unwrap_or(solver.relative_gap);
         solver.no_verify |= args.no_verify;
+        solver.keep_input |= args.keep_input;
         solver.inject_solutions &= !args.no_inject_solutions;
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);

@@ -315,6 +315,14 @@ impl LeanWorkspace {
 }
 
 impl Environment {
+    /// Only the compiled modules installed by stage_modules. Proof goals and
+    /// solver receipts live alongside them and must survive finalization.
+    pub(crate) fn staged_modules() -> impl Iterator<Item = PathBuf> {
+        MODULES.iter().flat_map(|(name, _)| {
+            ARTIFACTS.map(|ext| PathBuf::from(format!("tools/lean/{name}.{ext}")))
+        })
+    }
+
     pub(crate) fn check_lean() -> Result<()> {
         lean_installation()
             .map(|_| ())

@@ -8,6 +8,12 @@ rift config show > rift.toml
 RIFT_CONFIG_FILE="$PWD/rift.toml" rift solve model.mps
 ```
 
+## Run storage
+
+Each run freezes a read-only copy of its input for the solver, agent and checkers. After they stop, RIFT removes that copy, the exact comparison data and the per-run copies of the CLI and compiled RIFT library. The original file you supplied stays in place. `input/model.meta.json` keeps the model name, BLAKE3 hash, byte count, objective metadata and dimensions. Results, solutions, logs, proof goals, proofs and solver receipts remain available.
+
+To archive the original input and full column metadata, use `rift solve model.mps --keep-input` or `rift start model.mps.gz --keep-input`. Set `keep_input = true` under `[solver]` to retain them on every run. A forced kill can leave temporary files behind. Logs, agent workspaces and proof artifacts can also contain model data.
+
 ## Paths and defaults
 
 | Platform | Default data directory | Default settings file |
@@ -23,6 +29,7 @@ backend = "highs"
 time_limit = 3600.0
 relative_gap = 0.0001
 inject_solutions = true
+keep_input = false
 no_verify = false
 
 [adaptive]

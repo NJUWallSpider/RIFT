@@ -19,7 +19,7 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
-在解压后的 **0.6.0-rc.2** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+在解压后的 **0.6.0-rc.3** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
 
 ```bash
 source ./install.sh
@@ -57,6 +57,8 @@ rift solve model.mps --format json --output result.json
 ```
 
 如果希望分步操作，依次运行 `rift setup`、`rift login` 和 `rift solve model.mps`。使用 `rift doctor` 检查环境。
+
+默认只在求解期间保留输入快照，原文件始终留在原处。需要把模型和结果一起归档时，运行 `rift solve model.mps --keep-input`。[运行记录与存储](docs/installation.zh-CN.md#运行记录与存储)
 
 ## 什么时候可以结束求解
 

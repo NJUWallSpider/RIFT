@@ -101,6 +101,7 @@ fn start_uses_the_requested_file_and_finishes_through_the_normal_controller() {
     let result = f
         .rift()
         .arg("start")
+        .arg("--keep-input")
         .arg(&f.model)
         .args(["--no-tui", "--time-limit", "5"])
         .env("RIFT_TEST_CODEX_SCENARIO", "await_stop")
@@ -125,6 +126,43 @@ fn start_uses_the_requested_file_and_finishes_through_the_normal_controller() {
         serde_json::from_slice(&fs::read(run.join("result.json")).unwrap()).unwrap();
     assert!(!saved.no_verify);
     assert_eq!(saved.status, TerminationReason::Optimal);
+}
+
+#[test]
+fn input_archiving_is_opt_in_for_solve_and_config() {
+    for flag in [false, true] {
+        let fixture = Fixture::new();
+        let mut cmd = fixture.solve("", 5.0, true, "json");
+        if flag {
+            cmd.arg("--keep-input");
+        } else {
+            fs::write(
+                fixture.temp.path().join("config.toml"),
+                "[solver]\nkeep_input = true\n",
+            )
+            .unwrap();
+        }
+        checked(cmd.output().unwrap(), 0);
+        let root = fixture.root();
+        assert_eq!(
+            fs::read_to_string(root.join("input/model.mps")).unwrap(),
+            MPS
+        );
+        let meta = fs::read_to_string(root.join("input/model.meta.json")).unwrap();
+        assert!(meta.contains("column_order"));
+        assert!(!root.join("tools/bin/rift").exists());
+    }
+}
+
+#[test]
+fn invalid_model_leaves_no_frozen_copy() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.model, "not an MPS file").unwrap();
+    let output = fixture.solve("", 5.0, true, "json").output().unwrap();
+    assert!(!output.status.success());
+    assert!(!fixture.root().join("input/model.mps").exists());
+    assert!(!fixture.root().join("tools/bin/rift").exists());
+    assert!(fixture.model.is_file());
 }
 
 #[test]
@@ -168,10 +206,15 @@ fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let root = fixture.root();
     let persisted: SolveResult = serde_json::from_slice(&fs::read(&actual).unwrap()).unwrap();
     assert_eq!(solved, persisted);
-    assert_eq!(
-        fs::read_to_string(root.join("input/model.mps")).unwrap(),
-        MPS
-    );
+    assert!(!root.join("input/model.mps").exists());
+    assert!(!root.join("tools/bin/rift").exists());
+    assert_eq!(fs::read_to_string(&fixture.model).unwrap(), MPS);
+    let meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("input/model.meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["model_hash"], solved.model_id.to_string());
+    assert_eq!(meta["input_bytes"], MPS.len());
+    assert_eq!(meta["num_columns"], 1);
+    assert!(meta.get("column_order").is_none());
     assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
     assert_eq!(
         fs::read_to_string(root.join("input/baseline.log")).unwrap(),
@@ -406,8 +449,13 @@ fn cancellation_reaps_the_worker_and_its_descendant() {
         std::thread::sleep(Duration::from_millis(10));
     };
     use rustix::process::{Pid, Signal, kill_process};
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("input/model.mps")).unwrap(),
+        MPS
+    );
     kill_process(Pid::from_raw(child.id() as i32).unwrap(), Signal::INT).unwrap();
     let solved = checked(child.wait_with_output().unwrap(), 130);
+    assert!(!fixture.root().join("input/model.mps").exists());
     assert_eq!(solved.status, TerminationReason::Cancelled);
     assert_eq!(
         solved.adaptive.native_exit.unwrap().kind,

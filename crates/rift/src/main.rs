@@ -14,6 +14,7 @@ mod journal;
 mod package;
 mod proof;
 mod report;
+mod runs;
 mod runtime;
 mod session;
 mod tui;
@@ -61,6 +62,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }
         Some(Command::Start {
             mps,
+            keep_input,
             yes,
             device_auth,
             no_tui,
@@ -69,6 +71,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }) => {
             let args = SolveArgs {
                 mps,
+                keep_input,
                 yes,
                 no_tui,
                 language,

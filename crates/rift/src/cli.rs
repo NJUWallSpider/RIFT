@@ -40,6 +40,9 @@ pub enum Command {
     Start {
         /// Your .mps or .mps.gz file. Defaults to the built-in first.mps example.
         mps: Option<PathBuf>,
+        /// Archive the read-only input snapshot after the run.
+        #[arg(long)]
+        keep_input: bool,
         /// Approve the required dependency downloads.
         #[arg(short, long)]
         yes: bool,
@@ -195,6 +198,9 @@ pub struct SolveArgs {
     /// Path to a .mps or .mps.gz model.
     #[arg(required = true)]
     pub mps: Option<PathBuf>,
+    /// Archive the read-only input snapshot after the run.
+    #[arg(long)]
+    pub keep_input: bool,
     /// Approve the downloads required for this solve.
     #[arg(short, long)]
     pub yes: bool,

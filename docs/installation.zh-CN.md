@@ -6,7 +6,7 @@
 
 ## 安装
 
-已经解压了 **0.6.0-rc.2**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+已经解压了 **0.6.0-rc.3**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
 
 ```bash
 source ./install.sh
@@ -30,7 +30,7 @@ rift demo --language zh
 **macOS · Apple Silicon**
 
 ```bash
-pkg=rift-v0.6.0-rc.2-aarch64-apple-darwin
+pkg=rift-v0.6.0-rc.3-aarch64-apple-darwin
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -38,7 +38,7 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 **Ubuntu · x86-64，包括 WSL 2**
 
 ```bash
-pkg=rift-v0.6.0-rc.2-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.0-rc.3-x86_64-unknown-linux-gnu
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -79,6 +79,14 @@ rift solve "/path/to/My model.mps.gz" --format json --output result.json
 ```
 
 首次运行也可用 `rift start model.mps` 直接求解自己的模型。要分步操作，可依次运行 `rift setup`、`rift login` 和 `rift doctor`，再用 `rift solve`。
+
+## 运行记录与存储
+
+RIFT 在求解期间为求解器、Agent 和核验器保留同一份只读输入快照。核验结束后，默认清理快照、绑定比较时生成的线性数据，以及本次运行临时复制的程序和 Lean 库编译文件。原始文件不变。`input/model.meta.json` 记录模型名、BLAKE3 摘要、文件大小、目标信息和矩阵规模。复核候选解时，请使用原始 MPS 文件。
+
+需要归档算例和完整列信息时，使用 `rift solve model.mps --keep-input` 或 `rift start model.mps.gz --keep-input`。也可以在配置文件的 `[solver]` 下设置 `keep_input = true`。
+
+默认运行目录在 macOS 上是 `~/Library/Application Support/rift/runs/`，在 Linux 上是 `~/.local/share/rift/runs/`。结果、解、日志、Agent 工作区、证明和求解器记录都会保留，其中可能包含模型数据。强制终止进程可能留下临时文件。
 
 ## 升级
 
