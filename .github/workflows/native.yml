@@ -67,12 +67,13 @@ jobs:
           cmp scripts/licenses/gmp/COPYING.LESSERv3 "$release/third-party-licenses/gmp/COPYING.LESSERv3"
           cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
           test -s "$release/third-party-licenses/Rust-stdlib.html"
-          for file in rift README*.md docs/*.md docs/plot-benchmark.py docs/assets/* \
+          for file in rift install.sh README*.md docs/*.md docs/plot-benchmark.py docs/assets/* \
             examples/{first,demand,ranged}.mps schemas/*-v3.json \
             lean/{RIFT,Export,Replay}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
             lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
             cmp "$file" "$release/$file"
           done
+          bash scripts/test-install.sh "$release" "$RUNNER_TEMP/install test"
           mkdir "$RUNNER_TEMP/empty-path" "$RUNNER_TEMP/empty-home"
           offline() {
             env -i PATH="$RUNNER_TEMP/empty-path" HOME="$RUNNER_TEMP/empty-home" \

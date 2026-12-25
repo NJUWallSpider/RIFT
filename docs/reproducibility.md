@@ -6,7 +6,7 @@
 
 ## Check an installation
 
-Run `./rift demo` to follow a recorded case offline. To test a live solve, run `./rift start --no-tui`. This prepares the environment and uses remote inference after sign-in. [Installation guide](installation.md#first-solve)
+Run `rift demo` to follow a recorded case offline. To test a live solve, run `rift start --no-tui`. This prepares the environment and uses remote inference after sign-in. [Installation guide](installation.md#first-solve)
 
 The bundled [first.mps](../examples/first.mps) minimizes `X + 2Y` under `X + Y ≥ 3`, with integer `0 ≤ X ≤ 2` and binary `Y`. Its only feasible assignment is `X = 2, Y = 1`. Expect status `optimal`, primal and dual bounds of 4, and zero gap. [Check the saved solution](result-semantics.md#verify-a-feasible-solution)
 
@@ -14,7 +14,7 @@ The bundled [first.mps](../examples/first.mps) minimizes `X + 2Y` under `X + Y �
 
 **Why keep solving after finding a solution of value 1?** The objective is a sum of nonnegative integer-valued slacks. A solution with value 0 could still exist. The agent has to rule it out or obtain a sufficient lower bound another way.
 
-Run `./rift demo` and use → to advance one chapter at a time. Press **5** to inspect the proof goal. The clock shows original session time. The two method notes explain the algorithm while the proof is being built. They give no discovery timestamps.
+Run `rift demo` and use → to advance one chapter at a time. Press **5** to inspect the proof goal. The clock shows original session time. The two method notes explain the algorithm while the proof is being built. They give no discovery timestamps.
 
 | Session time | Event | What the Controller can use |
 | ---: | --- | --- |

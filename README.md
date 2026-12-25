@@ -7,7 +7,7 @@
 
 **Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
 
-[Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
+[Install and uninstall](docs/installation.md) · [Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
 
 RIFT pairs a conventional mixed-integer programming solver with an LLM agent. The agent designs algorithms for the current instance. RIFT decides which global claims would justify stopping and independently checks a Lean proof before relying on an agent's claim.
 
@@ -19,13 +19,16 @@ On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **
 
 [![Recorded markshare2 dashboard. The agent reports 1. The dual bound changes from 0 to 0.9999 only after independent proof acceptance.](docs/assets/markshare2.gif)](docs/reproducibility.md#the-markshare2-run)
 
+In Bash or Zsh, run the installer once from the extracted **0.6.0-rc.2** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
+
 ```bash
-./rift demo
+source ./install.sh
+rift demo
 ```
 
-Run this in a checkout of `main` or an unpacked **0.6.0-rc.1** archive. A [source build](docs/installation.md#build-from-source) needs Rust, a C++ toolchain and development libraries. The archive works offline immediately. Playback needs no account, Lean setup, solver installation or inference quota.
+Run `rift` from any directory, including in new terminals. The replay needs no account, runtime setup or inference quota. To update, run the installer from the new version. [Uninstall](docs/installation.md#uninstall) with `rift uninstall`.
 
-**Space** pauses or resumes. **← / →** step through the case. **+ / −** adjust speed. Press **5** for the proof, **1** for the dashboard, **?** for help or **Q** to leave. Use `./rift demo --no-tui` for a text walkthrough.
+**Space** pauses or resumes. **← / →** step through the case. **+ / −** adjust speed. Press **5** for the proof, **1** for the dashboard, **?** for help or **Q** to leave. Use `rift demo --no-tui` for a text walkthrough.
 
 ## Run your own model
 
@@ -35,7 +38,7 @@ Run this in a checkout of `main` or an unpacked **0.6.0-rc.1** archive. A [sourc
 > Live solves use remote Codex inference and may consume account quota. Model contents and tool output may enter the remote context, including with `--network off`. Use data you are authorized to share. [Tool permissions](docs/configuration.md#tool-permissions-and-remote-inference)
 
 ```bash
-./rift start
+rift start
 ```
 
 The first run prepares HiGHS, Python and Lean, checks your sign-in and solves [first.mps](examples/first.mps). Expect an objective of **4**. Review the downloads and sign in when prompted. [Setup](docs/installation.md#set-up-runtime-dependencies) reuses any stable `uv` in `>=0.11.23,<0.15.0` and offers a private copy otherwise.
@@ -43,17 +46,17 @@ The first run prepares HiGHS, Python and Lean, checks your sign-in and solves [f
 To solve your own model on the first launch, pass its path.
 
 ```bash
-./rift start path/to/model.mps.gz
+rift start path/to/model.mps.gz
 ```
 
-After setup, use `./rift solve` for the full set of options. Press **Q** after the solve finishes to see the path to `result.json`. During a live run **Q** requests cancellation.
+Once set up, run `rift solve` in your model directory. Replace `model.mps` with your filename. Press **Q** after the solve finishes to see the path to `result.json`. During a live run **Q** requests cancellation.
 
 ```bash
-./rift solve examples/demand.mps --time-limit 300 --relative-gap 0.0001
-./rift solve examples/first.mps --format json --output result.json
+rift solve model.mps --time-limit 300 --relative-gap 0.0001
+rift solve model.mps --format json --output result.json
 ```
 
-Prefer to review each step separately? Run `./rift setup`, `./rift login` and `./rift solve examples/first.mps`. Check the environment with `./rift doctor`.
+Prefer to review each step separately? Run `rift setup`, `rift login` and `rift solve model.mps`. Check the environment with `rift doctor`.
 
 ## What permits a stop?
 

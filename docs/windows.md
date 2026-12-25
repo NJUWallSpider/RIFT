@@ -30,7 +30,7 @@ uname -m
 cd ~
 ```
 
-Choose one route. Both end in a directory containing `./rift`.
+Choose one route. Both end in a directory containing `install.sh`.
 
 **From source** with repository access, install the build prerequisites. If Rustup is missing, follow the [Rust installation instructions](https://rust-lang.org/tools/install/) inside Ubuntu and reopen Ubuntu. The repository selects the required compiler.
 
@@ -45,7 +45,7 @@ cd RIFT
 
 ```bash
 downloads="/mnt/c/Users/Alice/Downloads"
-pkg=rift-v0.6.0-rc.1-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.0-rc.2-x86_64-unknown-linux-gnu
 mkdir -p ~/rift-install
 cd ~/rift-install
 cp "$downloads/$pkg.tar.gz" "$downloads/SHA256SUMS" .
@@ -53,10 +53,14 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg"
 ```
 
-## 3. Watch the recorded solve
+## 3. Install once and watch the recorded solve
+
+Run this in Ubuntu. The installer adds `rift` to the current shell and future terminals in this WSL distribution.
 
 ```bash
-./rift demo
+source ./install.sh
+cd ~
+rift demo
 ```
 
 The archive plays the case offline. The first source build downloads Rust dependencies. Press **Space** to pause, **← / →** to step, **5** for the proof and **Q** to exit. No account or inference is needed for the replay.
@@ -73,20 +77,24 @@ sudo apt install -y git curl ca-certificates bubblewrap
 Live solving uses remote Codex inference and may consume account quota. The model and tool output may enter the remote context. Use a model you are permitted to share. Allow several GB for the one-time Lean and Python setup.
 
 ```bash
-./rift start --device-auth
+rift start --device-auth
 ```
 
-Review the proposed downloads. Follow any sign-in prompt in your Windows browser. Device login must be enabled on the account. If unavailable, run `./rift login` in Ubuntu for the regular browser flow. The bundled example should finish with objective **4**. Press **Q** on the finished dashboard to see the result file path.
+Review the proposed downloads. Follow any sign-in prompt in your Windows browser. Device login must be enabled on the account. If unavailable, run `rift login` in Ubuntu for the regular browser flow. The bundled example should finish with objective **4**. Press **Q** on the finished dashboard to see the result file path.
 
 For `C:\Users\Alice\Downloads\My model.mps.gz`, use the mounted path below. Quotes preserve the space.
 
 ```bash
-./rift solve "/mnt/c/Users/Alice/Downloads/My model.mps.gz"
+rift solve "/mnt/c/Users/Alice/Downloads/My model.mps.gz"
 ```
+
+## 5. Upgrade or uninstall
+
+From the new version's directory inside Ubuntu, run `source ./install.sh` again. To remove the CLI, run `rift uninstall` from any Ubuntu directory. Open a new terminal to refresh PATH. Sign-in, settings, cached tools and runs stay in Ubuntu. [What the installer changes](installation.md#uninstall)
 
 ## If something stops
 
 - If Ubuntu is missing, check `wsl --list --online` and `wsl --update` in PowerShell. See the [Ubuntu WSL guide](https://documentation.ubuntu.com/wsl/latest/howto/install-ubuntu-wsl2/).
-- Run `./rift doctor` in Ubuntu. For a first solve, leave CPU allocation at the default. Unequal lane budgets and explicit memory caps require [cgroup delegation](configuration.md#cpu-and-memory-limits).
+- Run `rift doctor` in Ubuntu. For a first solve, leave CPU allocation at the default. Unequal lane budgets and explicit memory caps require [cgroup delegation](configuration.md#cpu-and-memory-limits).
 - If Bubblewrap reports namespace or permission errors, check the WSL configuration and host policy. A Linux host that allows unprivileged namespaces can run the same package. The offline replay works without Bubblewrap.
-- If input is redirected or the terminal is very small, try `./rift demo --no-tui`.
+- If input is redirected or the terminal is very small, try `rift demo --no-tui`.

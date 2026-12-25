@@ -72,6 +72,17 @@ pub enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
+    /// Install or update this build of the CLI for the current user.
+    Install {
+        /// Leave shell startup files unchanged.
+        #[arg(long)]
+        no_modify_path: bool,
+        /// Shell to configure. Defaults to the user's login shell.
+        #[arg(long, value_parser = ["bash", "zsh"])]
+        shell: Option<String>,
+    },
+    /// Remove the installed CLI and its PATH entries. Keep sign-in, settings and runs.
+    Uninstall,
     /// Install pinned dependencies and verify native Lean model compilation.
     Setup {
         /// Install optional SCIP or check a locally installed Gurobi or COPT.

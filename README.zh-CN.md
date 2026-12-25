@@ -7,7 +7,7 @@
 
 **Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
 
-[真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
+[安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
 
 RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行工作。Agent 可以根据当前实例设计专用算法。若要用它提出的全局界、不可行性或无界性结论结束求解，RIFT 会指定证明目标，并独立核验 Agent 在 Lean 中构造的证明。
 
@@ -19,23 +19,26 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
+在解压后的 **0.6.0-rc.2** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+
 ```bash
-./rift demo --language zh
+source ./install.sh
+rift demo --language zh
 ```
 
-在 `main` 源码目录或已解压的 **0.6.0-rc.1** 安装包目录中运行。使用[源码](docs/installation.md#build-from-source)时，首次编译需要 Rust、C++ 工具链和开发库。使用安装包时可直接离线回放，无需登录、配置 Lean 或安装求解器，也不消耗推理额度。
+安装后在任意目录、新开的终端中都可以直接用 `rift`。回放无需登录、安装求解依赖或消耗推理额度。升级时在新版本目录重新执行安装命令，[卸载](docs/installation.zh-CN.md#卸载)只需运行 `rift uninstall`。
 
-按 **空格** 暂停或继续，**← / →** 切换关键事件，**+ / −** 调速，**5** 查看证明，**1** 返回仪表盘，**?** 查看帮助，**Q** 退出。文字版可用 `./rift demo --language zh --no-tui`。
+按 **空格** 暂停或继续，**← / →** 切换关键事件，**+ / −** 调速，**5** 查看证明，**1** 返回仪表盘，**?** 查看帮助，**Q** 退出。文字版可用 `rift demo --language zh --no-tui`。
 
 ## 一键求解
 
-[macOS Apple Silicon 和 Ubuntu x86-64](docs/installation.md) · [Windows x64 使用 WSL 2](docs/windows.zh-CN.md)
+[macOS Apple Silicon 和 Ubuntu x86-64](docs/installation.zh-CN.md) · [Windows x64 使用 WSL 2](docs/windows.zh-CN.md)
 
 > [!IMPORTANT]
 > 实际求解会使用远端 Codex 推理服务，可能消耗账户额度。即使使用 `--network off`，模型内容和工具输出也可能进入远端上下文。请仅使用获准处理的数据。[工具权限](docs/configuration.md#tool-permissions-and-remote-inference)
 
 ```bash
-./rift start --language zh
+rift start --language zh
 ```
 
 首次运行会准备 HiGHS、Python 和 Lean，检查登录状态，并求解内置的 [first.mps](examples/first.mps)。按提示确认下载和登录，示例的预期目标值为 **4**。[安装程序](docs/installation.md#set-up-runtime-dependencies)会优先复用 `>=0.11.23,<0.15.0` 范围内的稳定版 `uv`。如果本机没有兼容版本，RIFT 会提示下载专用副本。
@@ -43,17 +46,17 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 第一次启动也可以直接指定自己的模型。
 
 ```bash
-./rift start path/to/model.mps.gz --language zh
+rift start path/to/model.mps.gz --language zh
 ```
 
-环境就绪后，使用 `./rift solve` 设置时间、间隙和输出格式。求解完成后按 **Q**，终端会显示 `result.json` 的保存路径。求解过程中按 **Q** 会请求取消当前运行。
+环境就绪后，在自己的模型目录运行 `rift solve`，将 `model.mps` 替换为实际文件名。求解完成后按 **Q**，终端会显示 `result.json` 的保存路径。求解过程中按 **Q** 会请求取消当前运行。
 
 ```bash
-./rift solve examples/demand.mps --time-limit 300 --relative-gap 0.0001
-./rift solve examples/first.mps --format json --output result.json
+rift solve model.mps --time-limit 300 --relative-gap 0.0001
+rift solve model.mps --format json --output result.json
 ```
 
-如果希望分步操作，依次运行 `./rift setup`、`./rift login` 和 `./rift solve examples/first.mps`。使用 `./rift doctor` 检查环境。
+如果希望分步操作，依次运行 `rift setup`、`rift login` 和 `rift solve model.mps`。使用 `rift doctor` 检查环境。
 
 ## 什么时候可以结束求解
 
@@ -87,6 +90,6 @@ RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管
 
 ## 项目资料
 
-[安装指南](docs/installation.md) · [配置与快捷键](docs/configuration.md) · [软件引用](CITATION.cff) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)
+[安装指南](docs/installation.zh-CN.md) · [配置与快捷键](docs/configuration.md) · [软件引用](CITATION.cff) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全](SECURITY.md)
 
 RIFT 源码和提示词采用 Apache 2.0 许可证。第三方组件遵循各自的许可条款。[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES)

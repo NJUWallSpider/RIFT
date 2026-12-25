@@ -1,0 +1,110 @@
+# 安装、升级和卸载 RIFT
+
+[English](installation.md) · [Windows 使用 WSL 2](windows.zh-CN.md) · [求解配置](configuration.md) · [常见问题](#常见问题)
+
+适用于 Apple Silicon 上的 macOS 15 及以上版本、x86-64 的 Ubuntu 24.04 和 WSL 2 中的 Ubuntu。安装只影响当前用户，无需 `sudo`。请在 Bash 或 Zsh 中操作。
+
+## 安装
+
+已经解压了 **0.6.0-rc.2**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+
+```bash
+source ./install.sh
+```
+
+安装完成后，当前终端和新开的终端都能找到 `rift`。可以离开安装目录，也可以移走解压文件。用以下命令检查安装并离线回放一例真实求解。
+
+```bash
+cd ~
+command -v rift
+rift --version
+rift demo --language zh
+```
+
+第一条检查应指向 `~/.local/opt/rift/bin/rift`。回放不需要登录、下载求解依赖或消耗推理额度。按 **空格** 暂停，按 **← / →** 切换事件，按 **5** 查看证明，按 **Q** 退出。
+
+### 使用本地安装包
+
+在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。当前候选版尚未发布到 GitHub Releases，只有仓库访问权限时可从源码安装。
+
+**macOS · Apple Silicon**
+
+```bash
+pkg=rift-v0.6.0-rc.2-aarch64-apple-darwin
+grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
+  tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
+```
+
+**Ubuntu · x86-64，包括 WSL 2**
+
+```bash
+pkg=rift-v0.6.0-rc.2-x86_64-unknown-linux-gnu
+grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
+  tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
+```
+
+### 从源码编译
+
+准备 [Rustup](https://rust-lang.org/tools/install/)、Python 3、Git 和 C/C++ 编译工具。首次编译会下载仓库指定的 Rust 工具链和依赖。
+
+- macOS 缺少命令行工具时运行 `xcode-select --install`，用 `brew install gmp` 安装 GMP。
+- Ubuntu 先运行 `sudo apt update`，再运行 `sudo apt install -y build-essential git curl ca-certificates python3 libgmp-dev zlib1g-dev bubblewrap`。
+
+```bash
+git clone https://github.com/NJUWallSpider/RIFT.git
+cd RIFT
+source ./install.sh
+```
+
+## 第一次求解
+
+在 macOS 上确保可以运行 Git。在 Ubuntu 上，若使用预编译包，先运行 `sudo apt update` 和 `sudo apt install -y git curl ca-certificates bubblewrap`。请留出足够空间安装 Python、Lean 和 Mathlib，单是新的 Lean 项目就可能占用约 8 GB。
+
+> [!IMPORTANT]
+> 实际求解会使用远端推理服务，可能消耗账户额度。模型内容和工具输出可能进入远端上下文。请只使用获准处理的数据。[工具权限](configuration.md#tool-permissions-and-remote-inference)
+
+在任意目录运行以下命令，按提示确认下载和登录。内置算例的最优目标值为 **4**。
+
+```bash
+rift start --language zh
+```
+
+RIFT 优先使用本机 `>=0.11.23,<0.15.0` 的稳定版 `uv`，找不到兼容版本时会提示下载专用副本。首次安装中断后可重新运行 `rift start`。SSH 或 WSL 2 可用 `rift start --device-auth` 在浏览器完成登录。
+
+在自己的模型目录中，将 `model.mps` 换成实际文件名。相对路径从当前目录解析，也可以给出带引号的绝对路径。
+
+```bash
+rift solve model.mps --time-limit 300
+rift solve "/path/to/My model.mps.gz" --format json --output result.json
+```
+
+首次运行也可用 `rift start model.mps` 直接求解自己的模型。要分步操作，可依次运行 `rift setup`、`rift login` 和 `rift doctor`，再用 `rift solve`。
+
+## 升级
+
+等正在运行的求解结束后，在新版本的解压目录或更新后的源码目录执行以下命令。无需先卸载。
+
+```bash
+source ./install.sh
+rift --version
+```
+
+安装器更新命令、四个求解器工作进程和候选解检查器。下次使用 `rift start` 时会检查运行依赖。
+
+## 卸载
+
+在任意目录运行以下命令。若同时希望退出账户，请先运行 `rift logout`。
+
+```bash
+rift uninstall
+```
+
+卸载只移除本安装器管理的程序和写入的 PATH 配置，保留登录状态、配置、依赖缓存、求解记录和用户文件。重新打开终端后用 `type -a rift` 检查。如果还有其他版本，终端可能会重新找到它们。旧版手动安装的文件或软链接需按原安装方式管理。
+
+## 常见问题
+
+- **安装位置**为 `~/.local/opt/rift/bin`。Zsh 使用 `~/.zshrc`，设置了绝对路径 `ZDOTDIR` 时使用该目录下的 `.zshrc`。Bash 使用 `~/.bashrc` 和已有的登录配置，缺省为 `~/.profile`。重复安装不会反复追加同一段配置。
+- **手动管理 PATH** 时运行 `bash ./install.sh --no-modify-path`，然后在所用 Shell 中自行将安装目录加入 PATH。手动添加的配置也由用户自行移除。
+- **当前终端找不到命令** 时，若使用了 `bash ./install.sh`，请新开终端或执行 `export PATH="$HOME/.local/opt/rift/bin:$PATH"`。用 `type -a rift` 检查其他版本。
+- **首次单独运行 `rift verify`** 可能需要确认下载 GMP。使用脚本批量核验前，可先在终端运行 `rift setup`。
+- **无法启动求解** 时先运行 `rift doctor`。若缺少运行依赖，运行 `rift setup`。若缺少登录，运行 `rift login`。更多问题见[英文排查表](installation.md#troubleshooting)。

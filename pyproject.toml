@@ -1,6 +1,6 @@
 [project]
 name = "rift-adaptive"
-version = "0.6.0rc1"
+version = "0.6.0rc2"
 license = "Apache-2.0"
 requires-python = "==3.13.18"
 dependencies = [

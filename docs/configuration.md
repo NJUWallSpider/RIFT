@@ -5,7 +5,7 @@ Built-in defaults apply first, then your TOML file, then command-line flags. Use
 ```sh
 RIFT_CONFIG_FILE=/dev/null rift config show
 rift config show > rift.toml
-RIFT_CONFIG_FILE="$PWD/rift.toml" rift solve examples/first.mps
+RIFT_CONFIG_FILE="$PWD/rift.toml" rift solve model.mps
 ```
 
 ## Paths and defaults
@@ -120,7 +120,7 @@ For unequal budgets on Linux, RIFT requires delegated cgroup v2 CPU and cpuset c
 
 ```sh
 systemd-run --user --scope --quiet -p Delegate=yes "$(command -v rift)" \
-  solve examples/first.mps --baseline-threads 2 --adaptive-threads 6
+  solve model.mps --baseline-threads 2 --adaptive-threads 6
 ```
 
 This reserves two cores for the Baseline worker within the solve. Adaptive shares six cores with the controller, Observer, Lean and its child solvers. The total quota is eight cores. Check `resources.lane_cgroups` in `manifest.json` for the effective CPU sets and quotas. When running multiple solves concurrently, assign disjoint CPU sets to the outer scopes.
@@ -136,12 +136,12 @@ systemd-run --user --pty --collect --same-dir --setenv="PATH=$PATH" \
 rift_leaf=$(awk -F: '$1 == 0 {print $3}' /proc/self/cgroup)
 export RIFT_CGROUP_ROOT="/sys/fs/cgroup${rift_leaf%/launcher}"
 rift doctor
-rift solve examples/first.mps --threads 2
+rift solve model.mps --threads 2
 ```
 
 ## Terminal display
 
-`./rift demo` plays a recorded case on the same dashboard as `./rift start` and `./rift solve`. The main bounds and gap show what can currently justify termination. In the default mode the pending Adaptive report and the Controller's proof goal appear separately. During the replay, pause at 93.040 s to compare the reported lower bound of 1 with the current lower bound of 0. The latter changes to 0.9999 when the proof passes. [Interpret a result](result-semantics.md#completion-and-trust)
+`rift demo` plays a recorded case on the same dashboard as `rift start` and `rift solve`. The main bounds and gap show what can currently justify termination. In the default mode the pending Adaptive report and the Controller's proof goal appear separately. During the replay, pause at 93.040 s to compare the reported lower bound of 1 with the current lower bound of 0. The latter changes to 0.9999 when the proof passes. [Interpret a result](result-semantics.md#completion-and-trust)
 
 The history shows step changes at observed event times. Long runs use a logarithmic time scale. Wide bound ranges use a symmetric logarithmic scale that preserves sign and zero. The resource panel shows elapsed time, CPU thread budgets and token usage. Node counts follow available solver readings. The compact layout keeps bounds visible as space permits. Increase the terminal size for the full graph and source details.
 
@@ -156,9 +156,9 @@ The history shows step changes at observed event times. Long runs use a logarith
 | `t`, `?` | Switch between dark and light themes, open or close help |
 | `q` or Ctrl+C | Leave a replay or completed solve. **Cancels a running live solve.** |
 
-**Replay controls.** Space pauses or resumes playback and restarts at the end. ← and → jump between chapters and pause at the selected one. Use `+` and `-` for speeds from 0.25× through 4×, and `r` to restart. `./rift demo --no-tui` prints the timestamps and outcome once.
+**Replay controls.** Space pauses or resumes playback and restarts at the end. ← and → jump between chapters and pause at the selected one. Use `+` and `-` for speeds from 0.25× through 4×, and `r` to restart. `rift demo --no-tui` prints the timestamps and outcome once.
 
-**Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. Other final states remain visible until you quit. `--no-tui` prints the result and session path. Use `./rift solve` with `--format json` or `--format jsonl` for scripts.
+**Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. Other final states remain visible until you quit. `--no-tui` prints the result and session path. Use `rift solve` with `--format json` or `--format jsonl` for scripts.
 
 Set `--language en` or `--language zh` for display and Observer reports. `demo` and `solve` accept `--theme dark`, `--theme light` and `--theme auto`. Automatic detection falls back to dark.
 

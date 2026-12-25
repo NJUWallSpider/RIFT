@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.0-rc.2]
+
+- Install once from a release archive or source with `source ./install.sh`. Run `rift` from any directory in the current terminal and future Bash or Zsh sessions.
+- Update by running the new installer. Use `rift uninstall` to remove the CLI and its PATH entries while preserving sign-in, settings, cached tools and runs.
+- Add installation, upgrade and removal instructions for macOS, Linux and Windows via WSL 2 in English and Chinese.
+
 ## [0.6.0-rc.1]
 
 - Follow a recorded `markshare2` solve with `rift demo`, including a bilingual guide, chapter navigation, playback speed and text output. The replay runs offline without an account.

@@ -6,6 +6,7 @@ mod cli;
 mod compare;
 mod config;
 mod framing;
+mod install;
 mod ipc;
 #[cfg(target_os = "linux")]
 mod ipc_relay;
@@ -88,6 +89,17 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }) => {
             let result = compare::match_files(&original, &expanded)?;
             serde_json::to_writer(std::io::stdout().lock(), &result)?;
+            Ok(0)
+        }
+        Some(Command::Install {
+            no_modify_path,
+            shell,
+        }) => {
+            install::install(no_modify_path, shell)?;
+            Ok(0)
+        }
+        Some(Command::Uninstall) => {
+            install::uninstall()?;
             Ok(0)
         }
         Some(Command::Setup { optional, yes }) => {

@@ -14,7 +14,7 @@ use std::{
 use thiserror::Error;
 
 pub use model::{Column, CsrMatrix, Model, ModelMetadata, Row, VariableKind, read_model};
-pub use process::version;
+pub use process::{bundled_checker, version};
 
 #[derive(Debug)]
 pub struct SolutionChecker {

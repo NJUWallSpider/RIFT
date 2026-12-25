@@ -22,6 +22,11 @@ pub(super) fn executable() -> Result<PathBuf, VerificationError> {
     if let Some(path) = env::var_os("RIFT_SOLCHECKER_PATH") {
         return std::path::absolute(path).map_err(checker_error);
     }
+    bundled_checker()
+}
+
+/// Locate this build's checker, independent of runtime configuration overrides.
+pub fn bundled_checker() -> Result<PathBuf, VerificationError> {
     let current = env::current_exe().map_err(checker_error)?;
     let sibling = current.with_file_name("rift-solchecker");
     if sibling.is_file() {

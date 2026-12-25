@@ -65,7 +65,7 @@ trap 'rm -rf "$temporary"' EXIT
 stage="$temporary/$name"
 mkdir -p "$stage/bin"
 install -m 755 "$bin_dir/rift" "$checker" "$stage/bin/"
-install -m 755 rift "$stage/"
+install -m 755 rift install.sh "$stage/"
 for worker in "${workers[@]}"; do
     install -m 755 "$bin_dir/$worker" "$stage/bin/"
 done
@@ -74,7 +74,7 @@ mkdir -p "$stage/examples" "$stage/docs/assets" "$stage/brand/logos"
 install -m 644 prompts/*.md "$stage/prompts/"
 install -m 644 schemas/README.md schemas/*.json "$stage/schemas/"
 install -m 644 examples/{first,demand,ranged}.mps "$stage/examples/"
-install -m 644 docs/{installation,windows,windows.zh-CN,configuration,architecture,modeling,result-semantics,reproducibility}.md docs/plot-benchmark.py "$stage/docs/"
+install -m 644 docs/{installation,installation.zh-CN,windows,windows.zh-CN,configuration,architecture,modeling,result-semantics,reproducibility}.md docs/plot-benchmark.py "$stage/docs/"
 install -m 644 docs/assets/{markshare2.gif,markshare2-zh.gif,benchmark-cumulative.svg,benchmark-cumulative.csv} "$stage/docs/assets/"
 install -m 644 brand/logos/rift-horizontal-on-{dark,light}.svg "$stage/brand/logos/"
 mkdir -p "$stage/lean/RIFT/Solver" "$stage/lean/tests" "$stage/lean/agent"

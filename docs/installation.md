@@ -1,15 +1,30 @@
-# Installation
+# Install, update and uninstall RIFT
 
-[Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
+[简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-Choose **one** route. Both use the same `./rift` commands. If you have the **0.6.0-rc.1** package, unpack it and watch the demo. To run from GitHub, use [main from source](#build-from-source). This release candidate has no GitHub Release. Earlier downloads predate the guided replay.
+In Bash or Zsh, run this once from an unpacked **0.6.0-rc.2** archive or a [checkout with build tools](#build-from-source).
+
+```bash
+source ./install.sh
+```
+
+The installer copies the CLI, four solver workers and the solution checker to `~/.local/opt/rift/bin` for your account. No `sudo` is needed. The command works immediately and in new terminals. You can move or delete the extracted archive afterwards.
+
+```bash
+cd ~
+command -v rift
+rift --version
+rift demo
+```
+
+Expect the program under `~/.local/opt/rift/bin/rift`. If you have yet to obtain RIFT, choose one route below. This candidate has no GitHub Release. Older binary releases predate the installer.
 
 ## Use a local archive
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | `rift-v0.6.0-rc.1-aarch64-apple-darwin.tar.gz` |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | `rift-v0.6.0-rc.1-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS 15+ on Apple Silicon | `rift-v0.6.0-rc.2-aarch64-apple-darwin.tar.gz` |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | `rift-v0.6.0-rc.2-x86_64-unknown-linux-gnu.tar.gz` |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -19,16 +34,16 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.6.0-rc.1-$target"
+pkg="rift-v0.6.0-rc.2-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
-  tar -xzf "$pkg.tar.gz" && cd "$pkg" && ./rift demo
+  tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
 
-On Ubuntu, use `sha256sum -c -` in place of `shasum -a 256 -c -` if needed. To unpack an archive you just built, run `tar -xzf "$pkg.tar.gz"` and `cd "$pkg"` from `dist/`. Keep the extracted directory intact. Run `./rift --version` to check the build. To use `rift` from any folder in the current terminal, run `export PATH="$PWD/bin:$PATH"` inside the extracted folder.
+On Ubuntu, use `sha256sum -c -` in place of `shasum -a 256 -c -` if needed. To unpack an archive you just built, run `tar -xzf "$pkg.tar.gz"` and `cd "$pkg"` from `dist/`. Then run `source ./install.sh`.
 
 ## Build from source
 
-The source launcher builds what it needs, even for a first visit. Install [Rustup](https://rust-lang.org/tools/install/), Python 3, a C/C++ toolchain and shared GMP and zlib development libraries. The [toolchain file](../rust-toolchain.toml) selects Rust 1.96.0.
+Install [Rustup](https://rust-lang.org/tools/install/), Python 3, a C/C++ toolchain and shared GMP and zlib development libraries. The [toolchain file](../rust-toolchain.toml) selects Rust 1.96.0.
 
 - On macOS, install the Command Line Tools with `xcode-select --install` if missing. Use `brew install gmp` for the headers and shared library.
 - On Ubuntu 24.04, run `sudo apt update` followed by `sudo apt install -y build-essential git curl ca-certificates python3 libgmp-dev zlib1g-dev bubblewrap`.
@@ -36,14 +51,39 @@ The source launcher builds what it needs, even for a first visit. Install [Rustu
 ```bash
 git clone https://github.com/NJUWallSpider/RIFT.git
 cd RIFT
-./rift demo
+source ./install.sh
 ```
 
-The first build fetches the Rust toolchain and crates. The demo itself runs offline. `./rift start` also builds the native solver workers. The launcher forwards arguments and preserves the working directory. For a distributable archive, run `bash scripts/package.sh` in the checkout. The script verifies dynamic linking for the Checker, generates Codex protocol schemas, includes third-party notices and writes to `dist/`.
+The first build fetches the Rust toolchain and crates and builds all six programs. For a distributable archive, run `bash scripts/package.sh` in the checkout. The script verifies dynamic linking for the Checker, generates Codex protocol schemas, includes third-party notices and writes to `dist/`.
+
+## Shell setup
+
+Sourcing the installer activates the command in the current terminal. If you use `bash ./install.sh` instead, open a new terminal afterwards or run `export PATH="$HOME/.local/opt/rift/bin:$PATH"`.
+
+The installer adds one tagged PATH block per startup file. Zsh uses `~/.zshrc` or the file in an absolute `ZDOTDIR`. Bash uses `~/.bashrc` and the first login file in effect (`~/.bash_profile`, `~/.bash_login` or `~/.profile`). If you manage PATH yourself, run `bash ./install.sh --no-modify-path` and add the directory in your shell. Other shells require manual configuration.
+
+## Update
+
+Wait for live runs to finish. In the new archive or updated checkout, run the installer again. It replaces the programs without duplicating the PATH entries. The next `rift start` checks for changes to runtime dependencies.
+
+```bash
+source ./install.sh
+rift --version
+```
+
+## Uninstall
+
+To sign out as well, run `rift logout` first. From any directory, run the following command.
+
+```bash
+rift uninstall
+```
+
+This removes the six programs and the PATH entries the installer added. Sign-in, settings, downloaded tools and run history stay in the [data and configuration directories](configuration.md#paths-and-defaults). Open a new terminal and run `type -a rift` to check for older installations. Earlier manual installs and any PATH entries you added yourself remain under your control.
 
 ## First solve
 
-**Replay first.** `./rift demo` shows a recorded session without creating a run, installing any solver, signing in or spending inference quota. Press Space to pause, the arrows to move between chapters and Q to leave. Use `./rift demo --no-tui` in a pipe. [All controls](configuration.md#terminal-display)
+**Replay first.** `rift demo` shows a recorded session without creating a run, installing any solver, signing in or spending inference quota. Press Space to pause, the arrows to move between chapters and Q to leave. Use `rift demo --no-tui` in a pipe. [All controls](configuration.md#terminal-display)
 
 **System tools for live runs.** On macOS, make sure Git is available through the Command Line Tools. On Ubuntu, run `sudo apt install git curl ca-certificates bubblewrap` after updating the package index. RIFT uses Bash, tar, curl and a SHA-256 utility. Allow enough space for Python, Lean and Mathlib. In particular, a fresh Lean project can occupy about 8 GB in addition to the toolchain.
 
@@ -51,31 +91,33 @@ The first build fetches the Rust toolchain and crates. The demo itself runs offl
 > Live runs use remote inference and may consume account quota. Model data and tool output can enter the remote context. Check the [data and network settings](configuration.md#tool-permissions-and-remote-inference) before choosing an input.
 
 ```bash
-./rift start
+rift start
 ```
 
 1. Review required downloads and approve them in the terminal. RIFT prepares the native runtime, Python and Lean. A first installation can take several minutes. A retry reuses completed downloads.
-2. Sign in if prompted. On SSH, RIFT selects device login for a new sign-in. Use `./rift start --device-auth` to request the same flow locally.
-3. RIFT solves the bundled [first.mps](../examples/first.mps), whose optimum is **4**. On the finished dashboard, press Q to display the path to `result.json`. Use `./rift start --no-tui` for a text summary.
+2. Sign in if prompted. On SSH, RIFT selects device login for a new sign-in. Use `rift start --device-auth` to request the same flow locally.
+3. RIFT solves the bundled [first.mps](../examples/first.mps), whose optimum is **4**. On the finished dashboard, press Q to display the path to `result.json`. Use `rift start --no-tui` for a text summary.
 
-To solve your own file from the first launch, run `./rift start "path/to/problem.mps.gz"`. Once ready, `./rift solve` offers [all configuration options](configuration.md). Plain `./rift` prints the available entry points. It performs no installation.
+To solve your own file from the first launch, run `rift start "path/to/problem.mps.gz"`. Once ready, `rift solve` offers [all configuration options](configuration.md). Plain `rift` prints the available entry points. It performs no installation.
 
 ## Set up runtime dependencies
 
-To keep preparation, sign-in and solving separate, run the following in the archive or checkout.
+To keep preparation, sign-in and solving separate, run the following in your model directory with your own filename.
 
 ```bash
-./rift setup
-./rift login
-./rift doctor
-./rift solve examples/first.mps
+rift setup
+rift login
+rift doctor
+rift solve model.mps
 ```
 
 A stable [uv](https://github.com/astral-sh/uv) in **`>=0.11.23,<0.15.0`** on `PATH` works directly. If it is missing or incompatible, setup offers a checksum-verified copy in RIFT's cache. The fallback is a specific verified download. Any compatible local version takes precedence. This selection leaves system tools, shell startup files, the Python interpreter version and all 22 locked wheels unchanged. Setup can also install a private copy of elan if Lake is unavailable. [Dependency manifest](../dependencies.json) · [Python lock](../uv.lock)
 
-In `./rift setup`, use ↑/↓ and Space to select optional components, P to inspect Python packages, Y to approve and Esc to cancel. `./rift setup --yes` approves the required downloads. `./rift setup --with scip --yes` includes SCIP. For automation, `./rift start --yes --no-tui` still needs a signed-in profile. Download approval never signs you in.
+In `rift setup`, use ↑/↓ and Space to select optional components, P to inspect Python packages, Y to approve and Esc to cancel. `rift setup --yes` approves the required downloads. `rift setup --with scip --yes` includes SCIP. For automation, `rift start --yes --no-tui` still needs a signed-in profile. Download approval never signs you in.
 
-Downloads honor standard proxy environment variables such as `HTTPS_PROXY`. Cache paths include the target and dependency manifest digest. Run `./rift doctor` to inspect the active paths. Examples below use `rift` on `PATH`. From a checkout or an unpacked folder you can always use `./rift`.
+Downloads honor standard proxy environment variables such as `HTTPS_PROXY`. Cache paths include the target and dependency manifest digest. Run `rift doctor` to inspect the active paths.
+
+Running `rift verify` on a fresh profile may prompt for GMP. Run `rift setup` first if you need to check solutions in a noninteractive session.
 
 ## Prepare Python
 
@@ -98,7 +140,7 @@ Run `rift login` to sign in with ChatGPT. On an SSH or headless host, use `rift 
 ```sh
 rift doctor
 rift backends
-rift solve examples/first.mps
+rift start
 ```
 
 Look for `Authentication authenticated` and versions for the Checker and HiGHS. The example should finish with objective 4. An optional backend appears as unavailable until its requirements are satisfied.
@@ -117,18 +159,18 @@ HiGHS is the default. Install SCIP through `rift setup --with scip`. Obtain Guro
 Each override takes an absolute path. RIFT tries an explicit path first, then installation locations such as the vendor home, prefixes discovered through `PATH`, and system library directories. Managed backends also use the RIFT cache. The Worker checks the exact version. [Gurobi license setup](https://support.gurobi.com/hc/en-us/articles/360013417211-Where-do-I-place-the-Gurobi-license-file-gurobi-lic) · [COPT license setup](https://guide.coap.online/copt/en-doc/install.html#setting-up-license)
 
 ```sh
-rift solve examples/first.mps --backend scip
+rift solve model.mps --backend scip
 ```
 
 ## Troubleshooting
 
 | Symptom | What to do |
 | --- | --- |
-| `rift: command not found` | From the archive root use `./rift`, or add its `bin/` to `PATH`. |
-| Missing or incompatible uv | Run `./rift setup`. It offers a private compatible build. `./rift doctor` shows the selected executable and version. |
-| Missing or incompatible Codex CLI | Run `./rift setup`. If overriding `RIFT_CODEX_PATH`, use the manifest version, 0.180.0. |
-| `AUTH_REQUIRED` | In a terminal, use `./rift login` or `./rift login --device-auth` with the same `RIFT_DATA_DIR`. |
+| `rift: command not found` | Open a new terminal or follow [Shell setup](#shell-setup). Use `type -a rift` to check which version has priority. |
+| Missing or incompatible uv | Run `rift setup`. It offers a private compatible build. `rift doctor` shows the selected executable and version. |
+| Missing or incompatible Codex CLI | Run `rift setup`. If overriding `RIFT_CODEX_PATH`, use the manifest version, 0.180.0. |
+| `AUTH_REQUIRED` | In a terminal, use `rift login` or `rift login --device-auth` with the same `RIFT_DATA_DIR`. |
 | Missing model file | Quote paths with spaces. For Windows paths see [WSL 2](windows.md). |
-| Missing Worker or Checker | Keep the full package together. In a checkout use `./rift start` to build the workers and confirm their availability with `./rift backends`. |
-| Lean setup stops | Check disk space and access to GitHub and the Mathlib cache. Retry `./rift setup` to resume. |
+| Missing Worker or Checker | Run `source ./install.sh` again in the extracted package or checkout. Check `rift backends`. |
+| Lean setup stops | Check disk space and access to GitHub and the Mathlib cache. Retry `rift setup` to resume. |
 | Bubblewrap cannot create namespaces | Verify the Linux host allows unprivileged user namespaces. A permitted Ubuntu host can run the same archive. |
