@@ -140,3 +140,35 @@ async fn adaptive_socket_copies_artifacts_and_acknowledges_verified_claims() -> 
     run.journal.finish().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn finalization_wakes_a_waiting_baseline_claim_without_admitting_it() -> Result<()> {
+    let (sink, mut inbox) = EventSink::channel(Clock::start(Duration::from_secs(5)), 1);
+    sink.admission.send_replace(super::Admission::Reviewing);
+    let pending = sink.submit(Lane::Baseline, Claim::Infeasible);
+    tokio::pin!(pending);
+    tokio::select! {
+        biased;
+        result = &mut pending => panic!("claim completed during review: {result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    sink.close_claims();
+    let error = tokio::time::timeout(Duration::from_secs(1), pending)
+        .await?
+        .unwrap_err();
+    assert!(error.is::<crate::runtime::SessionFinalizing>());
+    assert!(inbox.is_empty());
+
+    // Closing admission must leave the lane exit channel usable.
+    let event = Event::LaneExited {
+        lane: Lane::Baseline,
+        exit: rift_core::event::LaneExit {
+            kind: rift_core::event::LaneExitKind::Cancelled,
+            native_status: None,
+            detail: None,
+        },
+    };
+    sink.event(event.clone()).await?;
+    assert_eq!(inbox.try_recv()?.event, event);
+    Ok(())
+}

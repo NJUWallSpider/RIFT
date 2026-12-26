@@ -40,6 +40,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use driver::{ClaimReceipt, Clock, EventSink, ObserverSink};
 
+#[derive(Debug, thiserror::Error)]
+#[error("session is finalizing")]
+pub(crate) struct SessionFinalizing;
+
 pub struct RunOutcome {
     pub root: PathBuf,
     pub result: SolveResult,

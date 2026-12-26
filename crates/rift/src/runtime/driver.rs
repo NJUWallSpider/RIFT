@@ -177,7 +177,7 @@ impl EventSink {
                     });
                     return Ok(());
                 }
-                Admission::Closed => bail!("session is finalizing"),
+                Admission::Closed => bail!(super::SessionFinalizing),
                 Admission::Reviewing => {}
             }
         }

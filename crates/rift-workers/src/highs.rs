@@ -60,7 +60,6 @@ api!(Api {
     int_size: unsafe extern "C" fn(Ptr) -> i32 = "Highs_getSizeofHighsInt",
     pass_lp: PassLp = "Highs_passLp",
     pass_mip: PassMip = "Highs_passMip",
-    num_nz: unsafe extern "C" fn(Ptr) -> i32 = "Highs_getNumNz",
     run: unsafe extern "C" fn(Ptr) -> i32 = "Highs_run",
     set_bool: unsafe extern "C" fn(Ptr, *const c_char, i32) -> i32 = "Highs_setBoolOptionValue",
     set_int: unsafe extern "C" fn(Ptr, *const c_char, i32) -> i32 = "Highs_setIntOptionValue",
@@ -319,12 +318,8 @@ impl<'a> Instance<'a> {
                 )
             }
         };
-        checked(result, "load canonical model")?;
-        ensure!(
-            unsafe { (self.api.num_nz)(self.ptr) } == nonzeros,
-            "HiGHS discarded original matrix coefficients"
-        );
-        Ok(())
+        // HiGHS may omit entries at its small_matrix_value tolerance and log a warning.
+        checked(result, "load canonical model")
     }
 
     fn outcome(&self, model: &Model, mip: bool, infinity: f64) -> Result<Outcome> {

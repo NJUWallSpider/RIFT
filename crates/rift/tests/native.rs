@@ -70,6 +70,22 @@ BOUNDS
 ENDATA
 ";
 
+// HiGHS drops the second COVER coefficient at load time.
+const TINY_COEFFICIENT: &str = "\
+NAME TINY
+ROWS
+ N OBJ
+ G COVER
+COLUMNS
+ x OBJ 1 COVER 1
+ y OBJ 2 COVER 8.9e-16
+RHS
+ rhs COVER 1
+BOUNDS
+ BV b y
+ENDATA
+";
+
 #[test]
 #[ignore = "requires compiled native workers and installed SDK libraries"]
 fn installed_backends_agree_in_original_model_space() {
@@ -125,6 +141,15 @@ fn installed_backends_agree_in_original_model_space() {
         let result = solve(&worker, library_hash, root.path(), "infeasible", INFEASIBLE);
         assert_eq!(result.status, WorkerStatus::Infeasible, "{backend}");
         assert!(result.objective.is_none(), "{backend}");
+        if backend == "highs" {
+            let lp = TINY_COEFFICIENT.replace("BV b y", "UP b y 1");
+            for (name, input) in [("tiny-mip", TINY_COEFFICIENT), ("tiny-lp", lp.as_str())] {
+                let result = solve(&worker, library_hash, root.path(), name, input);
+                assert_eq!(result.status, WorkerStatus::Optimal, "{name}");
+                assert_eq!(result.objective, Some(1.0), "{name}");
+                assert_eq!(result.bound, Some(1.0), "{name}");
+            }
+        }
     }
 }
 

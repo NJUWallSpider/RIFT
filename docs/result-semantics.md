@@ -18,6 +18,10 @@ The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tol
 
 **Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. In the default mode, the dashboard separates a pending Adaptive claim from the dual bound used to display the gap. View `5` shows the current goal and evidence. Baseline termination uses its own bound and `solver_reported` trust.
 
+HiGHS may omit matrix entries with absolute value at or below its `small_matrix_value` tolerance of `1e-12`. The Baseline log retains the warning and the worker continues. Solver-reported bounds and conclusions reflect this tolerance. The MIPLIB Checker still checks candidate solutions against the original input.
+
+When the controller has closed claim admission, a pending Baseline claim can no longer affect the decision. The worker exits as `cancelled` in this case. Worker or protocol errors still count as failures.
+
 **Comparison runs with `--no-verify`.** The controller can accept a consistent Adaptive mathematical report after pending candidate checks and queued conflicts are resolved. The same decimal gap threshold applies. The reported dual is retained, so a report of 100 against a checked primal of 100 gives gap zero. When the report ends the run, `termination.trust` is `agent_reported`. The mathematical conclusion needs independent review. Baseline can still win with `solver_reported` trust.
 
 Use `no_verify` in `result.json` to group runs, including those won by Baseline. The same flag appears in the manifest under `controller` and in the saved configuration under `solver`. When comparing historical releases, check the recorded version if the flag is absent. With `no_verify = true`, `proof.status` stays `idle`, `proof.attempts` stays zero and both `binding` and `proof_finished_ms` are null.

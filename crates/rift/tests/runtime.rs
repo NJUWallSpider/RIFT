@@ -1,6 +1,9 @@
 #![cfg(feature = "test-fixtures")]
 
-use rift_core::{result::SolveResult, state::TerminationReason};
+use rift_core::{
+    result::SolveResult,
+    state::{LaneStatus, TerminationReason},
+};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -203,6 +206,10 @@ fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     assert_eq!(solved.status, TerminationReason::Optimal);
     assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
     assert_eq!(solved.dual_bound.unwrap().get(), 4.0);
+    assert!(matches!(
+        solved.baseline.status,
+        LaneStatus::Completed | LaneStatus::Cancelled
+    ));
     let root = fixture.root();
     let persisted: SolveResult = serde_json::from_slice(&fs::read(&actual).unwrap()).unwrap();
     assert_eq!(solved, persisted);
@@ -326,6 +333,9 @@ fn worker_status_and_audited_bounds_control_the_terminal_decision() {
             exit,
         );
         assert_eq!(solved.status, expected, "{scenario}");
+        if scenario == "crash" {
+            assert_eq!(solved.baseline.status, LaneStatus::Failed);
+        }
     }
 }
 

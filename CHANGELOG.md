@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Let HiGHS continue after warning about matrix entries at its small-coefficient tolerance. Keep checking candidate solutions against the original input.
+- Report Baseline cancellation correctly when a pending claim reaches the controller during finalization.
+
 ## [0.6.0-rc.4]
 
 - Use English throughout Adaptive, including goals, feedback, recovery messages and the Lean proof guide. The dashboard and Observer still support English and Chinese.

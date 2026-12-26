@@ -7,7 +7,7 @@ use crate::{
     config::{Backend, ResourceBudget},
     framing,
     runtime::{
-        EventSink,
+        EventSink, SessionFinalizing,
         process::ManagedProcess,
         resources::{Resources, Role},
     },
@@ -327,7 +327,12 @@ async fn drive(
     let read_result = tokio::select! {
         biased;
         _ = cancel.cancelled() => None,
-        result = exchange => Some(result),
+        // A claim waiting for review may wake when admission closes, just
+        // before cancellation reaches the worker. Use the same shutdown path.
+        result = exchange => match result {
+            Err(error) if error.is::<SessionFinalizing>() => None,
+            other => Some(other),
+        },
     };
     let (kind, native_status, detail) = match read_result {
         None => {
