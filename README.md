@@ -88,7 +88,9 @@ Gurobi-8 was faster on 190 of the 228 jointly solved instances. At one hour, RIF
 
 ![Cumulative solved instances. At one minute Gurobi-8 leads 138 to 64. At 30 minutes RIFT leads 233 to 224.](docs/assets/benchmark-cumulative.svg)
 
-Download the [experiment archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) and [checksums](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2). After extraction, run `python3 reproduce.py --metrics-only` in `RIFT-experiments` with Python 3.11 or later. This offline check uses the paper’s v0.5.0 measurements. The current software release is v0.6.0.
+Download the [full archive with agent conversations and code](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip) (11.5 MB) or the [compact archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) (2.0 MB). Both include the paper’s v0.5.0 results. [Checksums](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [Read a conversation or regenerate the inputs](docs/reproducibility.md#reproduce-the-paper)
+
+After extraction, run `python3 reproduce.py --metrics-only` in `RIFT-experiments` with Python 3.11 or later. This check runs offline. The current software release is v0.6.0.
 
 [Experimental protocol and case study](docs/reproducibility.md) · [Aggregate curve data](docs/assets/benchmark-cumulative.csv) · [Experiment revision v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 

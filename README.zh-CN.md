@@ -88,7 +88,9 @@ RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管
 
 ![累计达标实例数。第一分钟 Gurobi-8 达到 138 例，RIFT 达到 64 例。30 分钟时 RIFT 达到 233 例，Gurobi-8 达到 224 例。](docs/assets/benchmark-cumulative.svg)
 
-下载[精简复现包](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip)和[校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2)，解压后在 `RIFT-experiments` 中运行 `python3 reproduce.py --metrics-only`。Python 3.11 及以上版本可离线复算。论文实验使用 v0.5.0，当前软件版本为 v0.6.0。
+下载[完整版复现包](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip)（11.5 MB，含 Agent 对话与程序）或[精简版](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip)（2.0 MB）。两版均包含论文使用的 v0.5.0 实验结果。[校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [读取对话与生成匿名算例](docs/reproducibility.md#reproduce-the-paper)
+
+解压后进入 `RIFT-experiments`，使用 Python 3.11 或更高版本运行 `python3 reproduce.py --metrics-only` 即可离线复算。当前软件版本为 v0.6.0。
 
 [实验设置与案例](docs/reproducibility.md) · [累计曲线数据](docs/assets/benchmark-cumulative.csv) · [实验分支 v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 

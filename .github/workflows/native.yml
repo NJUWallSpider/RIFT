@@ -154,9 +154,9 @@ jobs:
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
           cargo test --locked -p rift --bin rift staged_library -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
-            echo "::warning::Runner lacks unprivileged user namespaces for isolated binding"
+            # run.py still checks replay. All real_lean_ runtime tests require isolated binding.
+            echo "::warning::Bubblewrap unavailable. Skipping isolated binding and its end-to-end tests."
             "$RIFT_TEST_PYTHON" "$RIFT_RELEASE/lean/tests/run.py" --no-bind
-            cargo test --locked -p rift --features test-fixtures --test runtime real_lean_replay -- --ignored
           else
             "$RIFT_TEST_PYTHON" "$RIFT_RELEASE/lean/tests/run.py"
             RIFT_PYTHON="$RIFT_TEST_PYTHON" \

@@ -6,7 +6,28 @@
 
 ## Reproduce the paper
 
-The [paper-v2 release](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) contains the compact data package and SHA-256 checksums. It is tied to the experimental revision above. The [software release](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) provides the current CLI.
+The [paper-v2 release](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) provides two archives of the v0.5.0 experiments. Both include measurements, scripts and case evidence. The [full archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip) (11.5 MB) also includes agent conversations and programs. The [compact archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) (2.0 MB) suffices to reproduce the tables and figures. The [software release](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) provides the current CLI.
+
+### Read the agent conversations
+
+Run these commands in an empty directory with Python 3.11 or later. They verify the full archive and its 24 bundles, then export one session as JSON Lines.
+
+```bash
+base=https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2
+curl -fLO "$base/RIFT-experiments-full.zip" &&
+  curl -fLO "$base/RIFT-experiments-full.zip.sha256" &&
+  shasum -a 256 -c RIFT-experiments-full.zip.sha256 &&
+  unzip -q RIFT-experiments-full.zip &&
+  cd RIFT-experiments &&
+  python3 agents/read.py --check &&
+  python3 agents/read.py rift markshare2 > markshare2.jsonl
+```
+
+Use `agents/index.csv` to find other runs. Across six configurations, the archive contains 704 nonempty conversations and 8,289 source files. Of 714 indexed sessions, seven lacked logs and three had empty logs. Six additional runs have metrics only. The archive README explains how the exporter handles incomplete events, large outputs and machine-specific paths.
+
+### Recompute the metrics
+
+If you downloaded the full archive above, run `python3 reproduce.py --metrics-only` in `RIFT-experiments`. To use the compact archive instead, follow the steps below. Both ZIP files extract to the same directory name.
 
 With Python 3.11 or later, run the following in an empty directory. Only the downloads need a connection.
 
@@ -22,7 +43,7 @@ curl -fLO "$base/RIFT-experiments-core.zip" &&
 
 On Linux, `sha256sum -c SHA256SUMS` also works. Check `out/metrics.csv` against the table below and `out/sources.csv` for the proof breakdown. For the four experimental figures, run `uv run --python 3.14.6 --with-requirements requirements.txt python reproduce.py` in the extracted folder.
 
-To regenerate the anonymized inputs separately, run `python3 scripts/prepare_inputs.py` in that folder. The script checks the official MIPLIB archive and all 240 input hashes. Use `--archive /path/to/benchmark.zip` to work offline, or `--sample60` for the ablations. The ZIP omits benchmark models, raw agent conversations and compiled environments.
+To regenerate the anonymized inputs separately, run `python3 scripts/prepare_inputs.py` in that folder. The script checks the official MIPLIB archive and all 240 input hashes. Use `--archive /path/to/benchmark.zip` to work offline, or `--sample60` for the ablations. Both archives omit benchmark models and compiled environments.
 
 ## Check an installation
 
