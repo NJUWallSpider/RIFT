@@ -2,7 +2,7 @@
 
 [简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-In Bash or Zsh, run this once from an unpacked **0.6.0** archive or a [checkout with build tools](#build-from-source).
+In Bash or Zsh, run this once from an unpacked **0.6.1** archive or a [checkout with build tools](#build-from-source).
 
 ```bash
 source ./install.sh
@@ -17,14 +17,14 @@ rift --version
 rift demo
 ```
 
-Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.6.0 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) or build from source.
+Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.6.1 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) or build from source.
 
 ## Use a local archive
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | [`rift-v0.6.0-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.0/rift-v0.6.0-aarch64-apple-darwin.tar.gz) |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.6.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.0/rift-v0.6.0-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS 15+ on Apple Silicon | [`rift-v0.6.1-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/rift-v0.6.1-aarch64-apple-darwin.tar.gz) |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.6.1-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/rift-v0.6.1-x86_64-unknown-linux-gnu.tar.gz) |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.6.0-$target"
+pkg="rift-v0.6.1-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -85,7 +85,7 @@ This removes the six programs and the PATH entries the installer added. Sign-in,
 
 **Replay first.** `rift demo` shows a recorded session without creating a run, installing any solver, signing in or spending inference quota. Press Space to pause, the arrows to move between chapters and Q to leave. Use `rift demo --no-tui` in a pipe. [All controls](configuration.md#terminal-display)
 
-**System tools for live runs.** On macOS, make sure Git is available through the Command Line Tools. On Ubuntu, run `sudo apt install git curl ca-certificates bubblewrap` after updating the package index. RIFT uses Bash, tar, curl and a SHA-256 utility. Allow enough space for Python, Lean and Mathlib. In particular, a fresh Lean project can occupy about 8 GB in addition to the toolchain.
+**System tools for live runs.** On macOS, make sure Git is available through the Command Line Tools. On Ubuntu, run `sudo apt install git curl ca-certificates bubblewrap` after updating the package index. RIFT uses Bash, tar, curl and a SHA-256 utility. The initial Lean project uses about 2–2.3 GB on disk. Allow another 3.3 GB for the Lean toolchain, plus space for Python, solvers and temporary downloads.
 
 > [!IMPORTANT]
 > Live runs use remote inference and may consume account quota. Model data and tool output can enter the remote context. Check the [data and network settings](configuration.md#tool-permissions-and-remote-inference) before choosing an input.
@@ -125,11 +125,15 @@ Running `rift verify` on a fresh profile may prompt for GMP. Run `rift setup` fi
 
 ## Prepare Lean
 
-`rift setup` prepares Lean 4.36.0 and the pinned Mathlib cache through elan and Lake. It builds the RIFT library and native `rift-export`, then compiles, links, loads and exports a small test model. Allow several GB under `lean/4.36.0` in the RIFT data directory.
+`rift setup` prepares Lean 4.36.0 and the pinned Mathlib cache through elan and Lake. It builds the RIFT library and native `rift-export`, then compiles, links, loads and exports a small test model. The [20 selected Mathlib imports](../lean/mathlib-roots) and their dependencies cover 873 modules at the pinned revision. A previous full installation stays usable.
+
+Use precise imports such as `import Mathlib.Tactic.Linarith`. The Adaptive `lean` command and model binding ask the host to build missing Mathlib modules from pinned local sources, offline, within the solve budget. Builds share a lock and persist across runs. Importing `Mathlib` or `Mathlib.Tactic` can add thousands of modules.
+
+After publishing the result, RIFT can fetch prebuilt artifacts for interrupted or failed imports. Set `RIFT_MATHLIB_POSTFETCH=0` to disable that download. Check `tools/imports.log` in the run directory for build diagnostics.
 
 Run `rift setup` again after updating the Lean sources or exporter. A solve checks that the installation is complete and matches the executable before starting either lane. A missing or incompatible component stops startup. During a run, native compilation or loading errors fail the affected binding or solver request and appear in the diagnostics.
 
-On Linux the isolated binding process requires `/usr/bin/bwrap` from the `bubblewrap` package and permission to create a user namespace. On macOS it uses `/usr/bin/sandbox-exec`. If the platform cannot isolate the submitted Lean code, binding reports a failure. [Run the modeling tests](modeling.md#run-the-integration-tests)
+On Linux, isolated binding and local builds require Bubblewrap and permission to create a user namespace. The default is `/usr/bin/bwrap`. For an administrator-provided installation, set `RIFT_BWRAP` to its absolute path. On macOS it uses `/usr/bin/sandbox-exec`. If the platform cannot isolate the submitted Lean code, binding reports a failure. [Run the modeling tests](modeling.md#run-the-integration-tests)
 
 For a custom toolchain, set `RIFT_LEAN_PREFIX` to the Lean 4.36.0 directory containing `bin/lean`, `bin/leanc`, Clang and LLD. If set, `RIFT_MATHLIB_PACKAGES` must resolve to the setup project's `.lake/packages` directory.
 

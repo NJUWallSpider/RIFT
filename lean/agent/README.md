@@ -1,5 +1,7 @@
 # RIFT · Lean proof guide for Adaptive
 
+Use precise imports such as `import Mathlib.Tactic.Linarith`. Compile with `lean` on PATH. RIFT builds missing modules offline. Broad imports such as `Mathlib` or `Mathlib.Tactic` can take much of the solving budget. Do not run Lake or download dependencies.
+
 ## Build a model
 
 Start with `import RIFT` and `open RIFT`. The examples in `$RIFT_API` cover several modeling and proof techniques.

@@ -95,7 +95,8 @@ private def buildModel (dir : System.FilePath) (code : String) : IO Unit := do
   run "leanc" #["-O3", "-DNDEBUG", "-fPIC", "-DLEAN_EXPORTING", "-c", "Model.c", "-o", "Model.o"]
   -- Resolve Lean and RIFT symbols against the pinned exporter itself.
   let link := if System.Platform.isOSX then
-    #["-dynamiclib", "-Wl,-undefined,dynamic_lookup", (root / "lib/libc/libSystem.tbd").toString]
+    -- Keep the bundled linker on Lean's own TAPI stubs, independent of the host SDK.
+    #["-isysroot", root.toString, "-dynamiclib", "-Wl,-undefined,dynamic_lookup", (root / "lib/libc/libSystem.tbd").toString]
   else #["-shared", "-Wl,--threads=1"]
   run "clang" (link ++ #["-nostdlib", "-fuse-ld=lld", "Model.o", "-o", "Model.so"])
 

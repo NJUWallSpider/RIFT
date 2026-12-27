@@ -974,7 +974,9 @@ const BIND: [&str; 6] = [
 
 fn model_source() -> String {
     let model = include_str!("../../../../lean/agent/BaseModel.lean").replace("\"X\"", "xName");
-    format!("import Data.Parameters\n{model}")
+    // A cold installation does not contain this module. Binding must be
+    // able to request it before the agent compiles the model itself.
+    format!("import Data.Parameters\nimport Mathlib.Data.Nat.Count\n{model}")
 }
 
 fn start_replay(cli: &Path, env: &toml::Table) -> Result<()> {
@@ -994,7 +996,11 @@ fn prepare_proof(env: &toml::Table, bound: bool) -> Result<()> {
     std::fs::write("BaseModel.lean", model_source())?;
     std::fs::write(
         "Proof.lean",
-        include_str!("../../../../lean/agent/Proof.lean"),
+        // Exercise a second, proof-only import through the agent's PATH.
+        concat!(
+            "import Mathlib.Data.Nat.Fib.Basic\n",
+            include_str!("../../../../lean/agent/Proof.lean")
+        ),
     )?;
     if !bound {
         let reply = command(cli, env)

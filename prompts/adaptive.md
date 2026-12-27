@@ -11,6 +11,8 @@ On Linux, set `shell="/bin/sh"` when calling `exec_command` and use POSIX sh syn
 
 First read `{{context_path}}` for the workspace layout and permissions. Read the original MPS from `$RIFT_SOURCE`. Run `rift status --json` to inspect both lanes. The `effective` section shows the best verified solution, current bounds and gap. The `binding` and `proof` sections track model binding and proof verification. See `$RIFT_API/README.md` for Lean modeling, solving and compilation examples.
 
+Use precise Lean imports, e.g. `import Mathlib.Tactic.Linarith`. Avoid `import Mathlib` and `import Mathlib.Tactic`. Use the provided `lean` command. RIFT builds missing pinned modules locally within the solving budget. Never run Lake, fetch caches or download dependencies yourself.
+
 Baseline solves the same problem in parallel. If Baseline meets the stopping criteria on its own, the Controller ends the run automatically. Use progress from both lanes to prioritize the missing solution, bound or proof.
 
 Choose any authorized tools and work in any order. You can model and solve directly in Lean. Before the Controller issues a goal, you can already build and bind the model and prove general results. For example, while a solver computes a bound on a subproblem, prove how to transfer that bound to the original problem.

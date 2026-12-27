@@ -79,11 +79,11 @@ install -m 644 docs/assets/{markshare2.gif,markshare2-zh.gif,benchmark-cumulativ
 install -m 644 brand/logos/rift-horizontal-on-{dark,light}.svg "$stage/brand/logos/"
 mkdir -p "$stage/lean/RIFT/Solver" "$stage/lean/tests" "$stage/lean/agent"
 install -m 644 lean/agent/*.lean lean/agent/README.md "$stage/lean/agent/"
-install -m 444 lean/RIFT.lean lean/Replay.lean lean/Export.lean lean/bind.py lean/solver.py "$stage/lean/"
+install -m 444 lean/RIFT.lean lean/Replay.lean lean/Export.lean lean/mathlib_cache.py lean/bind.py lean/solver.py "$stage/lean/"
 install -m 444 lean/RIFT/*.lean "$stage/lean/RIFT/"
 install -m 444 lean/RIFT/Solver/*.lean "$stage/lean/RIFT/Solver/"
 install -m 644 lean/tests/*.lean lean/tests/run.py lean/tests/replay.py "$stage/lean/tests/"
-install -m 644 lean/lean-toolchain lean/lakefile.toml lean/lake-manifest.json "$stage/lean/"
+install -m 644 lean/lean-toolchain lean/lakefile.toml lean/lake-manifest.json lean/mathlib-roots "$stage/lean/"
 install -m 755 lean/setup.sh "$stage/lean/"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES README.md README.zh-CN.md CITATION.cff CHANGELOG.md CONTRIBUTING.md \
     SECURITY.md dependencies.json pyproject.toml uv.lock rust-toolchain.toml .python-version "$stage/"

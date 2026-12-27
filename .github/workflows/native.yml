@@ -69,7 +69,7 @@ jobs:
           test -s "$release/third-party-licenses/Rust-stdlib.html"
           for file in rift install.sh README*.md docs/*.md docs/plot-benchmark.py docs/assets/* \
             examples/{first,demand,ranged}.mps schemas/*-v3.json \
-            lean/{RIFT,Export,Replay}.lean lean/{bind,solver}.py lean/setup.sh lean/RIFT/*.lean \
+            lean/{RIFT,Export,Replay}.lean lean/{bind,solver,mathlib_cache}.py lean/mathlib-roots lean/setup.sh lean/RIFT/*.lean \
             lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
             cmp "$file" "$release/$file"
           done
@@ -102,6 +102,9 @@ jobs:
             sudo apt-get install -y elan bubblewrap
           fi
           "$release/bin/rift" setup --yes
+          lean_lib="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages/mathlib/.lake/build/lib/lean"
+          test ! -e "$lean_lib/Mathlib.olean"
+          test "$(find "$lean_lib/Mathlib" -name '*.olean' | wc -l)" -eq 873
           dependencies=$(find "$RIFT_DATA_DIR/dependencies" -mindepth 1 -maxdepth 1 -type d -print -quit)
           test ! -e "$dependencies/scip"
           test ! -e "$dependencies/gurobi"

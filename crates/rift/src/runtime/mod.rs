@@ -77,6 +77,7 @@ pub async fn solve(
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;
     let mut tasks = JoinSet::new();
+    let host_python = python.base.clone();
     let startup = Startup::start(
         &mut tasks,
         paths.clone(),
@@ -319,6 +320,9 @@ pub async fn solve(
     .await??;
     if let Some(jsonl) = jsonl {
         jsonl.finish(&result).await;
+    }
+    if let Err(error) = crate::agent::Environment::finish_imports(&root, &host_python).await {
+        eprintln!("Mathlib cache maintenance: {error:#}");
     }
     if let Some(display) = display {
         // Results are on disk; the finished screen stays until the user quits.

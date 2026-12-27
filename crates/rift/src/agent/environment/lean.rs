@@ -52,6 +52,7 @@ pub(crate) const AGENT_API: &[(&str, &str)] = &[
 ];
 const EXPORT: &str = include_str!("../../../../../lean/Export.lean");
 const LAKEFILE: &str = include_str!("../../../../../lean/lakefile.toml");
+const MATHLIB_ROOTS: &str = include_str!("../../../../../lean/mathlib-roots");
 const TOOLS: &[(&str, &str)] = &[
     (
         "Replay.lean",
@@ -59,6 +60,10 @@ const TOOLS: &[(&str, &str)] = &[
     ),
     ("solver.py", include_str!("../../../../../lean/solver.py")),
     ("bind.py", include_str!("../../../../../lean/bind.py")),
+    (
+        "mathlib_cache.py",
+        include_str!("../../../../../lean/mathlib_cache.py"),
+    ),
 ];
 
 const MODULES: &[(&str, &str)] = &[
@@ -122,6 +127,7 @@ fn library_hash() -> String {
     hasher
         .update(TOOLCHAIN.as_bytes())
         .update(LAKE_MANIFEST.as_bytes())
+        .update(MATHLIB_ROOTS.as_bytes())
         .update(EXPORT.as_bytes())
         .update(LAKEFILE.as_bytes());
     for &(name, text) in MODULES.iter().chain(TOOLS) {
@@ -201,11 +207,14 @@ fn lean_installation() -> Result<Installation> {
             "RIFT_MATHLIB_PACKAGES must match the packages used during setup"
         );
     }
+    let mathlib = packages.join("mathlib/.lake/build/lib/lean");
     ensure!(
-        packages
-            .join("mathlib/.lake/build/lib/lean/Mathlib.olean")
-            .is_file(),
-        "missing Mathlib"
+        !project.join(".rift-cache-pending").exists()
+            && MATHLIB_ROOTS.lines().all(|name| mathlib
+                .join(name.replace('.', "/"))
+                .with_extension("olean")
+                .is_file()),
+        "missing Mathlib imports, run rift setup"
     );
     let built = project.join(".lake/build/lib/lean");
     for (name, text) in [
@@ -338,6 +347,7 @@ impl Environment {
         }
         for (name, text) in [
             ("setup.sh", include_str!("../../../../../lean/setup.sh")),
+            ("mathlib-roots", MATHLIB_ROOTS),
             ("lean-toolchain", TOOLCHAIN),
             ("lake-manifest.json", LAKE_MANIFEST),
             ("lakefile.toml", LAKEFILE),
@@ -409,7 +419,25 @@ impl Environment {
         self.exporter = Some(exporter);
         self.access.insert(string(&prefix)?, "read");
         self.access.insert(string(&packages)?, "read");
-        let path = format!("{}/bin:{}", string(&prefix)?, self.environment["PATH"]);
+        for name in ["import-requests", "import-replies", "import-pending"] {
+            fs::create_dir_all(self.tools_root.join(name))?;
+        }
+        self.access
+            .insert(string(&self.tools_root.join("import-requests"))?, "write");
+        let bin = self.tools_root.join("bin");
+        let launcher = bin.join("lean");
+        fs::write(
+            &launcher,
+            r#"#!/bin/sh
+exec "$RIFT_PYTHON" -I -B "$RIFT_API/../mathlib_cache.py" agent "$@"
+"#,
+        )?;
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o555))?;
+        // Keep the managed lean launcher ahead of the real toolchain.
+        let (_, rest) = self.environment["PATH"]
+            .split_once(':')
+            .context("missing agent PATH")?;
+        let path = format!("{}:{}/bin:{rest}", string(&bin)?, string(&prefix)?);
         self.environment.extend([
             ("PATH".into(), path),
             ("RIFT_LEAN_PREFIX".into(), string(&prefix)?),
@@ -417,6 +445,58 @@ impl Environment {
             ("LEAN_NUM_THREADS".into(), threads.to_string()),
             ("MATHLIB_SRC".into(), string(&packages.join("mathlib"))?),
         ]);
+        Ok(())
+    }
+
+    pub(crate) fn start_imports(&self, resources: &Resources) -> Result<ManagedProcess> {
+        let log = fs::File::create(self.tools_root.join("imports.log"))?;
+        let mut command = Command::new(&self.base_python);
+        command
+            .env_clear()
+            .env("LEAN_NUM_THREADS", &self.environment["LEAN_NUM_THREADS"])
+            .args(["-I", "-B"])
+            .arg(self.tools_root.join("mathlib_cache.py"))
+            .arg("serve")
+            .arg(crate::config::data_dir()?.join("lean/4.36.0"))
+            .arg(&self.environment["RIFT_LEAN_PREFIX"])
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        #[cfg(target_os = "linux")]
+        command.env("RIFT_BWRAP", crate::bootstrap::bubblewrap());
+        resources.spawn(command, Role::Adaptive)
+    }
+
+    /// Results have already been published. Cache misses cannot change the verdict.
+    pub(crate) async fn finish_imports(root: &Path, python: &Path) -> Result<()> {
+        let tools = root.join("tools");
+        if std::env::var_os("RIFT_MATHLIB_POSTFETCH").as_deref() == Some("0".as_ref())
+            || !tools.join("import-pending").is_dir()
+            || fs::read_dir(tools.join("import-pending"))?.next().is_none()
+        {
+            return Ok(());
+        }
+        let installation = lean_installation()?;
+        let log = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(tools.join("imports.log"))?;
+        let mut command = Command::new(python);
+        command
+            .args(["-I", "-B"])
+            .arg(tools.join("mathlib_cache.py"))
+            .arg("finish")
+            .arg(installation.project)
+            .arg(installation.prefix)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        let mut process = ManagedProcess::spawn(command)?;
+        let status = tokio::time::timeout(Duration::from_secs(120), process.wait()).await??;
+        ensure!(
+            status.success(),
+            "Mathlib cache refresh failed, see tools/imports.log"
+        );
         Ok(())
     }
 
@@ -500,6 +580,8 @@ impl Environment {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(dir.path().join("host.log"))?);
+        #[cfg(target_os = "linux")]
+        command.env("RIFT_BWRAP", crate::bootstrap::bubblewrap());
         Ok(BindingWorker {
             process: resources.spawn(command, Role::Adaptive)?,
             dir,

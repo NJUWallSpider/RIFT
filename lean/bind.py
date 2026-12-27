@@ -84,9 +84,10 @@ def sandbox(prefix, readable, writable, executable=None):
         if writable:
             profile.append(f'(allow file-write* file-read* (subpath {json.dumps(str(writable))}))')
         return ["/usr/bin/sandbox-exec", "-p", "\n".join(profile)]
-    require(sys.platform == "linux" and Path("/usr/bin/bwrap").is_file(),
-            "model binding on Linux requires bubblewrap (/usr/bin/bwrap)")
-    args = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--proc", "/proc",
+    bwrap = Path(os.environ.get("RIFT_BWRAP", "/usr/bin/bwrap"))
+    require(sys.platform == "linux" and bwrap.is_absolute() and bwrap.is_file(),
+            "model binding on Linux requires bubblewrap")
+    args = [str(bwrap), "--unshare-all", "--die-with-parent", "--proc", "/proc",
             "--dev", "/dev", "--tmpfs", "/tmp"]
     for p in [Path("/lib"), Path("/lib64"), Path("/usr/lib"), Path("/etc/ld.so.cache"), *readable]:
         if p.exists():
@@ -175,9 +176,20 @@ def run_lean(*args, **kwargs):
         return finish()
 
 
+def mathlib_lib(roots):
+    return next(p for p in roots if (p / "Mathlib/Tactic/Linarith.olean").is_file())
+
+
 def rebuild(prefix, roots, source, lookup, built, files, module, threads):
     compiled = {}
     visiting = set()
+    if (TOOLS / "import-requests").is_dir():
+        # Load only the host-staged helper, never a module from the model.
+        import runpy
+        request = runpy.run_path(str(TOOLS / "mathlib_cache.py"))["request_missing"]
+        lib = mathlib_lib(roots)
+    else:
+        request = None
 
     def visit(name):
         if name in compiled:
@@ -191,6 +203,8 @@ def rebuild(prefix, roots, source, lookup, built, files, module, threads):
             run_lean(prefix, roots, source, lookup, ["--deps", file], output=out, threads=threads)
             out.seek(0)
             deps = [Path(row.rstrip("\n")) for row in out]
+        if request:
+            request(deps, lib)
         for path in deps:
             if path.is_relative_to(lookup):
                 visit(".".join(path.relative_to(lookup).with_suffix("").parts))
@@ -231,7 +245,7 @@ def bind(original, receipt, submission):
     receipt["lean_version"] = version.strip()
     expected = receipt["toolchain"].split(":v")[-1]
     require(version.startswith(f"Lean (version {expected},"), f"unexpected toolchain: {version}")
-    mathlib = next(p.parents[3] for p in roots if (p / "Mathlib.olean").is_file())
+    mathlib = mathlib_lib(roots).parents[3]
     receipt["mathlib_revision_source"] = "lake-manifest"
     if (mathlib / ".git").exists():
         revision = subprocess.check_output(

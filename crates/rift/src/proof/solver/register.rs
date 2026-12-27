@@ -85,6 +85,8 @@ impl Exporter {
                         .append(true)
                         .open(replay.root.join("export.log"))?,
                 );
+            #[cfg(target_os = "linux")]
+            cmd.env("RIFT_BWRAP", crate::bootstrap::bubblewrap());
             let mut process = resources.spawn(cmd, Role::Adaptive)?;
             let output = BufReader::new(process.child.stdout.take().context("exporter stdout")?);
             self.server = Some(Server { process, output });

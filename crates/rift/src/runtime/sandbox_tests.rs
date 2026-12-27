@@ -215,6 +215,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                 probe_open_packages(&environment, &client).await?;
             }
             Some(SandboxFixture::Lean) => {
+                let _imports = environment.start_imports(&resources)?;
                 environment.probe_command_until(&client, Path::new("/bin/sh"), &["-ec", r#"
                     test -s "$RIFT_API/README.md"
                     python -c 'import highspy, os; h = highspy.Highs(); h.silent(); assert h.readModel(os.environ["RIFT_SOURCE"]) == highspy.HighsStatus.kOk; h.run(); assert h.getObjectiveValue() == 0'
@@ -222,7 +223,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
                     test -w BaseModel.lean
                     lean -o BaseModel.olean BaseModel.lean
                     lean Proof.lean
-                    printf 'import RIFT\n#check RIFT.Relaxation.transferLowerBound\n#check RIFT.Relaxation.transferInfeasible\n' | lean --stdin
+                    printf 'import RIFT\nimport Mathlib.Data.Nat.Prime.Basic\n#check RIFT.Relaxation.transferLowerBound\n#check RIFT.Relaxation.transferInfeasible\n' | lean --stdin
                     test ! -e .rift-solves
                     lean --run Solve.lean highs &
                     highs_pid=$!

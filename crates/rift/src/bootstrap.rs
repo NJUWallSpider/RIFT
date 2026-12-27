@@ -117,7 +117,7 @@ impl Downloads {
             labels.push(format!("Adaptive Python packages ({})", self.wheels.len()));
         }
         if self.lean {
-            labels.push("Lean 4.36.0 and Mathlib via elan and Lake".into());
+            labels.push("Lean 4.36.0 and 873 Mathlib modules via elan and Lake".into());
         }
         labels
     }
@@ -240,6 +240,13 @@ pub async fn quick_setup(yes: bool) -> Result<()> {
     provision(Vec::new(), yes, true).await
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn bubblewrap() -> PathBuf {
+    std::env::var_os("RIFT_BWRAP")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/usr/bin/bwrap".into())
+}
+
 fn needs_elan() -> Result<bool> {
     Ok(std::env::var_os("RIFT_LEAN_PREFIX").is_none()
         && !private_elan()?.join("bin/lake").is_file()
@@ -316,7 +323,7 @@ async fn provision(requested: Vec<Backend>, yes: bool, quick: bool) -> Result<()
         }
         #[cfg(target_os = "linux")]
         ensure!(
-            Path::new("/usr/bin/bwrap").is_file(),
+            bubblewrap().is_absolute() && bubblewrap().is_file(),
             "Install bubblewrap with sudo apt install bubblewrap, then rerun rift setup"
         );
     }

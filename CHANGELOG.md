@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.6.1]
+
+- A fresh install now prepares 873 Mathlib modules. On Apple Silicon, the Lean project used about 2.05 GB in a clean setup, down from 8.39 GB. The Lean toolchain is separate.
+- Adaptive compilation and model binding can request additional Mathlib modules. RIFT builds them offline from pinned sources and reuses them across runs. After saving the result, RIFT can fetch cached artifacts for unfinished builds. Set `RIFT_MATHLIB_POSTFETCH=0` to disable that download.
+- The Adaptive prompt and Lean guide recommend precise imports to keep proof construction fast.
+- Use the Lean toolchain’s own linker stubs on macOS for compatibility with newer SDKs. Linux users with an administrator-provided Bubblewrap installation can set `RIFT_BWRAP` to its absolute path.
+
+[Install or upgrade RIFT](https://github.com/NJUWallSpider/RIFT/blob/v0.6.1/docs/installation.md) · [Windows via WSL 2](https://github.com/NJUWallSpider/RIFT/blob/v0.6.1/docs/windows.md) · [中文安装指南](https://github.com/NJUWallSpider/RIFT/blob/v0.6.1/docs/installation.zh-CN.md)
+
 ## [0.6.0]
 
 - Follow the recorded `markshare2` solve with `rift demo`. It works offline in English and Chinese, with step controls and a proof timeline.

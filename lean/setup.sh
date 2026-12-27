@@ -15,7 +15,7 @@ esac
 project="${RIFT_DATA_DIR:-$default}/lean/4.36.0"
 mkdir -p "$project/RIFT/Solver"
 rm -f "$project/.rift-built"
-cp lean-toolchain lakefile.toml lake-manifest.json "$project/"
+cp lean-toolchain lakefile.toml lake-manifest.json mathlib-roots "$project/"
 install -m 444 RIFT.lean Export.lean solver.py "$project/"
 install -m 444 RIFT/*.lean "$project/RIFT/"
 install -m 444 RIFT/Solver/*.lean "$project/RIFT/Solver/"
@@ -28,10 +28,22 @@ case "$(ulimit -Sn)" in
            ulimit -Sn 8192 2>/dev/null || ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
        fi ;;
 esac
-if [ ! -f .lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ] || [ -f .rift-cache-pending ]; then
-    # An interrupted unpack can leave the top-level .olean without its imports.
+# Keep Mathlib's post-update hook from fetching the entire library.
+export MATHLIB_NO_CACHE_ON_UPDATE=1
+lib=.lake/packages/mathlib/.lake/build/lib/lean
+set --
+missing=0
+while IFS= read -r module; do
+    set -- "$@" "$module"
+    test -s "$lib/$(printf '%s' "$module" | tr . /).olean" || missing=1
+done < mathlib-roots
+[ "$#" -gt 0 ] || { echo "Empty Mathlib root list" >&2; exit 1; }
+if [ "$missing" -eq 1 ] || ! cmp -s mathlib-roots .rift-mathlib || [ -f .rift-cache-pending ]; then
     touch .rift-cache-pending
-    RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-8}" lake exe cache get
+    RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-8}" lake exe cache get "$@"
+    # Load every root before recording success, including the optional tactics.
+    sed 's/^/import /' mathlib-roots | lake env lean --stdin
+    cp mathlib-roots .rift-mathlib
     rm -f .rift-cache-pending
 fi
 version=$(lake env lean --version)

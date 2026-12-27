@@ -90,6 +90,10 @@ impl Adaptive {
         // after a submission, still deliver its verdict to the controller.
         match prepared {
             Ok(Some(replay)) => {
+                let mut imports = match self.environment.start_imports(&self.resources) {
+                    Ok(process) => process,
+                    Err(error) => return self.report_exit(Err(error)).await,
+                };
                 let (idle_tx, idle_rx) = mpsc::unbounded_channel();
                 let service = replay.clone().serve(
                     solves,
@@ -111,6 +115,7 @@ impl Adaptive {
                         _ = service => {}
                     }
                 });
+                let _ = imports.terminate().await;
             }
             Ok(None) => {
                 self.report_exit(self.run_client(bindings, &artifacts, None, None).await)

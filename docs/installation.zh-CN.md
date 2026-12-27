@@ -6,7 +6,7 @@
 
 ## 安装
 
-已经解压了 **0.6.0**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+已经解压了 **0.6.1**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
 
 ```bash
 source ./install.sh
@@ -25,12 +25,12 @@ rift demo --language zh
 
 ### 使用本地安装包
 
-在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.6.0 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0)。
+在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.6.1 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1)。
 
 **macOS · Apple Silicon**
 
 ```bash
-pkg=rift-v0.6.0-aarch64-apple-darwin
+pkg=rift-v0.6.1-aarch64-apple-darwin
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -38,7 +38,7 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 **Ubuntu · x86-64，包括 WSL 2**
 
 ```bash
-pkg=rift-v0.6.0-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.1-x86_64-unknown-linux-gnu
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -58,7 +58,11 @@ source ./install.sh
 
 ## 第一次求解
 
-在 macOS 上确保可以运行 Git。在 Ubuntu 上，若使用预编译包，先运行 `sudo apt update` 和 `sudo apt install -y git curl ca-certificates bubblewrap`。请留出足够空间安装 Python、Lean 和 Mathlib，单是新的 Lean 项目就可能占用约 8 GB。
+在 macOS 上确保可以运行 Git。在 Ubuntu 上，若使用预编译包，先运行 `sudo apt update` 和 `sudo apt install -y git curl ca-certificates bubblewrap`。新版 Lean 项目首次安装约占 2–2.3 GB，工具链另占约 3.3 GB。还需为 Python、求解器和下载临时文件预留空间。若管理员另行安装了 Bubblewrap，可将 `RIFT_BWRAP` 设为该程序的绝对路径。
+
+RIFT 默认预装 [20 个入口模块](../lean/mathlib-roots)及其依赖，在固定版本下共 873 个 Mathlib 模块。已有完整安装可以继续使用。建议精确导入，例如 `import Mathlib.Tactic.Linarith`。导入整个 `Mathlib` 或 `Mathlib.Tactic` 可能触发数千个模块的构建。
+
+Adaptive 使用 `lean` 编译或提交模型绑定时，RIFT 会在求解预算内从固定版本的本地源码离线补编缺少的模块，后续求解共享这些产物。结果写入后，RIFT 可为未完成的模块补充预编译缓存。设置 `RIFT_MATHLIB_POSTFETCH=0` 可关闭这一步联网下载。构建日志在运行目录的 `tools/imports.log`。
 
 > [!IMPORTANT]
 > 实际求解会使用远端推理服务，可能消耗账户额度。模型内容和工具输出可能进入远端上下文。请只使用获准处理的数据。[工具权限](configuration.md#tool-permissions-and-remote-inference)
