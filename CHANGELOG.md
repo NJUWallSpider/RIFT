@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.6.0]
+
+- Follow the recorded `markshare2` solve with `rift demo`. It works offline in English and Chinese, with step controls and a proof timeline.
+- Install once with `source ./install.sh`, then use `rift start` from any directory. Apple Silicon macOS and x86-64 Linux packages include the CLI, checker and four workers. Windows users can use Ubuntu on WSL 2.
+- Use English for Adaptive and the Lean proof guide. The dashboard and Observer support English and Chinese.
+- Share the Python environment and release temporary input snapshots by default. Use `--keep-input` to archive a model.
+
 - Let HiGHS continue after warning about matrix entries at its small-coefficient tolerance. Keep checking candidate solutions against the original input.
 - Report Baseline cancellation correctly when a pending claim reaches the controller during finalization.
 

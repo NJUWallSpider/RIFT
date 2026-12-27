@@ -32,7 +32,7 @@ cd ~
 
 下面两种方式任选其一，完成后当前目录都应包含 `install.sh`。
 
-**有仓库访问权限时可以从源码运行。** 先准备编译工具。如果没有 Rustup，请在 Ubuntu 里按 [Rust 官方说明](https://rust-lang.org/tools/install/)安装并重新打开终端。仓库会选择所需的 Rust 工具链。
+**从源码安装。** 先准备编译工具。如果没有 Rustup，请在 Ubuntu 里按 [Rust 官方说明](https://rust-lang.org/tools/install/)安装并重新打开终端。仓库会选择所需的 Rust 工具链。
 
 ```bash
 sudo apt update
@@ -41,11 +41,11 @@ git clone https://github.com/NJUWallSpider/RIFT.git
 cd RIFT
 ```
 
-**已有 Linux 压缩包时可以直接解压。** 把下面的 `Alice` 改成 Windows 用户目录名，将安装包和校验文件一起复制到 Ubuntu。在这里解压即可，使用安装包无需编译。
+**通过 Linux 安装包运行。** 下载 [x86-64 安装包](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.0/rift-v0.6.0-x86_64-unknown-linux-gnu.tar.gz) 和 [SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.0/SHA256SUMS)。 把下面的 `Alice` 改成 Windows 用户目录名，将安装包和校验文件一起复制到 Ubuntu。在这里解压即可，使用安装包无需编译。
 
 ```bash
 downloads="/mnt/c/Users/Alice/Downloads"
-pkg=rift-v0.6.0-rc.4-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.0-x86_64-unknown-linux-gnu
 mkdir -p ~/rift-install
 cd ~/rift-install
 cp "$downloads/$pkg.tar.gz" "$downloads/SHA256SUMS" .

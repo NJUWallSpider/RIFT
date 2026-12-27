@@ -2,7 +2,27 @@
 
 [Recorded case](#the-markshare2-run) · [Benchmark protocol](#benchmark-protocol) · [Results](#reading-the-results) · [Source revisions](#source-revisions)
 
-**Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming** evaluated the [v0.5.0 code](https://github.com/NJUWallSpider/RIFT/tree/24630be80f143fec7a69acee6a7fd1c2b2050bac). The 0.6.0 release candidate adds the guided replay and one-command setup. The checked-in data lets you follow one run and redraw the aggregate figure. The repository omits the benchmark models, complete run directories and agent transcripts.
+**Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design** evaluated the [v0.5.0 code](https://github.com/NJUWallSpider/RIFT/tree/24630be80f143fec7a69acee6a7fd1c2b2050bac). Version 0.6.0 adds the guided replay and one-command setup. The checked-in data lets you follow one run and redraw the aggregate figure. The repository omits the benchmark models, complete run directories and agent transcripts.
+
+## Reproduce the paper
+
+The [paper-v2 release](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) contains the compact data package and SHA-256 checksums. It is tied to the experimental revision above. The [software release](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) provides the current CLI.
+
+With Python 3.11 or later, run the following in an empty directory. Only the downloads need a connection.
+
+```bash
+base=https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2
+curl -fLO "$base/RIFT-experiments-core.zip" &&
+  curl -fLO "$base/SHA256SUMS" &&
+  shasum -a 256 -c SHA256SUMS &&
+  unzip -q RIFT-experiments-core.zip &&
+  cd RIFT-experiments &&
+  python3 reproduce.py --metrics-only
+```
+
+On Linux, `sha256sum -c SHA256SUMS` also works. Check `out/metrics.csv` against the table below and `out/sources.csv` for the proof breakdown. For the four experimental figures, run `uv run --python 3.14.6 --with-requirements requirements.txt python reproduce.py` in the extracted folder.
+
+To regenerate the anonymized inputs separately, run `python3 scripts/prepare_inputs.py` in that folder. The script checks the official MIPLIB archive and all 240 input hashes. Use `--archive /path/to/benchmark.zip` to work offline, or `--sample60` for the ablations. The ZIP omits benchmark models, raw agent conversations and compiled environments.
 
 ## Check an installation
 

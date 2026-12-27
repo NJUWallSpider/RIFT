@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-**Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
+**Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design**
 
-[Install and uninstall](docs/installation.md) · [Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
+[Download v0.6.0](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) · [Reproduce the paper](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [Install and uninstall](docs/installation.md) · [Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
 
 RIFT pairs a conventional mixed-integer programming solver with an LLM agent. The agent designs algorithms for the current instance. RIFT decides which global claims would justify stopping and independently checks a Lean proof before relying on an agent's claim.
 
@@ -19,7 +19,7 @@ On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **
 
 [![Recorded markshare2 dashboard. The agent reports 1. The dual bound changes from 0 to 0.9999 only after independent proof acceptance.](docs/assets/markshare2.gif)](docs/reproducibility.md#the-markshare2-run)
 
-In Bash or Zsh, run the installer once from the extracted **0.6.0-rc.4** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
+In Bash or Zsh, run the installer once from the extracted **0.6.0** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
 
 ```bash
 source ./install.sh
@@ -87,6 +87,8 @@ All five configurations used the same anonymized, row- and column-permuted insta
 Gurobi-8 was faster on 190 of the 228 jointly solved instances. At one hour, RIFT had closed 229 gaps and proved infeasibility on 7 instances. Baseline supported 125 stops and independently checked Adaptive proofs supported 111.
 
 ![Cumulative solved instances. At one minute Gurobi-8 leads 138 to 64. At 30 minutes RIFT leads 233 to 224.](docs/assets/benchmark-cumulative.svg)
+
+Download the [experiment archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) and [checksums](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2). After extraction, run `python3 reproduce.py --metrics-only` in `RIFT-experiments` with Python 3.11 or later. This offline check uses the paper’s v0.5.0 measurements. The current software release is v0.6.0.
 
 [Experimental protocol and case study](docs/reproducibility.md) · [Aggregate curve data](docs/assets/benchmark-cumulative.csv) · [Experiment revision v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 

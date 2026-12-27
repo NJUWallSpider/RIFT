@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-**Algorithms on Demand: Verifiable Solve-Time Algorithm Design for Mixed-Integer Programming**
+**Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design**
 
-[安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
+[下载 v0.6.0](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.0) · [论文复现包](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
 
 RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行工作。Agent 可以根据当前实例设计专用算法。若要用它提出的全局界、不可行性或无界性结论结束求解，RIFT 会指定证明目标，并独立核验 Agent 在 Lean 中构造的证明。
 
@@ -19,7 +19,7 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
-在解压后的 **0.6.0-rc.4** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+在解压后的 **0.6.0** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
 
 ```bash
 source ./install.sh
@@ -87,6 +87,8 @@ RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管
 双方都求解成功的 228 例中，Gurobi-8 在 190 例上更快。一小时时限下，RIFT 有 229 例达到间隙要求，7 例判定为不可行。125 例由 Baseline 支持终止，111 例由独立核验通过的 Adaptive 证明支持终止。
 
 ![累计达标实例数。第一分钟 Gurobi-8 达到 138 例，RIFT 达到 64 例。30 分钟时 RIFT 达到 233 例，Gurobi-8 达到 224 例。](docs/assets/benchmark-cumulative.svg)
+
+下载[精简复现包](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip)和[校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2)，解压后在 `RIFT-experiments` 中运行 `python3 reproduce.py --metrics-only`。Python 3.11 及以上版本可离线复算。论文实验使用 v0.5.0，当前软件版本为 v0.6.0。
 
 [实验设置与案例](docs/reproducibility.md) · [累计曲线数据](docs/assets/benchmark-cumulative.csv) · [实验分支 v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 
