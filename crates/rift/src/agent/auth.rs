@@ -1,6 +1,7 @@
 use crate::{
     config::data_dir,
     runtime::process::{ManagedProcess, capture},
+    tui::Lang,
 };
 use anyhow::{Context, Result, bail, ensure};
 use rift_core::dependencies;
@@ -135,42 +136,56 @@ impl Installation {
         Ok(status.success())
     }
 
-    pub async fn require_login(&self, interactive: bool) -> Result<()> {
+    pub async fn require_login(&self, interactive: bool, lang: Lang) -> Result<()> {
         if self.authenticated().await? {
             return Ok(());
         }
         if !interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-            bail!("AUTH_REQUIRED: run rift login before starting a non-interactive solve");
+            bail!(
+                "AUTH_REQUIRED: {}",
+                lang.pick(
+                    "run rift login before starting a non-interactive solve",
+                    "请先运行 rift login 登录，再启动非交互求解"
+                )
+            );
         }
-        eprintln!(
-            "RIFT requires Codex authentication.\n\n\
-             [1] Sign in with ChatGPT\n\
-             [2] Use OPENAI_API_KEY\n\
-             [3] Exit"
-        );
+        eprintln!("{}", lang.pick(
+            "RIFT requires Codex authentication.\n\n[1] Sign in with ChatGPT\n[2] Use OPENAI_API_KEY\n[3] Exit",
+            "RIFT 需要登录 Codex。\n\n[1] 使用 ChatGPT 登录\n[2] 使用 OPENAI_API_KEY\n[3] 退出"
+        ));
         let mut choice = String::new();
         io::stdin().read_line(&mut choice)?;
         match choice.trim() {
-            "1" => self.sign_in(false, false).await?,
-            "2" => self.sign_in(true, false).await?,
-            _ => bail!("AUTH_REQUIRED: no Codex login selected"),
+            "1" => {
+                self.sign_in(false, std::env::var_os("SSH_CONNECTION").is_some(), lang)
+                    .await?
+            }
+            "2" => self.sign_in(true, false, lang).await?,
+            _ => bail!(
+                "AUTH_REQUIRED: {}",
+                lang.pick("no Codex login selected", "未选择 Codex 登录方式")
+            ),
         }
         ensure!(
             self.authenticated().await?,
-            "AUTH_REQUIRED: Codex authentication is incomplete"
+            "AUTH_REQUIRED: {}",
+            lang.pick("Codex authentication is incomplete", "Codex 尚未完成登录")
         );
         Ok(())
     }
 
-    pub async fn login(&self, api_key: bool, device: bool) -> Result<()> {
+    pub async fn login(&self, api_key: bool, device: bool, lang: Lang) -> Result<()> {
         if self.authenticated().await? {
-            println!("Already logged in to Codex.");
+            println!(
+                "{}",
+                lang.pick("Already logged in to Codex.", "已登录 Codex。")
+            );
             return Ok(());
         }
-        self.sign_in(api_key, device).await
+        self.sign_in(api_key, device, lang).await
     }
 
-    async fn sign_in(&self, api_key: bool, device: bool) -> Result<()> {
+    async fn sign_in(&self, api_key: bool, device: bool, lang: Lang) -> Result<()> {
         let mut command = self.command();
         command
             .arg("login")
@@ -180,8 +195,15 @@ impl Installation {
             command.arg("--device-auth");
         }
         let credential = if api_key {
-            let key = env::var("OPENAI_API_KEY").context("set OPENAI_API_KEY for this login")?;
-            ensure!(!key.trim().is_empty(), "OPENAI_API_KEY is empty");
+            let key = env::var("OPENAI_API_KEY").context(lang.pick(
+                "set OPENAI_API_KEY for this login",
+                "请先设置 OPENAI_API_KEY",
+            ))?;
+            ensure!(
+                !key.trim().is_empty(),
+                "{}",
+                lang.pick("OPENAI_API_KEY is empty", "OPENAI_API_KEY 为空")
+            );
             command.arg("--with-api-key").stdin(Stdio::piped());
             Some(key)
         } else {
@@ -195,7 +217,11 @@ impl Installation {
             input.write_all(b"\n").await?;
             input.shutdown().await?;
         }
-        ensure!(process.wait().await?.success(), "Codex login failed");
+        ensure!(
+            process.wait().await?.success(),
+            "{}",
+            lang.pick("Codex login failed", "Codex 登录失败")
+        );
         Ok(())
     }
 

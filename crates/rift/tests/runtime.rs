@@ -15,6 +15,8 @@ use tempfile::TempDir;
 
 #[path = "runtime/export.rs"]
 mod export;
+#[path = "runtime/language.rs"]
+mod language;
 
 const MPS: &str =
     "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n";
@@ -49,6 +51,7 @@ impl Fixture {
     fn rift(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rift"));
         command
+            .env("LC_ALL", "C")
             .env("RIFT_WORKER_DIR", self.temp.path())
             .env("RIFT_CODEX_PATH", env!("CARGO_BIN_EXE_rift-test-codex"))
             .env("RIFT_TEST_FIXTURES", "1")

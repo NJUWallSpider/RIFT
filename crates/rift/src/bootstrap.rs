@@ -4,7 +4,10 @@ use crate::{
     config::{Backend, BackendPolicy, SolveConfig},
     package::{locked_wheels, wheel_filename},
     runtime::process::capture,
-    tui::setup::{Choice, Review, SolverRow},
+    tui::{
+        Lang, Preferences,
+        setup::{Choice, Review, SolverRow},
+    },
 };
 use anyhow::{Context, Result, ensure};
 use rift_core::dependencies::{self, Download, LOCK};
@@ -107,17 +110,27 @@ impl Downloads {
         Ok(())
     }
 
-    fn labels(&self) -> Vec<String> {
+    fn labels(&self, lang: Lang) -> Vec<String> {
         let mut labels: Vec<_> = self
             .archives
             .iter()
             .map(|&name| download_label(name))
             .collect();
         if !self.wheels.is_empty() {
-            labels.push(format!("Adaptive Python packages ({})", self.wheels.len()));
+            labels.push(format!(
+                "{} ({})",
+                lang.pick("Adaptive Python packages", "自适应 Python 包"),
+                self.wheels.len()
+            ));
         }
         if self.lean {
-            labels.push("Lean 4.36.0 and 873 Mathlib modules via elan and Lake".into());
+            labels.push(
+                lang.pick(
+                    "Lean 4.36.0 and 873 Mathlib modules via elan and Lake",
+                    "通过 elan 和 Lake 安装 Lean 4.36.0 和 873 个 Mathlib 模块",
+                )
+                .into(),
+            );
         }
         labels
     }
@@ -158,10 +171,16 @@ impl SolverStatus {
         Ok(())
     }
 
-    fn row(&self, backend: Backend) -> SolverRow {
+    fn row(&self, backend: Backend, lang: Lang) -> SolverRow {
         match self {
-            Self::Local(_) => SolverRow::Ready(archive_label(backend.name()), "Local SDK"),
-            Self::Cached => SolverRow::Ready(archive_label(backend.name()), "RIFT cache"),
+            Self::Local(_) => SolverRow::Ready(
+                archive_label(backend.name()),
+                lang.pick("Local SDK", "本地 SDK"),
+            ),
+            Self::Cached => SolverRow::Ready(
+                archive_label(backend.name()),
+                lang.pick("RIFT cache", "RIFT 缓存"),
+            ),
             Self::Invalid(error) => {
                 SolverRow::Invalid(archive_label(backend.name()), error.clone())
             }
@@ -228,16 +247,16 @@ fn download_label(name: &str) -> String {
     }
 }
 
-pub async fn setup(requested: Vec<Backend>, yes: bool) -> Result<()> {
-    provision(requested, yes, false).await
+pub async fn setup(requested: Vec<Backend>, yes: bool, ui: Preferences) -> Result<()> {
+    provision(requested, yes, false, ui).await
 }
 
 /// Give the quick start the standard environment without suggesting optional solvers.
-pub async fn quick_setup(yes: bool) -> Result<()> {
+pub async fn quick_setup(yes: bool, ui: Preferences) -> Result<()> {
     if using_fixtures() {
         return Ok(());
     }
-    provision(Vec::new(), yes, true).await
+    provision(Vec::new(), yes, true, ui).await
 }
 
 #[cfg(target_os = "linux")]
@@ -257,7 +276,7 @@ pub fn private_elan() -> Result<PathBuf> {
     Ok(dependencies::data_dir()?.join("tools/elan"))
 }
 
-async fn provision(requested: Vec<Backend>, yes: bool, quick: bool) -> Result<()> {
+async fn provision(requested: Vec<Backend>, yes: bool, quick: bool, ui: Preferences) -> Result<()> {
     let solvers = survey().await;
     let mut downloads = Downloads {
         lean: crate::agent::Environment::check_lean().is_err(),
@@ -305,9 +324,9 @@ async fn provision(requested: Vec<Backend>, yes: bool, quick: bool) -> Result<()
     }
     let rows = solvers
         .iter()
-        .map(|(backend, status)| status.row(*backend))
+        .map(|(backend, status)| status.row(*backend, ui.lang))
         .collect();
-    let selected = approve(&downloads, rows, choices, yes).await?;
+    let selected = approve(&downloads, rows, choices, yes, ui).await?;
     for (backend, install) in optional.into_iter().zip(selected) {
         if install {
             downloads.add(backend.name());
@@ -318,41 +337,75 @@ async fn provision(requested: Vec<Backend>, yes: bool, quick: bool) -> Result<()
         for tool in ["git", "curl", "tar"] {
             ensure!(
                 find_executable(tool, std::iter::empty()).is_some(),
-                "Install {tool} and rerun rift setup"
+                "{} {tool} · {}",
+                ui.lang.pick("Install", "请安装"),
+                ui.lang
+                    .pick("then rerun rift setup", "然后重新运行 rift setup")
             );
         }
         #[cfg(target_os = "linux")]
         ensure!(
             bubblewrap().is_absolute() && bubblewrap().is_file(),
-            "Install bubblewrap with sudo apt install bubblewrap, then rerun rift setup"
+            "{}",
+            ui.lang.pick(
+                "Install bubblewrap with sudo apt install bubblewrap, then rerun rift setup",
+                "请先运行 sudo apt install bubblewrap 安装 Bubblewrap，然后重新运行 rift setup"
+            )
         );
     }
-    install(downloads).await?;
+    install(downloads, ui.lang).await?;
     if !quick {
-        eprintln!("Checking the Codex CLI");
+        eprintln!(
+            "{}",
+            ui.lang.pick("Checking the Codex CLI", "正在检查 Codex CLI")
+        );
         Installation::locate().await?;
     }
     if build_lean {
-        eprintln!("Preparing Lean and Mathlib. The first setup may take several minutes.");
+        eprintln!(
+            "{}",
+            ui.lang.pick(
+                "Preparing Lean and Mathlib. The first setup may take several minutes.",
+                "正在准备 Lean 和 Mathlib，首次配置可能需要几分钟。"
+            )
+        );
         crate::agent::Environment::setup_lean().await?;
     }
     if !quick {
-        println!(
-            "RIFT is ready in {}. Run {1} start to sign in if needed and solve the example.",
-            dependencies::root()?.display(),
-            crate::tui::command_name()
-        );
+        let dir = dependencies::root()?;
+        let dir = dir.display();
+        let exe = crate::tui::command_name();
+        match ui.lang {
+            Lang::En => println!(
+                "RIFT is ready in {dir}. Run {exe} start to sign in if needed and solve the example."
+            ),
+            Lang::Zh => {
+                println!("RIFT 已就绪，依赖目录为 {dir}。运行 {exe} start 登录并求解示例。")
+            }
+        }
     }
     Ok(())
 }
 
-pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<crate::package::Python> {
-    let python = crate::package::Python::installed(local_uv().await?)?;
+pub async fn prepare_solve(
+    config: &mut SolveConfig,
+    yes: bool,
+    ui: Preferences,
+) -> Result<crate::package::Python> {
+    let help = ui.lang.pick(
+        "Check Python and uv with rift setup",
+        "请运行 rift setup 准备 Python 和 uv 环境",
+    );
+    let python =
+        crate::package::Python::installed(local_uv().await.context(help)?).context(help)?;
     if using_fixtures() {
         return Ok(python);
     }
     if !config.settings.solver.no_verify {
-        crate::agent::Environment::check_lean()?;
+        crate::agent::Environment::check_lean().context(ui.lang.pick(
+            "Run rift setup to prepare Lean",
+            "请运行 rift setup 准备 Lean 环境",
+        ))?;
     }
     let backend = config.settings.solver.backend;
     let policy = &config.settings.adaptive.backends;
@@ -380,8 +433,8 @@ pub async fn prepare_solve(config: &mut SolveConfig, yes: bool) -> Result<crate:
             }
         }
     }
-    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
-    install(downloads).await?;
+    approve(&downloads, Vec::new(), Vec::new(), yes, ui).await?;
+    install(downloads, ui.lang).await?;
     config.local_solvers = solvers
         .into_iter()
         .filter_map(|(backend, status)| match status {
@@ -397,8 +450,9 @@ async fn approve(
     solvers: Vec<SolverRow>,
     choices: Vec<Choice>,
     yes: bool,
+    ui: Preferences,
 ) -> Result<Vec<bool>> {
-    let required = downloads.labels();
+    let required = downloads.labels(ui.lang);
     let python_packages = downloads.python_packages();
     let selected: Vec<_> = choices.iter().map(|choice| choice.selected).collect();
     if required.is_empty() && choices.is_empty() {
@@ -406,7 +460,7 @@ async fn approve(
     }
     if yes || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         for row in &solvers {
-            eprintln!("{}", row.summary());
+            eprintln!("{}", row.summary(ui.lang == Lang::Zh));
         }
         let pending: Vec<_> = required
             .into_iter()
@@ -421,9 +475,17 @@ async fn approve(
             let list = pending.join(", ");
             ensure!(
                 yes,
-                "downloads need approval for {list}. Re-run in a terminal or pass --yes"
+                "{} {list}. {}",
+                ui.lang.pick("downloads need approval for", "请确认下载"),
+                ui.lang.pick(
+                    "Re-run in a terminal or pass --yes",
+                    "请在终端确认或添加 --yes"
+                )
             );
-            eprintln!("Approved downloads · {list}");
+            eprintln!(
+                "{} · {list}",
+                ui.lang.pick("Approved downloads", "已确认下载")
+            );
             if !python_packages.is_empty() {
                 eprintln!("Adaptive Python · {}", python_packages.join(", "));
             }
@@ -431,12 +493,15 @@ async fn approve(
         return Ok(selected);
     }
     tokio::task::spawn_blocking(move || {
-        crate::tui::setup::confirm(Review {
-            required,
-            python_packages,
-            solvers,
-            choices,
-        })
+        crate::tui::setup::confirm(
+            Review {
+                required,
+                python_packages,
+                solvers,
+                choices,
+            },
+            ui,
+        )
     })
     .await?
 }
@@ -480,21 +545,21 @@ pub async fn local_uv() -> Result<PathBuf> {
     )
 }
 
-pub async fn checker(yes: bool) -> Result<()> {
+pub async fn checker(yes: bool, ui: Preferences) -> Result<()> {
     if using_fixtures() {
         return Ok(());
     }
     let mut downloads = Downloads::default();
     downloads.add("gmp");
-    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
-    install(downloads).await
+    approve(&downloads, Vec::new(), Vec::new(), yes, ui).await?;
+    install(downloads, ui.lang).await
 }
 
-pub async fn codex(yes: bool) -> Result<Installation> {
+pub async fn codex(yes: bool, ui: Preferences) -> Result<Installation> {
     let mut downloads = Downloads::default();
     downloads.codex();
-    approve(&downloads, Vec::new(), Vec::new(), yes).await?;
-    install(downloads).await?;
+    approve(&downloads, Vec::new(), Vec::new(), yes, ui).await?;
+    install(downloads, ui.lang).await?;
     Installation::locate().await
 }
 
@@ -502,7 +567,7 @@ pub fn using_fixtures() -> bool {
     cfg!(feature = "test-fixtures") && std::env::var_os("RIFT_TEST_FIXTURES").is_some()
 }
 
-async fn install(downloads: Downloads) -> Result<()> {
+async fn install(downloads: Downloads, lang: Lang) -> Result<()> {
     if downloads.archives.is_empty()
         && downloads.wheels.is_empty()
         && downloads.setup_uv.is_none()
@@ -510,10 +575,10 @@ async fn install(downloads: Downloads) -> Result<()> {
     {
         return Ok(());
     }
-    tokio::task::spawn_blocking(move || install_locked(downloads)).await?
+    tokio::task::spawn_blocking(move || install_locked(downloads, lang)).await?
 }
 
-fn install_locked(downloads: Downloads) -> Result<()> {
+fn install_locked(downloads: Downloads, lang: Lang) -> Result<()> {
     let platform = dependencies::platform();
     let target = LOCK
         .targets
@@ -543,10 +608,10 @@ fn install_locked(downloads: Downloads) -> Result<()> {
         }
         let temporary = tempfile::tempdir_in(&root)?;
         let staging = temporary.path().join("files");
-        unpack(name, &archive.download, archive.strip, &staging)?;
+        unpack(name, &archive.download, archive.strip, &staging, lang)?;
         if let Some(companion) = &archive.companion {
             let source = temporary.path().join("companion");
-            unpack(&companion.name, &companion.download, 0, &source)?;
+            unpack(&companion.name, &companion.download, 0, &source, lang)?;
             for (file, destination) in &companion.files {
                 let destination = staging.join(destination);
                 fs::create_dir_all(destination.parent().context("companion directory")?)?;
@@ -575,7 +640,7 @@ fn install_locked(downloads: Downloads) -> Result<()> {
                     }
                     let staging = tempfile::NamedTempFile::new_in(&directory)?;
                     pending.push(scope.spawn(move || -> Result<()> {
-                        fetch(name, wheel, staging.path(), true)?;
+                        fetch(name, wheel, staging.path(), true, lang)?;
                         staging.persist(destination)?;
                         Ok(())
                     }));
@@ -604,15 +669,21 @@ fn install_locked(downloads: Downloads) -> Result<()> {
         }
     }
     if let Some(uv) = downloads.setup_uv {
-        eprintln!("Preparing the shared Python environment");
+        eprintln!(
+            "{}",
+            lang.pick(
+                "Preparing the shared Python environment",
+                "正在准备共享 Python 环境"
+            )
+        );
         crate::package::setup(&root, &uv)?;
     }
     Ok(())
 }
 
-fn unpack(name: &str, artifact: &Download, strip: u8, directory: &Path) -> Result<()> {
+fn unpack(name: &str, artifact: &Download, strip: u8, directory: &Path, lang: Lang) -> Result<()> {
     let download = directory.with_extension("tar.gz");
-    fetch(name, artifact, &download, false)?;
+    fetch(name, artifact, &download, false, lang)?;
     fs::create_dir(directory)?;
     let status = Command::new("tar")
         .env("COPYFILE_DISABLE", "1")
@@ -627,8 +698,8 @@ fn unpack(name: &str, artifact: &Download, strip: u8, directory: &Path) -> Resul
     Ok(())
 }
 
-fn fetch(name: &str, download: &Download, output: &Path, parallel: bool) -> Result<()> {
-    eprintln!("Downloading {name}");
+fn fetch(name: &str, download: &Download, output: &Path, parallel: bool, lang: Lang) -> Result<()> {
+    eprintln!("{} {name}", lang.pick("Downloading", "正在下载"));
     let status = Command::new("/bin/bash")
         .env("RIFT_HIDE_PROGRESS", if parallel { "1" } else { "0" })
         .args([

@@ -26,7 +26,7 @@ pub enum Command {
         /// Print a plain-text timeline instead of opening the dashboard.
         #[arg(long)]
         no_tui: bool,
-        /// Display language. Defaults to the terminal locale.
+        /// Display language. Defaults to ui.language, then the terminal locale.
         #[arg(long, value_parser = ["en", "zh"])]
         language: Option<String>,
         /// Terminal palette.
@@ -55,7 +55,7 @@ pub enum Command {
         /// Wall-clock budget in seconds for the solve.
         #[arg(long)]
         time_limit: Option<f64>,
-        /// Dashboard and Observer language.
+        /// Prompt, dashboard, summary and Observer language.
         #[arg(long, value_parser = ["en", "zh"])]
         language: Option<String>,
     },
@@ -88,6 +88,9 @@ pub enum Command {
     Uninstall,
     /// Install pinned dependencies and verify native Lean model compilation.
     Setup {
+        /// Prompt language. Overrides ui.language and the terminal locale.
+        #[arg(long, value_parser = ["en", "zh", "auto"])]
+        language: Option<String>,
         /// Install optional SCIP or check a locally installed Gurobi or COPT.
         #[arg(
             long = "with",
@@ -102,6 +105,9 @@ pub enum Command {
     },
     /// Check RIFT's Codex login and sign in if needed.
     Login {
+        /// Prompt language. Overrides ui.language and the terminal locale.
+        #[arg(long, value_parser = ["en", "zh", "auto"])]
+        language: Option<String>,
         /// Use OPENAI_API_KEY from the environment.
         #[arg(long, conflicts_with = "device_auth")]
         with_api_key: bool,
@@ -116,6 +122,9 @@ pub enum Command {
     Logout,
     /// Check a MIPLIB SOL file against an original MPS or MPS.GZ model.
     Verify {
+        /// Prompt language. Overrides ui.language and the terminal locale.
+        #[arg(long, value_parser = ["en", "zh", "auto"])]
+        language: Option<String>,
         model: PathBuf,
         solution: PathBuf,
         /// Approve downloading the pinned checker dependency if missing.
@@ -246,7 +255,7 @@ pub struct SolveArgs {
     /// Dashboard palette.
     #[arg(long, value_enum)]
     pub theme: Option<Theme>,
-    /// Dashboard and Observer language (en, zh or auto).
+    /// Prompt, dashboard, summary and Observer language (en, zh or auto).
     #[arg(long)]
     pub language: Option<String>,
     /// Model for the Adaptive agent.

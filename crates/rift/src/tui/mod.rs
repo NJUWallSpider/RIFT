@@ -1,13 +1,41 @@
 mod app;
 pub(crate) mod demo;
 mod feed;
+mod outcome;
 mod render;
 pub(crate) mod setup;
 mod text;
 mod theme;
 
 pub use app::History;
+pub(crate) use outcome::write_outcome;
 pub(crate) use render::gap_text;
+pub(crate) use text::Lang;
+
+/// Resolve display preferences once, before entering a prompt or switching threads.
+#[derive(Clone, Copy)]
+pub(crate) struct Preferences {
+    pub lang: Lang,
+    pub theme: crate::config::Theme,
+}
+
+impl Preferences {
+    pub fn from_ui(ui: &crate::config::UiSettings) -> Self {
+        Self {
+            lang: Lang::from_setting(&ui.language),
+            theme: ui.theme,
+        }
+    }
+
+    pub fn load(language: Option<String>) -> Self {
+        // Offline commands, including the tour, work even with a broken config.
+        let mut ui = crate::config::Settings::load().unwrap_or_default().ui;
+        if let Some(language) = language {
+            ui.language = language;
+        }
+        Self::from_ui(&ui)
+    }
+}
 
 use crate::{config::SolveConfig, runtime::Clock, session::SessionPaths};
 use anyhow::{Context, Result};
@@ -41,7 +69,7 @@ pub(crate) fn command_name() -> &'static str {
 
 pub fn welcome() {
     let exe = command_name();
-    let lang = text::Lang::from_setting("auto");
+    let lang = Preferences::load(None).lang;
     println!(
         "RIFT  /  Algorithms on Demand    v{}\n",
         env!("CARGO_PKG_VERSION")
@@ -77,42 +105,6 @@ pub fn welcome() {
             "实际求解会使用远端模型推理。"
         )
     );
-}
-
-pub fn print_outcome(r: &rift_core::result::SolveResult) {
-    use rift_core::claim::TrustLevel;
-    let bounds = r.display_bounds();
-    let reported = bounds
-        .dual
-        .is_some_and(|d| d.trust == TrustLevel::AgentReported);
-    let value = |x: Option<rift_core::bounds::Finite>| {
-        x.map_or_else(|| "—".to_owned(), |v| render::format::value(v.get()))
-    };
-    let kind = if reported { "Reported " } else { "" };
-    println!("{:?} | {:.3} s", r.status, r.elapsed_seconds);
-    if r.primal_bound.is_some() || r.dual_bound.is_some() {
-        println!(
-            "Primal {}  |  {kind}Dual {}  |  {kind}Gap {}",
-            value(bounds.primal.map(|b| b.value)),
-            value(bounds.dual.map(|b| b.value)),
-            render::gap_text(bounds.gap)
-        );
-    }
-    if let Some(report) = bounds.provisional {
-        println!(
-            "Unverified Agent report {}  |  Reported gap {}",
-            report.dual.get(),
-            render::gap_text(report.gap)
-        );
-    }
-    match r.termination.trust {
-        Some(TrustLevel::LeanReplayed) => {
-            println!("Adaptive proof accepted by independent Lean check")
-        }
-        Some(TrustLevel::SolverReported) => println!("Baseline solver supported termination"),
-        Some(TrustLevel::AgentReported) => println!("Agent report accepted without a proof"),
-        _ => {}
-    }
 }
 
 pub fn enabled(config: &SolveConfig) -> bool {

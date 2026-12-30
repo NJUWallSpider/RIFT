@@ -62,6 +62,8 @@ Prefer to review each step separately? Run `rift setup`, `rift login` and `rift 
 
 By default RIFT releases the input snapshot after the run. Use `rift solve model.mps --keep-input` to archive a copy with the result. [Run storage](docs/configuration.md#run-storage)
 
+Use `--language en` or `--language zh` for prompts and the result summary. An explicit flag overrides `ui.language` in the configuration. `--output` writes an extra copy in an existing directory. If that fails during a solve, stderr gives the saved `result.json` path. [Recovery and exit codes](docs/result-semantics.md#read-a-result)
+
 ## What permits a stop?
 
 | Evidence | What the Controller can use |

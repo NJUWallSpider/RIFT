@@ -1,11 +1,11 @@
-# RIFT v0.5 schemas
+# RIFT protocol schemas v3
 
 The [report header](report-v3.json) and [result](result-v3.json) use version 3.
 A report starts with a four-byte big-endian JSON length, followed by the header
 and exactly the declared number of artifact bytes.
 
 - A candidate uses MIPLIB SOL. Start with `=obj=` and the objective, then write one variable and value per line. Omitted assignments are zero.
-- Dual bounds, infeasibility and unboundedness carry only a header and remain provisional for Adaptive.
+- Dual bounds, infeasibility and unboundedness carry only a header and remain provisional for Adaptive by default. With --no-verify, inspect termination.trust for unverified decisions.
 - `solve_model` is used by the Lean adapters. The header supplies `backend`, `options`, a structured Lean application in `model` and `archive_bytes` followed by the imported custom modules in the same format as `proof_finish`. The host checks the frozen application and generates the solver input. Acknowledgment returns the host job ID. The host publishes the result separately. A solve does not change reported bounds.
 - `model_bind` sends `module`, `declaration` and `source_bytes`. The artifact is UTF-8 JSON Lines with one `[module_name, source]` per line. The immediate response gives a `binding_revision` when queued. Read `binding` from `status` for the latest outcome. The revision, content hash and declaration refer to the submitted snapshot.
 - `proof_finish` sends `goal_id`, `binding_revision` and `archive_bytes`. The CLI reads the current goal and passed `baseModel` revision from the controller. It freezes the supplied directory into a stream of records, sorted by relative path. Each record starts with a little-endian 16-bit path length and 64-bit file size, followed by the UTF-8 relative path and file contents. The stream contains up to 3072 regular `.olean`, `.olean.private` and `.olean.server` files and at most 512 MiB. A receipt acknowledges submission.

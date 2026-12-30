@@ -317,8 +317,7 @@ fn app(lang: Lang, mode: Mode) -> App {
     }
 }
 
-pub fn run(plain: bool, language: Option<&str>, theme: Theme) -> Result<()> {
-    let lang = Lang::from_setting(language.unwrap_or("auto"));
+pub fn run(plain: bool, lang: Lang, theme: Theme) -> Result<()> {
     if plain
         || !io::stdin().is_terminal()
         || !io::stdout().is_terminal()

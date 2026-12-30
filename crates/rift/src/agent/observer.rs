@@ -581,9 +581,9 @@ pub(crate) fn language(config: &str) -> String {
     }
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
-        .find_map(|key| std::env::var(key).ok())
+        .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()))
         .unwrap_or_default();
-    if locale.starts_with("zh") {
+    if is_chinese(&locale) {
         "Chinese".into()
     } else {
         "English".into()

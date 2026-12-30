@@ -167,6 +167,6 @@ The history shows step changes at observed event times. Long runs use a logarith
 
 **Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. Other final states remain visible until you quit. `--no-tui` prints the result and session path. Use `rift solve` with `--format json` or `--format jsonl` for scripts.
 
-Set `--language en` or `--language zh` for the display and Observer reports. Adaptive always receives English instructions, including the [Lean proof guide](../lean/agent/README.md) when verification is enabled. `demo` and `solve` accept `--theme dark`, `--theme light` and `--theme auto`. Automatic detection falls back to dark.
+Set `--language en` or `--language zh` for prompts, the dashboard, Observer reports and the final text summary. An explicit flag takes precedence over `ui.language` in the configuration file. The `auto` setting checks `LC_ALL`, `LC_MESSAGES` and `LANG` in order. The setup, login, verification and demo commands also accept a language flag. JSON field names, enumerated values and diagnostic codes are stable across languages. Adaptive always receives English instructions, including the [Lean proof guide](../lean/agent/README.md) when verification is enabled. `demo` and `solve` accept `--theme dark`, `--theme light` and `--theme auto`. Automatic detection falls back to dark.
 
 [Installation](installation.md) · [Result semantics](result-semantics.md)

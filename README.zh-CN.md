@@ -62,6 +62,8 @@ rift solve model.mps --format json --output result.json
 
 默认只在求解期间保留输入快照，原文件始终留在原处。需要把模型和结果一起归档时，运行 `rift solve model.mps --keep-input`。[运行记录与存储](docs/installation.zh-CN.md#运行记录与存储)
 
+启动、下载确认和结果摘要使用 `--language zh` 指定的语言。也可以在配置文件的 `[ui]` 段设置 `language = "zh"`。`--output` 用于另存一份结果，目标目录需要事先创建。若求解中途无法写入副本，按终端提示取回主 `result.json`，无需重新求解。副本失败时退出码为 1，取消和求解错误仍优先返回 130 和 2。
+
 ## 什么时候可以结束求解
 
 | 证据 | Controller 如何使用 |
