@@ -35,7 +35,7 @@ fn scrolled(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>, lines: Vec<Line<'_>
     let end = (start + height).min(lines.len());
     let visible: Vec<Line> = lines.into_iter().skip(start).take(end - start).collect();
     frame.render_widget(Paragraph::new(visible), area);
-    if !cx.app.follow && area.width > 12 {
+    if !cx.app.follow && cx.app.view != super::View::Proof && area.width > 12 {
         let tag = Line::styled(
             cx.t(" ⏸ scrolled ", " ⏸ 已暂停跟随 "),
             Style::new().fg(cx.p.warning),

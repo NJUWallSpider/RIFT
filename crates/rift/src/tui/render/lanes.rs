@@ -133,6 +133,11 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     .enumerate()
     {
         let (label, color) = lane_label(cx, state, accent);
+        let label = match state.status {
+            LaneStatus::Completed if w < 62 => cx.t("done", "已完成"),
+            LaneStatus::ResourceLimited if w < 62 => cx.t("limited", "资源受限"),
+            _ => label,
+        };
         let mut spans = vec![
             Span::styled(
                 pad(lang.lane(lane), 10),
@@ -267,19 +272,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
 }
 
 fn pad(text: &str, width: usize) -> String {
-    if text.width() > width.saturating_sub(1) {
-        let mut out = String::new();
-        for c in text.chars() {
-            if out.width() + unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) + 2 > width {
-                break;
-            }
-            out.push(c);
-        }
-        out.push('…');
-        while out.width() < width {
-            out.push(' ');
-        }
-        return out;
-    }
-    format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
+    let field = super::format::clipped(text, width.saturating_sub(1));
+    format!("{field}{}", " ".repeat(width.saturating_sub(field.width())))
 }

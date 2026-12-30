@@ -2,7 +2,7 @@
 
 [简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-In Bash or Zsh, run this once from an unpacked **0.7.0** archive or a [checkout with build tools](#build-from-source).
+In Bash or Zsh, run this once from an unpacked **0.7.1** archive or a [checkout with build tools](#build-from-source).
 
 ```bash
 source ./install.sh
@@ -17,14 +17,14 @@ rift --version
 rift demo
 ```
 
-Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.7.0 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0) or build from source.
+Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.7.1 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.1) or build from source.
 
 ## Use a local archive
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | [`rift-v0.7.0-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-aarch64-apple-darwin.tar.gz) |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS 15+ on Apple Silicon | [`rift-v0.7.1-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.1/rift-v0.7.1-aarch64-apple-darwin.tar.gz) |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.7.1-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.1/rift-v0.7.1-x86_64-unknown-linux-gnu.tar.gz) |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.7.0-$target"
+pkg="rift-v0.7.1-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -164,7 +164,9 @@ Running `rift verify` on a fresh profile may prompt for GMP. Run `rift setup` fi
 
 Use precise imports such as `import Mathlib.Tactic.Linarith`. The Adaptive `lean` command and model binding ask the host to build missing Mathlib modules from pinned local sources, offline, within the solve budget. Builds share a lock and persist across runs. Importing `Mathlib` or `Mathlib.Tactic` can add thousands of modules.
 
-After publishing the result, RIFT can fetch prebuilt artifacts for interrupted or failed imports. Set `RIFT_MATHLIB_POSTFETCH=0` to disable that download. Check `tools/imports.log` in the run directory for build diagnostics.
+During the solve, the dashboard distinguishes waiting for the shared build lock from compiling a module. Both count against the time budget. See `tools/imports.log` in the run directory for build diagnostics.
+
+After saving a result, RIFT delivers the text or JSON summary or attempts the final JSONL event before fetching missing prebuilt artifacts. When modules are pending, stderr announces the refresh. Its subprocess has a 120-second timeout. A script that reads until EOF or waits for process exit may still wait for maintenance. Set `RIFT_MATHLIB_POSTFETCH=0` before the run to skip the download. Cancelled runs skip refresh. Interrupting maintenance leaves the saved decision and solve exit code intact.
 
 Run `rift setup` again after updating the Lean sources or exporter. A solve checks that the installation is complete and matches the executable before starting either lane. A missing or incompatible component stops startup. During a run, native compilation or loading errors fail the affected binding or solver request and appear in the diagnostics.
 

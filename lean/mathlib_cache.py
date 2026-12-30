@@ -1,5 +1,6 @@
 """On-demand Mathlib imports. Only the host owns the package tree and the build lock."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -78,6 +79,21 @@ def offline_command(project, prefix, name):
             "--bind", str(project), str(project), "--", *lake]
 
 
+def progress(stage=None, name=None):
+    """One host-owned, best-effort status file for this run's display."""
+    path = TOOLS / "import-progress.json"
+    try:
+        if stage is None:
+            path.unlink(missing_ok=True)
+        else:
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps({"stage": stage, "module": name}, ensure_ascii=False),
+                            encoding="utf-8")
+            temp.replace(path)
+    except OSError:
+        pass  # Diagnostics must never block or fail a build.
+
+
 def build(project, prefix, name):
     package = project / ".lake/packages/mathlib"
     rel = source_path(package, name)
@@ -85,6 +101,7 @@ def build(project, prefix, name):
         return f"unknown pinned Mathlib module {name}"
     pending = PENDING / name
     pending.touch()
+    progress('queued', name)
     with (project / ".rift-import.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         target = package / LIB / rel.with_suffix(".olean")
@@ -94,6 +111,7 @@ def build(project, prefix, name):
                    "TMPDIR": str(project / ".lake"),
                    "MATHLIB_NO_CACHE_ON_UPDATE": "1", "GIT_ALLOW_PROTOCOL": "",
                    "LANG": "en_US.UTF-8"}
+            progress('building', name)
             status = subprocess.run(offline_command(project, prefix, name), cwd=project, env=env,
                                     stdin=subprocess.DEVNULL)
             if status.returncode or not ready(target):
@@ -117,6 +135,8 @@ def serve(project, prefix):
                 result = build(project, prefix, name)
             except Exception as error:
                 result = str(error)
+            finally:
+                progress()
             tmp = REPLIES / (key + ".tmp")
             tmp.write_text(result, errors="replace")
             tmp.replace(REPLIES / key)

@@ -5,6 +5,7 @@ mod header;
 mod lanes;
 mod overlay;
 mod plot;
+mod progress;
 mod proof;
 mod rift;
 pub(crate) use rift::gap_text;
@@ -12,6 +13,7 @@ mod streams;
 
 use super::{
     app::{App, Point, View},
+    interaction::Interaction,
     theme::Palette,
 };
 use ratatui::{
@@ -82,6 +84,9 @@ pub fn draw(
     );
     if area.width < 40 || area.height < 12 {
         tiny(frame, area, &cx);
+        if app.interaction == Interaction::Confirm {
+            overlay::confirm(frame, area, &cx);
+        }
         return;
     }
     let [top, body, footer] = Layout::vertical([
@@ -113,7 +118,9 @@ pub fn draw(
         }
     }
     footer_bar(frame, footer, &cx);
-    if app.help {
+    if app.interaction == Interaction::Confirm {
+        overlay::confirm(frame, body, &cx);
+    } else if app.help {
         overlay::help(frame, body, &cx);
     }
 }
@@ -128,7 +135,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         0
     };
     let line_rows = u16::from(height >= 14);
-    let extra = height.saturating_sub(3 + lane_rows + 1 + guide_rows + line_rows);
+    let extra = height.saturating_sub(3 + lane_rows + 2 + guide_rows + line_rows);
     let graph = if extra >= 5 {
         (extra * 2 / 3).max(5).min(extra).min(16)
     } else {
@@ -139,7 +146,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         Constraint::Length(graph),
         Constraint::Length(line_rows),
         Constraint::Length(lane_rows),
-        Constraint::Length(1),
+        Constraint::Length(2),
         Constraint::Fill(1),
         Constraint::Length(guide_rows),
     ]);
@@ -164,7 +171,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
     }
     rule(frame, separator, cx);
     lanes::draw(frame, inset(lanes), cx);
-    proof::summary(frame, inset(proof), cx);
+    progress::draw(frame, inset(proof), cx);
     if rest.height >= 5 {
         rule(frame, rest, cx);
         rest.y += 1;
@@ -303,7 +310,7 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 cx.t("Exit", "退出")
             )
         }
-    } else if cx.state.phase == SessionPhase::Finished {
+    } else if cx.app.interaction == Interaction::Saved {
         cx.t(" T Theme  ? Help  Q Exit ", " T 主题  ? 帮助  Q 退出 ")
             .into()
     } else {
@@ -314,7 +321,7 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         if replay.is_some() {
             cx.t(" Space ← → +/- ? Q Exit", " 空格 ← → +/- ? Q 退出")
                 .into()
-        } else if cx.state.phase == SessionPhase::Finished {
+        } else if cx.app.interaction == Interaction::Saved {
             cx.t(" ? Help  Q Exit", " ? 帮助  Q 退出").into()
         } else {
             cx.t(" ? Help  Q Cancel", " ? 帮助  Q 取消").into()
@@ -322,7 +329,21 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     } else {
         keys
     };
-    let keys = Line::styled(keys, cx.muted());
+    let keys = if let Some(msg) = action_hint(cx) {
+        Line::styled(msg, Style::new().fg(cx.p.warning))
+    } else if cx.app.feeds.clipped().next().is_some() {
+        let action = if replay.is_some() || cx.app.interaction == Interaction::Saved {
+            cx.t("Q Exit", "Q 退出")
+        } else {
+            cx.t("Q Cancel", "Q 取消")
+        };
+        Line::styled(
+            format!(" {}  {action} ", cx.t("Clipped · 5", "截断 · 5")),
+            Style::new().fg(cx.p.warning),
+        )
+    } else {
+        Line::styled(keys, cx.muted())
+    };
     let used = names.iter().map(|s| s.width() + 4).sum::<usize>();
     let available = (area.width as usize).saturating_sub(keys.width());
     let mut spans = Vec::new();
@@ -358,9 +379,20 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     frame.render_widget(Paragraph::new(keys.right_aligned()), area);
 }
 
+fn action_hint(cx: &Ctx<'_>) -> Option<&'static str> {
+    match cx.app.interaction {
+        Interaction::Confirm => Some(cx.t(" Enter Stop  Esc Back ", " Enter 停止  Esc 继续 ")),
+        Interaction::Stopping => Some(cx.t(" Stopping… ", " 正在停止… ")),
+        Interaction::Saving => Some(cx.t(" Saving results… ", " 正在保存结果… ")),
+        _ => None,
+    }
+}
+
 fn tiny(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let (decision, color) = proof::decision(cx);
-    let action = if cx.app.replay.is_some() || cx.state.phase == SessionPhase::Finished {
+    let action = if let Some(msg) = action_hint(cx) {
+        msg
+    } else if cx.app.replay.is_some() || cx.app.interaction == Interaction::Saved {
         cx.t("Q exit", "Q 退出")
     } else {
         cx.t("Q cancel", "Q 取消")

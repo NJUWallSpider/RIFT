@@ -85,7 +85,6 @@ pub async fn solve(
     #[cfg(target_os = "linux")]
     let relay = crate::ipc_relay::Relay::create(paths.report_mailbox(), socket_path.clone())?;
     let mut tasks = JoinSet::new();
-    let host_python = python.base.clone();
     let startup = Startup::start(
         &mut tasks,
         paths.clone(),
@@ -94,6 +93,17 @@ pub async fn solve(
         python,
         cancel.clone(),
     );
+    let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
+    if history.is_some() {
+        let lang = crate::tui::Preferences::from_ui(&config.settings.ui).lang;
+        eprintln!(
+            "{}",
+            lang.pick(
+                "Reading the model and preparing the solver environment…",
+                "正在读取模型并准备求解环境…"
+            )
+        );
+    }
     let prepared = {
         let paths = paths.clone();
         let source = config.mps.clone();
@@ -141,7 +151,6 @@ pub async fn solve(
     let model = Arc::new(model);
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
     let controller = Controller::new(id, manifest.controller.clone())?;
-    let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sink, mut inbox) = EventSink::channel(clock, 64);
@@ -210,11 +219,13 @@ pub async fn solve(
     // The display is not part of the solve: it outlives it until the user closes it.
     let close_display = CancellationToken::new();
     let _close_display = close_display.clone().drop_guard();
+    let (saved, ready) = watch::channel(false);
     let display = history.map(|history| {
         let live = crate::tui::Live {
             paths: paths.clone(),
             config: Arc::clone(&config),
             snapshots: view.clone(),
+            saved: ready,
             history,
             clock,
             stop: close_display.clone(),
@@ -327,6 +338,8 @@ pub async fn solve(
         let result_path = paths.root.join("result.json");
         session::write_json(&result_path, &result)
             .with_context(|| format!("save primary result {}", result_path.display()))?;
+        // A completed Controller snapshot alone does not mean this file exists.
+        saved.send_replace(true);
         // An optional copy must never suppress a committed result, including
         // the terminal event on an otherwise healthy JSONL stream.
         let export_error = output.filter(|path| *path != result_path).and_then(|path| {
@@ -342,9 +355,6 @@ pub async fn solve(
     .await??;
     if let Some(jsonl) = jsonl {
         jsonl.finish(&result).await;
-    }
-    if let Err(error) = crate::agent::Environment::finish_imports(&root, &host_python).await {
-        eprintln!("Mathlib cache maintenance: {error:#}");
     }
     if let Some(display) = display {
         // Results are on disk; the finished screen stays until the user quits.

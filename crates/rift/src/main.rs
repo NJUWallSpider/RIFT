@@ -24,7 +24,7 @@ use clap::Parser;
 use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
 use rift_core::state::TerminationReason;
-use std::{fs::File, process::ExitCode};
+use std::{fs::File, io::Write, process::ExitCode};
 use tokio_util::sync::CancellationToken;
 use tui::{Lang, Preferences};
 
@@ -328,11 +328,11 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
             .await?;
     }
     let format = config.format;
+    let observer = config.settings.observer.enabled;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
-    let outcome = runtime::solve(config, worker, codex, python, requested_cancel).await;
-    signal.abort();
-    let outcome = outcome?;
+    let host_python = python.base.clone();
+    let outcome = runtime::solve(config, worker, codex, python, requested_cancel.clone()).await?;
     if let Some(error) = &outcome.export_error {
         let id = outcome.result.session_id;
         let path = outcome.root.join("result.json");
@@ -348,23 +348,46 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
     }
     match format {
         Format::Json => {
-            use std::io::Write;
             let mut stdout = std::io::stdout().lock();
             serde_json::to_writer_pretty(&mut stdout, &outcome.result)?;
             writeln!(stdout)?;
         }
         Format::Jsonl => {}
-        Format::Text => tui::write_outcome(
-            std::io::stdout().lock(),
-            &outcome.result,
-            &outcome.root,
-            lang,
-        )?,
+        Format::Text => {
+            let mut out = std::io::stdout().lock();
+            tui::write_outcome(
+                &mut out,
+                &outcome.result,
+                &outcome.root,
+                lang,
+                Some(observer),
+            )?;
+            writeln!(
+                out,
+                "{} runs show {}",
+                tui::command_name(),
+                outcome.result.session_id
+            )?;
+        }
     }
-    Ok(solve_exit_code(
-        outcome.result.status,
-        outcome.export_error.is_some(),
-    ))
+    // JSONL's dedicated writer already attempted its terminal event in solve().
+    // A pipe reader must also see the complete text or JSON before any cache wait.
+    std::io::stdout().flush()?;
+    let code = solve_exit_code(outcome.result.status, outcome.export_error.is_some());
+    tokio::select! {
+        biased;
+        _ = requested_cancel.cancelled() => {}
+        result = agent::Environment::finish_imports(&outcome.root, &host_python, lang) => {
+            if let Err(error) = result {
+                eprintln!("{} ({error:#})",lang.pick(
+                    "Mathlib cache refresh failed. The saved result is unchanged.",
+                    "Mathlib 缓存回填失败，已保存的求解结果不受影响。"
+                ));
+            }
+        }
+    }
+    signal.abort();
+    Ok(code)
 }
 
 fn solve_exit_code(status: TerminationReason, export_failed: bool) -> u8 {

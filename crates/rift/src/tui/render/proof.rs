@@ -1,11 +1,10 @@
-//! One-line decision status and the evidence behind it.
+//! Decision status and supporting evidence.
 use super::{Ctx, format, streams};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
-    widgets::Paragraph,
 };
 use rift_core::{
     bounds::ObjectiveSense,
@@ -49,7 +48,7 @@ fn proof_status(cx: &Ctx<'_>) -> (&'static str, Color) {
     (cx.app.lang.proof(status, accepted), color)
 }
 
-fn goal(cx: &Ctx<'_>) -> Option<String> {
+pub(super) fn goal(cx: &Ctx<'_>) -> Option<String> {
     let goal = cx.state.proof.goal.as_ref()?;
     Some(match goal.kind {
         GoalKind::LowerBound => {
@@ -62,7 +61,7 @@ fn goal(cx: &Ctx<'_>) -> Option<String> {
                 .dual
                 .map(|v| format::value(v.get()))
                 .unwrap_or_else(|| "—".into());
-            format!("{} {sign} {value}", cx.t("bound", "界"))
+            format!("{} {sign} {value}", super::rift::bound_name(cx))
         }
         GoalKind::Infeasible => cx.t("infeasibility", "不可行").into(),
         GoalKind::Unbounded => cx.t("unboundedness", "无界").into(),
@@ -94,78 +93,17 @@ pub(super) fn decision(cx: &Ctx<'_>) -> (&'static str, Color) {
         if cx.state.adaptive.dual.is_some() || cx.state.adaptive.conclusion.is_some() {
             return (cx.t("Provisional claim", "暂定结论"), cx.p.warning);
         }
-        let (label, color) = binding(cx);
-        if cx.state.binding.is_some() {
-            return (label, color);
+        if let Some(b) = &cx.state.binding {
+            let label = match b.status {
+                BindingStatus::Checking => cx.t("Checking model", "正在核对模型"),
+                BindingStatus::Passed => cx.t("Model matched", "模型绑定一致"),
+                BindingStatus::Failed => cx.t("Binding failed", "模型绑定未通过"),
+                BindingStatus::Interrupted => cx.t("Binding interrupted", "模型绑定中断"),
+            };
+            return (label, binding(cx).1);
         }
     }
     proof_status(cx)
-}
-
-pub fn summary(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
-    let (status, color) = decision(cx);
-    let name = if cx.state.termination.is_some() {
-        cx.t("Decision", "终止依据")
-    } else if !cx.state.no_verify
-        && cx.state.binding.is_some()
-        && cx.state.proof.status == ProofStatus::Idle
-        && cx.state.adaptive.dual.is_none()
-        && cx.state.adaptive.conclusion.is_none()
-    {
-        cx.t("Binding", "绑定")
-    } else {
-        cx.t("Status", "状态")
-    };
-    let mut spans = vec![
-        Span::styled(format!("{name}  "), cx.label()),
-        Span::styled(status, Style::new().fg(color).add_modifier(Modifier::BOLD)),
-    ];
-    if !cx.state.no_verify {
-        let info = if let Some(stop) = &cx.state.termination {
-            if stop.trust == Some(TrustLevel::LeanReplayed) {
-                cx.state.proof.replay.as_ref().map(|r| {
-                    format!(
-                        "{} {} ms",
-                        cx.t("Independent check", "独立核验"),
-                        r.total_ms
-                    )
-                })
-            } else {
-                None
-            }
-        } else if let Some(error) = &cx.state.proof.last_error {
-            Some(super::super::feed::first_line(error, 110))
-        } else {
-            goal(cx).or_else(|| {
-                cx.state
-                    .binding
-                    .as_ref()
-                    .map(|b| format!("#{}  {}", b.revision, b.declaration))
-            })
-        };
-        if let Some(s) = info {
-            spans.push(Span::styled(format!("  ·  {s}"), cx.fg()))
-        }
-    } else {
-        spans.push(Span::styled(
-            cx.t(
-                "  ·  MIPLIB candidate checks on",
-                "  ·  MIPLIB 候选解检查开启",
-            ),
-            cx.muted(),
-        ));
-    }
-    let right = Line::styled(
-        cx.t(" 5 Details ", " 5 详情 "),
-        Style::new().bg(cx.p.surface).fg(cx.p.binding),
-    );
-    let mut line = Line::from(spans);
-    if line.width() + right.width() + 2 <= a.width as usize {
-        f.render_widget(Paragraph::new(right.right_aligned()), a);
-    } else if line.width() > a.width as usize {
-        line.spans.truncate(2);
-    }
-    f.render_widget(Paragraph::new(line), a)
 }
 
 pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
@@ -178,24 +116,61 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
             Span::styled(value, Style::new().fg(color)),
         ]));
     };
-    let (status, c) = proof_status(cx);
-    item(cx.t("Proof", "证明"), status.into(), c);
+    if s.termination.is_some() {
+        let (how, color) = decision(cx);
+        let status = super::header::status(cx).0;
+        let reason = if status == how {
+            status.into()
+        } else {
+            format!("{status} · {how}")
+        };
+        item(cx.t("Verdict", "判定"), reason, color);
+    } else {
+        let (status, color) = proof_status(cx);
+        item(cx.t("Proof", "证明"), status.into(), color);
+    }
+    for path in cx.app.feeds.clipped() {
+        item(
+            cx.t("Clipped · full log", "显示已截断 · 完整日志"),
+            path.display().to_string(),
+            p.warning,
+        );
+    }
+    if let Some(import) = super::progress::import(cx) {
+        item("Mathlib", import, p.warning);
+    }
+    if let Some(root) = &cx.app.feeds.root
+        && (cx.app.feeds.import.is_some() || root.join("tools/imports.log").is_file())
+    {
+        item(
+            cx.t("Import log", "补编日志"),
+            root.join("tools/imports.log").display().to_string(),
+            p.muted,
+        );
+    }
     if let Some(inc) = s.effective.primal {
         item(
             cx.t("Feasible objective", "可行解目标值"),
             format!(
                 "{}  ·  {}  ·  {}",
-                format::value(inc.bound.value.get()),
+                inc.bound.value.get(),
                 cx.app.lang.lane(inc.bound.source),
                 cx.t("MIPLIB tolerances", "MIPLIB 数值容差")
             ),
             p.foreground,
         );
     }
+    if let Some(b) = cx.bounds.dual {
+        item(
+            super::rift::bound_name(cx),
+            format!("{} · {}", b.value.get(), cx.app.lang.trust(b.trust)),
+            p.dual,
+        );
+    }
     if let Some(b) = s.adaptive.dual {
         item(
             cx.t("Agent report", "Agent 报告"),
-            format::value(b.value.get()),
+            b.value.get().to_string(),
             p.rift,
         );
     }
@@ -242,7 +217,7 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
                 p.foreground,
             );
             item(
-                cx.t("Proof submissions", "证明提交次数"),
+                cx.t("Submissions · all goals", "全部目标提交次数"),
                 s.proof.attempts.to_string(),
                 p.foreground,
             );
@@ -300,15 +275,10 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         );
     }
     if let Some(t) = &s.termination {
-        let (how, color) = decision(cx);
         item(
-            cx.t("Decision", "终止依据"),
-            format!(
-                "{}  ·  {how}  ·  {:.3} s",
-                super::header::status(cx).0,
-                t.elapsed_ms as f64 / 1000.
-            ),
-            color,
+            cx.t("Decision time", "终止时间"),
+            format!("{:.3} s", t.elapsed_ms as f64 / 1000.),
+            p.foreground,
         );
         if let Some(trust) = t.trust {
             item(
@@ -333,6 +303,31 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
                 p.muted,
             );
         }
+    }
+    item(
+        cx.t("Reported tokens", "已报告 Token"),
+        format!(
+            "Adaptive {} · Observer {}",
+            cx.app.lang.usage(s.statistics.adaptive_tokens, Some(true)),
+            cx.app
+                .lang
+                .usage(s.statistics.observer_tokens, Some(cx.app.info.observer))
+        ),
+        p.muted,
+    );
+    if let Some(root) = &cx.app.feeds.root {
+        if cx.app.interaction == super::Interaction::Saved {
+            item(
+                cx.t("Saved result", "已保存结果"),
+                root.join("result.json").display().to_string(),
+                p.ok,
+            );
+        }
+        item(
+            cx.t("Run directory", "运行目录"),
+            root.display().to_string(),
+            p.foreground,
+        );
     }
     streams::details(f, a, cx, cx.t("Verification", "核验详情"), lines);
 }

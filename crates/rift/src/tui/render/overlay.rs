@@ -73,10 +73,11 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     lines.push(Line::default());
     lines.push(
         Line::styled(
-            cx.t(
-                "Freezing the model and starting both lanes…",
-                "正在固定模型并启动两条路线…",
-            ),
+            if cx.state.baseline.status == rift_core::state::LaneStatus::Disabled {
+                cx.t("Preparing Adaptive…", "正在准备自适应路线…")
+            } else {
+                cx.t("Starting both lanes…", "正在启动两条路线…")
+            },
             cx.faint(),
         )
         .centered(),
@@ -85,6 +86,48 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         lines.drain(..MARK.len());
     }
     frame.render_widget(Paragraph::new(lines), middle);
+}
+
+pub fn confirm(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    let title = cx.t("Stop this solve?", "停止本次求解？");
+    let choices = cx.t("Enter Stop  ·  Esc Continue", "Enter 停止  ·  Esc 继续");
+    if area.width < 36 || area.height < 5 {
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::styled(
+                    cx.t("Enter stop / Esc back", "Enter 停止 / Esc 继续"),
+                    cx.label(),
+                ),
+                Line::styled(title, cx.fg()),
+            ]),
+            area,
+        );
+        return;
+    }
+    let w = area.width.min(48);
+    let panel = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - 5) / 2,
+        w,
+        5,
+    );
+    frame.render_widget(Clear, panel);
+    let border = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(cx.p.warning));
+    let body = Paragraph::new(vec![
+        Line::styled(title, cx.fg().add_modifier(Modifier::BOLD)).centered(),
+        Line::styled(
+            cx.t("Checked solutions will be kept.", "已检查的解将保留。"),
+            cx.muted(),
+        )
+        .centered(),
+        Line::styled(choices, Style::new().fg(cx.p.warning)).centered(),
+    ])
+    .block(border)
+    .style(Style::new().bg(cx.p.surface));
+    frame.render_widget(body, panel);
 }
 
 pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
@@ -128,7 +171,9 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         ("Home End", cx.t("Start or end", "开头或末尾")),
         if replay {
             ("Q  Ctrl+C", cx.t("Exit offline replay", "退出离线回放"))
-        } else if cx.state.phase == rift_core::state::SessionPhase::Finished {
+        } else if let Some(message) = super::action_hint(cx) {
+            ("", message)
+        } else if cx.app.interaction == super::Interaction::Saved {
             (
                 "Q  Ctrl+C",
                 cx.t("Close (results are saved)", "退出（结果已保存）"),
@@ -137,8 +182,8 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             (
                 "Q  Ctrl+C",
                 cx.t(
-                    "Cancel the solve (results are kept)",
-                    "取消求解（保留已有结果）",
+                    "Q asks first. Ctrl+C stops immediately.",
+                    "Q 先确认，Ctrl+C 立即停止求解。",
                 ),
             )
         },
@@ -151,6 +196,31 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 "Space" | "←  →" | "+  -  R" | "1 – 5" | "Q  Ctrl+C" | "?"
             )
         });
+    }
+    if area.height >= rows.len() as u16 + 7 && area.width >= 62 {
+        rows.extend([
+            (
+                "Primal",
+                cx.t(
+                    "Best checked feasible objective",
+                    "通过候选检查的最佳可行解目标值",
+                ),
+            ),
+            (
+                "Dual",
+                cx.t(
+                    "Lower bound for min, upper bound for max",
+                    "最小化看下界，最大化看上界",
+                ),
+            ),
+            (
+                "Gap",
+                cx.t(
+                    "Relative distance between Primal and Dual",
+                    "原始界与对偶界之间的相对间隙",
+                ),
+            ),
+        ]);
     }
     let mut lines = vec![Line::default()];
     lines.extend(rows.into_iter().map(|(key, text)| {

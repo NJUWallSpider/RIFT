@@ -53,6 +53,8 @@ fn recover_and_verify_from_a_fresh_terminal() {
         "best.sol",
         "Adaptive",
         "Token",
+        "Adaptive 未知",
+        "Observer 关闭",
         "0.01%",
         "未重新执行",
     ] {

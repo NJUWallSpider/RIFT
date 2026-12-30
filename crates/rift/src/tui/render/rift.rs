@@ -7,7 +7,11 @@ use ratatui::{
     text::Line,
     widgets::{Block, Paragraph},
 };
-use rift_core::{bounds::Gap, claim::TrustLevel, display::DisplayBound};
+use rift_core::{
+    bounds::{Gap, ObjectiveSense},
+    claim::TrustLevel,
+    display::DisplayBound,
+};
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) fn gap_text(gap: Gap) -> String {
@@ -32,10 +36,8 @@ fn source(cx: &Ctx<'_>, bound: Option<DisplayBound>, width: usize) -> String {
     let label = format!("{lane} · {trust}");
     if label.width() <= width {
         label
-    } else if b.trust == TrustLevel::LeanReplayed {
-        "Lean".into()
     } else {
-        lane.into()
+        trust.into()
     }
 }
 
@@ -55,6 +57,14 @@ pub(super) fn compact_value(v: f64, width: usize) -> String {
         }
     }
     "…".into()
+}
+
+pub fn bound_name(cx: &Ctx<'_>) -> &'static str {
+    if cx.state.objective_sense == ObjectiveSense::Minimize {
+        cx.t("Lower bound", "下界")
+    } else {
+        cx.t("Upper bound", "上界")
+    }
 }
 
 pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
@@ -77,13 +87,19 @@ pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         };
         let (label, value, detail, color): (&str, String, String, Color) = match i {
             0 => (
-                cx.t("PRIMAL", "原始界"),
+                cx.t(if w >= 13 { "BEST FEASIBLE" } else { "BEST" }, "最佳可行解"),
                 number(primal),
                 source(cx, primal, w),
                 p.primal,
             ),
             1 => (
-                cx.t("DUAL", "对偶界"),
+                if dual.is_some_and(|d| d.trust == TrustLevel::AgentReported) {
+                    cx.t("REPORTED", "未证报告")
+                } else if cx.state.objective_sense == ObjectiveSense::Minimize {
+                    cx.t("LOWER BOUND", "可用下界")
+                } else {
+                    cx.t("UPPER BOUND", "可用上界")
+                },
                 number(dual),
                 source(cx, dual, w),
                 p.dual,
@@ -105,7 +121,7 @@ pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
                     } else if w >= 16 {
                         cx.t("RELATIVE GAP", "相对间隙")
                     } else {
-                        "GAP"
+                        cx.t("GAP", "间隙")
                     },
                     value,
                     goal,

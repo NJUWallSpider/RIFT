@@ -17,6 +17,7 @@ pub(crate) fn write_outcome(
     r: &SolveResult,
     root: &Path,
     lang: Lang,
+    observer: Option<bool>,
 ) -> io::Result<()> {
     let t = |en, zh| lang.pick(en, zh);
     let unknown = t("unknown", "未知");
@@ -177,6 +178,13 @@ pub(crate) fn write_outcome(
     if let Some(detail) = &decision.detail {
         writeln!(out, "{} {detail}", t("Detail", "详情"))?;
     }
+    writeln!(
+        out,
+        "{} · Adaptive {} · Observer {}",
+        t("Reported tokens", "已报告 Token"),
+        lang.usage(r.statistics.adaptive_tokens, Some(true)),
+        lang.usage(r.statistics.observer_tokens, observer)
+    )?;
     if let Some(path) = &r.solution_artifact {
         writeln!(
             out,

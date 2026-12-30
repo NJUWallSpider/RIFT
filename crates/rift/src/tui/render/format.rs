@@ -1,5 +1,27 @@
 //! Number and time formatting shared by the display.
 
+/// Shorten to terminal cells without leaving a partial value unmarked.
+pub(super) fn clipped(text: &str, width: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut remaining = width - 1;
+    let mut out = String::new();
+    for c in text.chars() {
+        let Some(left) = remaining.checked_sub(c.width().unwrap_or(0)) else {
+            break;
+        };
+        remaining = left;
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
 /// Objective values with comma thousands grouping and trimmed decimals.
 pub fn value(value: f64) -> String {
     if value == 0.0 {
@@ -89,7 +111,9 @@ pub fn span(milliseconds: u64) -> String {
 }
 
 pub fn tokens(count: u64) -> String {
-    if count >= 1_000_000 {
+    if count == 0 {
+        "—".into()
+    } else if count >= 1_000_000 {
         format!("{:.2}M", count as f64 / 1e6)
     } else if count >= 1_000 {
         format!("{:.1}k", count as f64 / 1e3)

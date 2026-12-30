@@ -269,7 +269,8 @@ fn show(out: &mut dyn Write, id: &str, format: ReadFormat, lang: Lang) -> Result
             )
         )?;
     }
-    tui::write_outcome(&mut *out, r, root, lang)?;
+    let observer = record.manifest.as_ref().map(|m| m.observer.is_some());
+    tui::write_outcome(&mut *out, r, root, lang, observer)?;
     writeln!(out, "model_id · {}", r.model_id)?;
     if let Some(hash) = r.solution_hash {
         writeln!(out, "solution_hash · {hash}")?;
@@ -358,11 +359,6 @@ fn show(out: &mut dyn Write, id: &str, format: ReadFormat, lang: Lang) -> Result
                 .join(", ")
         )?;
     }
-    writeln!(
-        out,
-        "Tokens · Adaptive {} · Observer {}",
-        r.statistics.adaptive_tokens, r.statistics.observer_tokens
-    )?;
     for path in [
         "config.toml",
         "manifest.json",

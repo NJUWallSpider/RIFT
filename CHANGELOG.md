@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.7.1]
+
+- Follow the best checked solution, usable lower or upper bound, goal-specific wait time and latest progress at 80×24 or 40×12. The dashboard distinguishes a blocked agent, a resume request, a pending submission and independent replay. Press **5** for evidence, full paths and import logs. This works with Observer off.
+- During a solve, **Q** asks for confirmation while work continues. Press **Enter** to stop or **Esc** to continue. Ctrl+C and SIGTERM still request an immediate stop. Replays and saved screens close with **Q**. Accepted Lean proofs and confirmed stops return to a copyable summary automatically.
+- The terminal distinguishes the decision from successful result storage. Reopen the run with the printed `rift runs show ID` command. Missing token measurements display as unknown.
+- Text and JSON are flushed and the final JSONL event is attempted before optional Mathlib cache refresh. Readers waiting for EOF may still wait for maintenance. Set `RIFT_MATHLIB_POSTFETCH=0` to skip it. A timeout or maintenance failure leaves the saved decision unchanged.
+
+No migration is required for v3 or v4 results. To roll back, reinstall [v0.7.0](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0). Its running dashboard cancels immediately on **Q**.
+
+[Install or upgrade RIFT](https://github.com/NJUWallSpider/RIFT/blob/v0.7.1/docs/installation.md) · [Windows via WSL 2](https://github.com/NJUWallSpider/RIFT/blob/v0.7.1/docs/windows.md) · [中文安装指南](https://github.com/NJUWallSpider/RIFT/blob/v0.7.1/docs/installation.zh-CN.md)
+
 ## [0.7.0]
 
 - Preview effective settings and downloads with `rift start --plan`. Check local readiness in English or Chinese with `rift doctor`. For scripts, `rift doctor --strict --format json` returns 1 when required components are unavailable. The check does not establish remote quota.
