@@ -9,7 +9,7 @@
 
 Haozhen Bai, Qian Hu, Caihua Chen · [PDF](https://arxiv.org/pdf/2612.10892) · [BibTeX](#citation)
 
-[Download v0.7.0](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0) · [Reproduce the paper](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [Install and uninstall](docs/installation.md) · [Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
+[Download v0.7.1](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.1) · [Reproduce the paper](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [Install and uninstall](docs/installation.md) · [Watch a solve](#watch-a-solve) · [Run your own model](#run-your-own-model) · [Windows / WSL 2](docs/windows.md) · [Results](#benchmark-results) · [简体中文](README.zh-CN.md)
 
 RIFT pairs a conventional mixed-integer programming solver with an LLM agent. The agent designs algorithms for the current instance. RIFT decides which global claims would justify stopping and independently checks a Lean proof before relying on an agent's claim.
 
@@ -31,7 +31,7 @@ On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **
 
 [![Recorded markshare2 dashboard. The agent reports 1. The dual bound changes from 0 to 0.9999 only after independent proof acceptance.](docs/assets/markshare2.gif)](docs/reproducibility.md#the-markshare2-run)
 
-In Bash or Zsh, run the installer once from the extracted **0.7.0** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
+In Bash or Zsh, run the installer once from the extracted **0.7.1** archive or a [source checkout with build tools](docs/installation.md#build-from-source).
 
 ```bash
 source ./install.sh
@@ -111,7 +111,7 @@ Gurobi-8 was faster on 190 of the 228 jointly solved instances. At one hour, RIF
 
 Download the [full archive with agent conversations and code](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip) (11.5 MB) or the [compact archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) (2.0 MB). Both include the paper’s v0.5.0 results. [Checksums](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [Read a conversation or regenerate the inputs](docs/reproducibility.md#reproduce-the-paper)
 
-After extraction, run `python3 reproduce.py --metrics-only` in `RIFT-experiments` with Python 3.11 or later. This check runs offline. The current software release is v0.7.0.
+After extraction, run `python3 reproduce.py --metrics-only` in `RIFT-experiments` with Python 3.11 or later. This check runs offline. The current software release is v0.7.1.
 
 [Experimental protocol and case study](docs/reproducibility.md) · [Aggregate curve data](docs/assets/benchmark-cumulative.csv) · [Experiment revision v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 

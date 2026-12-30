@@ -2,7 +2,7 @@
 
 [简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-In Bash or Zsh, run this once from an unpacked **0.7.0** archive or a [checkout with build tools](#build-from-source).
+In Bash or Zsh, run this once from an unpacked **0.7.1** archive or a [checkout with build tools](#build-from-source).
 
 ```bash
 source ./install.sh
@@ -17,14 +17,14 @@ rift --version
 rift demo
 ```
 
-Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.7.0 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0) or build from source.
+Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.7.1 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.1) or build from source.
 
 ## Use a local archive
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | [`rift-v0.7.0-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-aarch64-apple-darwin.tar.gz) |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS 15+ on Apple Silicon | [`rift-v0.7.1-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.1/rift-v0.7.1-aarch64-apple-darwin.tar.gz) |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.7.1-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.1/rift-v0.7.1-x86_64-unknown-linux-gnu.tar.gz) |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.7.0-$target"
+pkg="rift-v0.7.1-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```

@@ -6,7 +6,7 @@
 
 ## 安装
 
-已经解压了 **0.7.0**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+已经解压了 **0.7.1**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
 
 ```bash
 source ./install.sh
@@ -25,12 +25,12 @@ rift demo --language zh
 
 ### 使用本地安装包
 
-在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.7.0 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0)。
+在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.7.1 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.1)。
 
 **macOS · Apple Silicon**
 
 ```bash
-pkg=rift-v0.7.0-aarch64-apple-darwin
+pkg=rift-v0.7.1-aarch64-apple-darwin
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -38,7 +38,7 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 **Ubuntu · x86-64，包括 WSL 2**
 
 ```bash
-pkg=rift-v0.7.0-x86_64-unknown-linux-gnu
+pkg=rift-v0.7.1-x86_64-unknown-linux-gnu
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
