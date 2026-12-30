@@ -111,7 +111,9 @@ pub fn span(milliseconds: u64) -> String {
 }
 
 pub fn tokens(count: u64) -> String {
-    if count >= 1_000_000 {
+    if count == 0 {
+        "—".into()
+    } else if count >= 1_000_000 {
         format!("{:.2}M", count as f64 / 1e6)
     } else if count >= 1_000 {
         format!("{:.1}k", count as f64 / 1e3)

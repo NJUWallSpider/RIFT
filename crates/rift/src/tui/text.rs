@@ -28,6 +28,17 @@ impl Lang {
         }
     }
 
+    /// Archived zero counters do not distinguish missing measurements from no usage.
+    pub fn usage(self, count: u64, enabled: Option<bool>) -> String {
+        if count > 0 {
+            count.to_string()
+        } else if enabled == Some(false) {
+            self.pick("off", "关闭").into()
+        } else {
+            self.pick("unknown", "未知").into()
+        }
+    }
+
     pub fn lane(self, lane: Lane) -> &'static str {
         match lane {
             Lane::Baseline => self.pick("Baseline", "基线"),

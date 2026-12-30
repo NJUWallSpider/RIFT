@@ -328,6 +328,7 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
             .await?;
     }
     let format = config.format;
+    let observer = config.settings.observer.enabled;
     let requested_cancel = CancellationToken::new();
     let signal = tokio::spawn(cancel_on_signal(requested_cancel.clone()));
     let host_python = python.base.clone();
@@ -352,12 +353,22 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
             writeln!(stdout)?;
         }
         Format::Jsonl => {}
-        Format::Text => tui::write_outcome(
-            std::io::stdout().lock(),
-            &outcome.result,
-            &outcome.root,
-            lang,
-        )?,
+        Format::Text => {
+            let mut out = std::io::stdout().lock();
+            tui::write_outcome(
+                &mut out,
+                &outcome.result,
+                &outcome.root,
+                lang,
+                Some(observer),
+            )?;
+            writeln!(
+                out,
+                "{} runs show {}",
+                tui::command_name(),
+                outcome.result.session_id
+            )?;
+        }
     }
     // JSONL's dedicated writer already attempted its terminal event in solve().
     // A pipe reader must also see the complete text or JSON before any cache wait.

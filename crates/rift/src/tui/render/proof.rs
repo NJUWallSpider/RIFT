@@ -304,6 +304,17 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
             );
         }
     }
+    item(
+        cx.t("Reported tokens", "已报告 Token"),
+        format!(
+            "Adaptive {} · Observer {}",
+            cx.app.lang.usage(s.statistics.adaptive_tokens, Some(true)),
+            cx.app
+                .lang
+                .usage(s.statistics.observer_tokens, Some(cx.app.info.observer))
+        ),
+        p.muted,
+    );
     if let Some(root) = &cx.app.feeds.root {
         if cx.app.interaction == super::Interaction::Saved {
             item(
