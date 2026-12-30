@@ -322,7 +322,19 @@ fn footer_bar(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     } else {
         keys
     };
-    let keys = Line::styled(keys, cx.muted());
+    let keys = if cx.app.feeds.clipped().next().is_some() {
+        let action = if replay.is_some() || cx.state.phase == SessionPhase::Finished {
+            cx.t("Q Exit", "Q 退出")
+        } else {
+            cx.t("Q Cancel", "Q 取消")
+        };
+        Line::styled(
+            format!(" {}  {action} ", cx.t("Clipped · 5", "截断 · 5")),
+            Style::new().fg(cx.p.warning),
+        )
+    } else {
+        Line::styled(keys, cx.muted())
+    };
     let used = names.iter().map(|s| s.width() + 4).sum::<usize>();
     let available = (area.width as usize).saturating_sub(keys.width());
     let mut spans = Vec::new();

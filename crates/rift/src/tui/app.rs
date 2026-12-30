@@ -1,5 +1,6 @@
 use super::{
-    feed::{Entry, RawLog, Reports, Tail, Timeline, Transcript},
+    feed::{Entry, RawLog, Reports, Timeline, Transcript},
+    tail::Tail,
     text::Lang,
     theme::Mode,
 };
@@ -168,6 +169,10 @@ impl Feeds {
                 ]
             }),
         }
+    }
+
+    pub fn clipped(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.tails.iter().flatten().filter_map(Tail::clipped_path)
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {

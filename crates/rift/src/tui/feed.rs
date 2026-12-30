@@ -1,88 +1,11 @@
 //! Typed views of the session files the display follows.
 
-use anyhow::Result;
 use serde_json::Value;
-use std::{
-    collections::VecDeque,
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
-    path::PathBuf,
-};
+use std::collections::{BTreeMap, VecDeque};
 
-const MAX_READ: u64 = 128 * 1024;
 const MAX_LINE: usize = 16_384;
 pub const TIMELINE_LIMIT: usize = 2_000;
 const RAW_LIMIT: usize = 1_500;
-
-/// Incremental reader that hands complete lines to a parser.
-pub struct Tail {
-    path: PathBuf,
-    position: u64,
-    pending: Vec<u8>,
-}
-
-impl Tail {
-    pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            position: 0,
-            pending: Vec::new(),
-        }
-    }
-
-    /// Returns whether any new bytes arrived.
-    pub fn poll(&mut self, mut line: impl FnMut(&[u8])) -> Result<bool> {
-        if self.path.as_os_str().is_empty() {
-            return Ok(false);
-        }
-        let mut file = match File::open(&self.path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-        };
-        let length = file.metadata()?.len();
-        if length == self.position {
-            return Ok(false);
-        }
-        if length < self.position {
-            self.position = 0;
-            self.pending.clear();
-        }
-        let skip = length - self.position > MAX_READ * 4;
-        if skip {
-            // A long backlog is cut to its tail; the session files keep everything.
-            self.position = length - MAX_READ * 4;
-            self.pending.clear();
-        }
-        file.seek(SeekFrom::Start(self.position))?;
-        let mut data = Vec::new();
-        file.take(MAX_READ * 4).read_to_end(&mut data)?;
-        self.position += data.len() as u64;
-        let start = if skip {
-            data.iter()
-                .position(|&byte| byte == b'\n')
-                .map_or(data.len(), |index| index + 1)
-        } else {
-            0
-        };
-        self.pending.extend_from_slice(&data[start..]);
-        let processed = self
-            .pending
-            .iter()
-            .rposition(|&byte| byte == b'\n')
-            .map_or(0, |index| index + 1);
-        let records: Vec<u8> = self.pending.drain(..processed).collect();
-        if self.pending.len() > MAX_READ as usize {
-            self.pending.clear();
-        }
-        for record in records.split(|&byte| byte == b'\n') {
-            if !record.is_empty() {
-                line(record);
-            }
-        }
-        Ok(true)
-    }
-}
 
 pub fn clean(text: &str, limit: usize) -> String {
     let mut out: String = text
@@ -152,7 +75,7 @@ pub struct Entry {
 #[derive(Default)]
 pub struct Timeline {
     pub entries: VecDeque<Entry>,
-    claims: std::collections::HashMap<u64, (Who, &'static str)>,
+    claims: BTreeMap<u64, (Who, &'static str)>,
     lang_zh: bool,
 }
 
@@ -318,6 +241,9 @@ impl Timeline {
                     _ => ("claim", self.t("Claim", "声明").into()),
                 };
                 self.claims.insert(id, (who, kind));
+                if self.claims.len() > TIMELINE_LIMIT {
+                    self.claims.pop_first();
+                }
                 let accepted_now = effects(event).any(|effect| {
                     effect["type"] == "claim_changed" && effect["disposition"] == "accepted"
                 });

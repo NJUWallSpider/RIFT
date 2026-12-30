@@ -4,6 +4,7 @@ mod feed;
 mod outcome;
 mod render;
 pub(crate) mod setup;
+mod tail;
 mod text;
 mod theme;
 

@@ -178,6 +178,13 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
             Span::styled(value, Style::new().fg(color)),
         ]));
     };
+    for path in cx.app.feeds.clipped() {
+        item(
+            cx.t("Clipped · full log", "显示已截断 · 完整日志"),
+            path.display().to_string(),
+            p.warning,
+        );
+    }
     let (status, c) = proof_status(cx);
     item(cx.t("Proof", "证明"), status.into(), c);
     if let Some(inc) = s.effective.primal {
