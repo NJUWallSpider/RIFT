@@ -26,6 +26,14 @@ RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR=/absolute/path/to/rift/bin \
   cargo test --locked -p rift --test native -- --ignored --nocapture
 ```
 
+Exercise fixed and free MPS round trips in separate processes. SCIP and HiGHS can ship incompatible C++ runtimes on Linux. Select one SDK at a time, matching the installed Workers.
+
+```sh
+for sdk in highs scip; do
+  cargo test --locked -p rift-workers --lib --features scip "differential::${sdk}_mps" -- --ignored --exact
+done
+```
+
 For the full MIPLIB parser regression, extract the official Benchmark v2 archive and use its test list. [MIPLIB downloads](https://miplib.zib.de/download.html)
 
 ```sh

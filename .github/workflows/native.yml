@@ -155,7 +155,11 @@ jobs:
             jq -e '.accepted and .trust == "miplib_verified" and .quality.objective == 4'
           RIFT_TEST_BACKENDS=highs,scip RIFT_WORKER_DIR="$RIFT_RELEASE/bin" \
             cargo test --locked -p rift --test native -- --ignored --nocapture
-          cargo test --locked -p rift-workers --lib --features scip differential -- --ignored
+          # Keep each SDK's C++ runtime in its own process, as the shipped Workers do.
+          for sdk in highs scip; do
+            cargo test --locked -p rift-workers --lib --features scip "differential::${sdk}_mps" -- --ignored --exact | tee "$RUNNER_TEMP/$sdk-roundtrip.log"
+            grep -F "1 passed" "$RUNNER_TEMP/$sdk-roundtrip.log"
+          done
       - name: Check offline Python dependencies
         run: |
           uv=$(command -v uv)
