@@ -4,6 +4,6 @@ type: software
 title: RIFT
 authors:
   - name: RIFT contributors
-version: "0.6.1"
+version: "0.6.2"
 repository-code: https://github.com/NJUWallSpider/RIFT
 license: Apache-2.0

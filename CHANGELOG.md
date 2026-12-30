@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.6.2]
+
+- The dashboard, Observer and terminal summary distinguish an unverified Agent report from the bound and gap that can support a decision. The controller and the v3 JSON fields retain their previous semantics.
+- RIFT checks `--output` before starting a solve. When the optional copy fails later, a saved primary result still reaches text, JSON and JSONL readers. Use the recovery path on stderr. Export failures return 1 unless cancellation (130) or a solver error or conflict (2) takes precedence.
+- Use `--language zh` or `--language en` for preparation, download review, sign-in and the final summary. Copy the solution and result paths directly from the terminal. The Lean guide and Adaptive instructions stay in English.
+- On Linux, shared Codex installations reached through a symlink now resolve to the executable used by the sandbox.
+
+Existing v3 runs and settings need no migration. To roll back, install the [v0.6.1 archive](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) for your platform. It lacks the export recovery described above.
+
+[Install or upgrade RIFT](https://github.com/NJUWallSpider/RIFT/blob/v0.6.2/docs/installation.md) · [Windows via WSL 2](https://github.com/NJUWallSpider/RIFT/blob/v0.6.2/docs/windows.md) · [中文安装指南](https://github.com/NJUWallSpider/RIFT/blob/v0.6.2/docs/installation.zh-CN.md)
+
 ## [0.6.1]
 
 - A fresh install now prepares 873 Mathlib modules. On Apple Silicon, the Lean project used about 2.05 GB in a clean setup, down from 8.39 GB. The Lean toolchain is separate.

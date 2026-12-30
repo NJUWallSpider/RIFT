@@ -41,11 +41,11 @@ git clone https://github.com/NJUWallSpider/RIFT.git
 cd RIFT
 ```
 
-**通过 Linux 安装包运行。** 下载 [x86-64 安装包](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/rift-v0.6.1-x86_64-unknown-linux-gnu.tar.gz) 和 [SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/SHA256SUMS)。 把下面的 `Alice` 改成 Windows 用户目录名，将安装包和校验文件一起复制到 Ubuntu。在这里解压即可，使用安装包无需编译。
+**通过 Linux 安装包运行。** 下载 [x86-64 安装包](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/rift-v0.6.2-x86_64-unknown-linux-gnu.tar.gz) 和 [SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/SHA256SUMS)。 把下面的 `Alice` 改成 Windows 用户目录名，将安装包和校验文件一起复制到 Ubuntu。在这里解压即可，使用安装包无需编译。
 
 ```bash
 downloads="/mnt/c/Users/Alice/Downloads"
-pkg=rift-v0.6.1-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.2-x86_64-unknown-linux-gnu
 mkdir -p ~/rift-install
 cd ~/rift-install
 cp "$downloads/$pkg.tar.gz" "$downloads/SHA256SUMS" .
