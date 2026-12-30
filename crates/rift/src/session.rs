@@ -90,8 +90,10 @@ pub struct Manifest {
     pub session_id: SessionId,
     #[serde(default)]
     pub model_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_ms: Option<u64>,
     pub controller: ControllerConfig,
-    pub baseline: BaselineManifest,
+    pub baseline: Option<BaselineManifest>,
     pub resources: ResourceManifest,
     #[serde(default)]
     pub adaptive: Option<AdaptiveManifest>,
@@ -148,17 +150,20 @@ pub struct ObserverManifest {
 impl Manifest {
     pub fn new(
         session: SessionId,
+        started_at_unix_ms: u64,
         model: &PreparedModel,
         config: &SolveConfig,
-        baseline: BaselineManifest,
+        baseline: Option<BaselineManifest>,
     ) -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: rift_core::result::schema_version(config.settings.solver.no_baseline),
             rift_version: env!("CARGO_PKG_VERSION").into(),
             target: target(),
             session_id: session,
+            started_at_unix_ms: Some(started_at_unix_ms),
             model_name: Some(model.name.to_string()),
             controller: ControllerConfig {
+                no_baseline: config.settings.solver.no_baseline,
                 no_verify: config.settings.solver.no_verify,
                 model_id: model.id,
                 objective_sense: model.sense,
@@ -167,9 +172,17 @@ impl Manifest {
             },
             baseline,
             resources: ResourceManifest {
-                threads: config.budget.baseline_threads,
-                baseline_threads: config.settings.resources.baseline_threads,
-                adaptive_threads: config.settings.resources.adaptive_threads,
+                threads: if config.settings.solver.no_baseline {
+                    config.budget.adaptive_threads
+                } else {
+                    config.budget.baseline_threads
+                },
+                baseline_threads: (config.budget.baseline_threads
+                    != config.budget.adaptive_threads)
+                    .then_some(config.budget.baseline_threads),
+                adaptive_threads: (config.budget.baseline_threads
+                    != config.budget.adaptive_threads)
+                    .then_some(config.budget.adaptive_threads),
                 lane_cgroups: None,
                 memory_limit_mib: config.budget.memory_limit_mib,
                 enforcement: "none".into(),

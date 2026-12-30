@@ -1,3 +1,5 @@
+//! Run each installed SDK in a separate test process, as documented in CONTRIBUTING.md.
+//! Loading two different bundled C++ runtimes in one process is order dependent.
 use anyhow::{Context, Result};
 use rift_core::miplib::{self, Model, VariableKind};
 use std::{

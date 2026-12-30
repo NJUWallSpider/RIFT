@@ -115,7 +115,14 @@ impl Controller {
             objective_sense: config.objective_sense,
             no_verify: config.no_verify,
             phase: SessionPhase::Preparing,
-            baseline: LaneState::default(),
+            baseline: if config.no_baseline {
+                LaneState {
+                    status: LaneStatus::Disabled,
+                    ..Default::default()
+                }
+            } else {
+                LaneState::default()
+            },
             adaptive: LaneState::default(),
             effective: EffectiveBounds::default(),
             proof: Default::default(),
@@ -428,6 +435,22 @@ impl Controller {
                 return Err(phase_error("start session first"));
             }
             Event::SessionStarted => return Err(phase_error("session already started")),
+            Event::LaneStarted {
+                lane: Lane::Baseline,
+            }
+            | Event::LaneExited {
+                lane: Lane::Baseline,
+                ..
+            }
+            | Event::ClaimReceived {
+                lane: Lane::Baseline,
+                ..
+            }
+            | Event::BaselineStatusReported { .. }
+                if self.config.no_baseline =>
+            {
+                return Err(phase_error("baseline is disabled"));
+            }
             Event::FinalizationCompleted if phase != SessionPhase::Finalizing => {
                 return Err(phase_error("finalization has not begun"));
             }

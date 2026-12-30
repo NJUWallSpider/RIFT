@@ -22,7 +22,7 @@ fn status_color(cx: &Ctx<'_>, status: LaneStatus, accent: Color) -> Color {
         LaneStatus::Running => accent,
         LaneStatus::Starting => cx.p.muted,
         LaneStatus::Completed => cx.p.ok,
-        LaneStatus::Cancelled => cx.p.faint,
+        LaneStatus::Disabled | LaneStatus::Cancelled => cx.p.faint,
         LaneStatus::Failed => cx.p.error,
         LaneStatus::ResourceLimited => cx.p.warning,
     }
@@ -144,6 +144,18 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 Style::new().fg(color),
             ),
         ];
+        if state.status == LaneStatus::Disabled {
+            spans.push(Span::styled("--no-baseline", cx.faint()));
+            frame.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect {
+                    y: area.y + i as u16,
+                    height: 1,
+                    ..area
+                },
+            );
+            continue;
+        }
         if !compact {
             let model = super::super::feed::first_line(model, 18);
             spans.push(Span::styled(pad(&model, 19), cx.fg()));

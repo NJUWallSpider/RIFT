@@ -1,4 +1,13 @@
-//! Files that must stay frozen until the solver and all verifiers have exited.
+//! Read-only run history and the lifetime of staged inputs.
+mod history;
+mod record;
+mod storage;
+mod verify;
+
+pub(crate) use history::read;
+pub(crate) use storage::storage;
+pub(crate) use verify::verify;
+
 use crate::{
     agent::Environment,
     session::{self, SessionPaths},

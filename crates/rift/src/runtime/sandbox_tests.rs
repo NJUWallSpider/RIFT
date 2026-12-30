@@ -92,6 +92,7 @@ async fn probe_sandbox_inner(fixture: Option<SandboxFixture>) -> Result<()> {
     let controller = Controller::new(
         id,
         ControllerConfig {
+            no_baseline: false,
             no_verify: false,
             model_id,
             objective_sense: ObjectiveSense::Minimize,

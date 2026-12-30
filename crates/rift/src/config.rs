@@ -163,6 +163,8 @@ pub struct Settings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SolverSettings {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_baseline: bool,
     pub backend: Backend,
     pub time_limit: f64,
     pub relative_gap: f64,
@@ -174,6 +176,7 @@ pub struct SolverSettings {
 impl Default for SolverSettings {
     fn default() -> Self {
         Self {
+            no_baseline: false,
             backend: Backend::Highs,
             time_limit: 3600.0,
             relative_gap: 1e-4,
@@ -329,9 +332,14 @@ impl Settings {
         solver.backend = args.backend.unwrap_or(solver.backend);
         solver.time_limit = args.time_limit.unwrap_or(solver.time_limit);
         solver.relative_gap = args.relative_gap.unwrap_or(solver.relative_gap);
+        solver.no_baseline |= args.no_baseline;
+        ensure!(
+            !solver.no_baseline || args.baseline_threads.is_none(),
+            "--baseline-threads conflicts with --no-baseline or solver.no_baseline"
+        );
         solver.no_verify |= args.no_verify;
         solver.keep_input |= args.keep_input;
-        solver.inject_solutions &= !args.no_inject_solutions;
+        solver.inject_solutions &= !solver.no_baseline && !args.no_inject_solutions;
         self.adaptive.backends = args.agent_backends.unwrap_or(self.adaptive.backends);
         self.adaptive.network = args.network.unwrap_or(self.adaptive.network);
         self.adaptive.model = args.model.unwrap_or(self.adaptive.model);
@@ -368,6 +376,14 @@ impl Settings {
             args.baseline_threads,
             args.adaptive_threads,
         )?;
+        let baseline_threads = if solver.no_baseline {
+            self.resources.threads = Some(adaptive_threads);
+            self.resources.baseline_threads = None;
+            self.resources.adaptive_threads = None;
+            0
+        } else {
+            baseline_threads
+        };
         let budget = ResourceBudget {
             time_limit,
             baseline_threads,

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 #[command(
     version,
     about = "Solve LP and MIP models with a native solver and a proof-producing agent",
-    after_help = "Start with an offline case study\n  rift demo\n\nSet up and solve in one command\n  rift start [model.mps]\n\nOr run each step separately\n  rift setup\n  rift login\n  rift solve model.mps\n\nLive solves use remote inference. Model data and tool output can enter the agent context.",
+    after_help = "Start with an offline case study\n  rift demo\n  rift start --plan\n\nSet up and solve in one command\n  rift start [model.mps]\n\nOr run each step separately\n  rift setup\n  rift login\n  rift solve model.mps\n\nFind results\n  rift runs list\n  rift runs show <ID>\n  rift verify model.mps --run <ID>\n\nLive solves use remote inference. Model data and tool output can enter the agent context.",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
     arg_required_else_help = true
@@ -38,6 +38,9 @@ pub enum Command {
         after_help = "Live solves use remote inference and may consume account quota. For a free offline walkthrough, run rift demo."
     )]
     Start {
+        /// Preview the local setup, costs, and data flow. No download, sign-in or solve.
+        #[arg(long)]
+        plan: bool,
         /// Your .mps or .mps.gz file. Defaults to the built-in first.mps example.
         mps: Option<PathBuf>,
         /// Archive the read-only input snapshot after the run.
@@ -46,6 +49,12 @@ pub enum Command {
         /// Approve the required dependency downloads.
         #[arg(short, long)]
         yes: bool,
+        /// Run Adaptive without the parallel Baseline worker.
+        #[arg(long)]
+        no_baseline: bool,
+        /// Allow unverified Agent conclusions. Candidate solutions are still checked.
+        #[arg(long)]
+        no_verify: bool,
         /// Use a device code when signing in on a headless machine.
         #[arg(long)]
         device_auth: bool,
@@ -120,13 +129,30 @@ pub enum Command {
     },
     /// Sign out of RIFT's Codex profile.
     Logout,
+    /// Find saved runs and read their evidence without contacting Codex.
+    Runs {
+        #[command(subcommand)]
+        command: RunsCommand,
+    },
+    /// Inspect space used by local downloads and runs without deleting files.
+    Storage {
+        /// Also include build and research files from a source checkout.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[command(flatten)]
+        display: ReadOptions,
+    },
     /// Check a MIPLIB SOL file against an original MPS or MPS.GZ model.
     Verify {
         /// Prompt language. Overrides ui.language and the terminal locale.
         #[arg(long, value_parser = ["en", "zh", "auto"])]
         language: Option<String>,
         model: PathBuf,
-        solution: PathBuf,
+        #[arg(required_unless_present = "run", conflicts_with = "run")]
+        solution: Option<PathBuf>,
+        /// Verify a run's checked solution and match the original model bytes.
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
         /// Approve downloading the pinned checker dependency if missing.
         #[arg(short, long)]
         yes: bool,
@@ -146,7 +172,16 @@ pub enum Command {
     /// Inspect solver worker availability.
     Backends,
     /// Check the local execution environment.
-    Doctor,
+    Doctor {
+        /// Exit with code 1 when a required local check fails.
+        #[arg(long)]
+        strict: bool,
+        /// Print a human-readable summary or a machine-readable inventory.
+        #[arg(long, value_enum, default_value = "text")]
+        format: ReadFormat,
+        #[arg(long, value_parser = ["en", "zh", "auto"])]
+        language: Option<String>,
+    },
     /// Inspect the effective RIFT configuration.
     Config {
         #[command(subcommand)]
@@ -156,6 +191,37 @@ pub enum Command {
     SandboxProbe {
         #[command(subcommand)]
         probe: SandboxProbe,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ReadFormat {
+    Text,
+    Json,
+}
+
+#[derive(Args)]
+pub struct ReadOptions {
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ReadFormat,
+    #[arg(long, value_parser=["en","zh","auto"])]
+    pub language: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum RunsCommand {
+    /// List recent local runs in descending time order.
+    List {
+        #[arg(long, default_value = "10")]
+        limit: std::num::NonZeroUsize,
+        #[command(flatten)]
+        display: ReadOptions,
+    },
+    /// Read a result by UUID, unique prefix (4+ hex digits), or run directory.
+    Show {
+        id: String,
+        #[command(flatten)]
+        display: ReadOptions,
     },
 }
 
@@ -213,6 +279,9 @@ pub struct SolveArgs {
     /// Approve the downloads required for this solve.
     #[arg(short, long)]
     pub yes: bool,
+    /// Run Adaptive without starting the Baseline solver.
+    #[arg(long, conflicts_with = "baseline_threads")]
+    pub no_baseline: bool,
     /// Native solver for Baseline (default HiGHS).
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,

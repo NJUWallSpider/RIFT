@@ -16,13 +16,15 @@ use rift_core::{
 
 fn binding(cx: &Ctx<'_>) -> (&'static str, Color) {
     let p = cx.p;
-    match cx.state.binding.as_ref().map(|b| b.status) {
-        None => (cx.t("not submitted", "尚未提交"), p.muted),
-        Some(BindingStatus::Checking) => (cx.t("checking", "核对中"), p.binding),
-        Some(BindingStatus::Passed) => (cx.t("matched", "一致"), p.ok),
-        Some(BindingStatus::Failed) => (cx.t("failed", "未通过"), p.warning),
-        Some(BindingStatus::Interrupted) => (cx.t("interrupted", "已中断"), p.warning),
-    }
+    let Some(binding) = &cx.state.binding else {
+        return (cx.t("not submitted", "尚未提交"), p.muted);
+    };
+    let color = match binding.status {
+        BindingStatus::Checking => p.binding,
+        BindingStatus::Passed => p.ok,
+        BindingStatus::Failed | BindingStatus::Interrupted => p.warning,
+    };
+    (cx.app.lang.binding(binding.status), color)
 }
 
 fn proof_status(cx: &Ctx<'_>) -> (&'static str, Color) {
@@ -30,21 +32,21 @@ fn proof_status(cx: &Ctx<'_>) -> (&'static str, Color) {
     if cx.state.no_verify {
         return (cx.t("Proofs off", "证明已关闭"), p.warning);
     }
-    match cx.state.proof.status {
-        ProofStatus::Idle => (cx.t("No proof goal", "尚无证明目标"), p.muted),
-        ProofStatus::Preparing => (cx.t("Preparing goal", "生成证明目标"), p.binding),
-        ProofStatus::AwaitingProof => (cx.t("Awaiting proof", "等待证明"), p.warning),
-        ProofStatus::Replaying => (cx.t("Checking proof", "核验证明中"), p.binding),
-        ProofStatus::Rejected => (cx.t("Proof rejected", "证明被拒绝"), p.warning),
-        ProofStatus::Verified if cx.state.proof_finished_ms.is_some() => {
-            (cx.t("Proof accepted", "证明已验收"), p.ok)
+    let status = cx.state.proof.status;
+    let accepted = cx.state.proof_finished_ms.is_some();
+    let color = match status {
+        ProofStatus::Idle => p.muted,
+        ProofStatus::Preparing | ProofStatus::Replaying => p.binding,
+        ProofStatus::AwaitingProof | ProofStatus::Rejected | ProofStatus::Interrupted => p.warning,
+        ProofStatus::Verified if accepted => p.ok,
+        ProofStatus::Verified => {
+            return (
+                cx.t("Check passed · decision pending", "已核验 · 等待终止判定"),
+                p.binding,
+            );
         }
-        ProofStatus::Verified => (
-            cx.t("Check passed · decision pending", "已核验 · 等待终止判定"),
-            p.binding,
-        ),
-        ProofStatus::Interrupted => (cx.t("Check interrupted", "核验中断"), p.warning),
-    }
+    };
+    (cx.app.lang.proof(status, accepted), color)
 }
 
 fn goal(cx: &Ctx<'_>) -> Option<String> {

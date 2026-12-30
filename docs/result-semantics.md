@@ -1,6 +1,6 @@
 # Result semantics
 
-A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Result schema v3](../schemas/result-v3.json)
+A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Two-lane schema v3](../schemas/result-v3.json) · [Adaptive-only schema v4](../schemas/result-v4.json)
 
 ## Trust levels
 
@@ -15,6 +15,8 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
 
 ## Completion and trust
+
+**Adaptive alone.** Results and session manifests use version 4 only in this mode. The report protocol remains at v3. With `--no-baseline`, `baseline.status` is `disabled`, its backend and bounds are null, and no Baseline worker contributes to the result. Adaptive can still invoke solvers under its backend policy. With verification enabled, a reported bound in `adaptive.dual_bound` can remain provisional even when the checked objective matches a known optimum. A top-level `dual_bound` with `dual_trust = "agent_reported"` is also provisional. Check `termination.trust` and `proof.status` before counting a solve.
 
 **Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. In the default mode, the dashboard separates a pending Adaptive claim from the dual bound used to display the gap. View `5` shows the current goal and evidence. Baseline termination uses its own bound and `solver_reported` trust.
 
@@ -85,6 +87,24 @@ For example, the first example model ends with the following fields.
 ```
 
 When a verified Adaptive bound ends the run, `dual_source` is `"adaptive"` and both `dual_trust` and `termination.trust` are `"lean_replayed"`. The checked solution retains `"miplib_verified"` trust.
+
+## Batch analysis
+
+Run this from the extracted archive or source root with Python 3. The [example](../examples/read-results.py) uses only the standard library and accepts v3 and v4. Give it a common target as a fraction. To use the original tolerance for a run, read `controller.relative_gap_limit` in its `manifest.json`. When comparing runs with different targets, group them first.
+
+```bash
+python3 examples/read-results.py --target-gap 0.0001 examples/results/*.json
+```
+
+| Recorded case | Checked objective | Gap used for the target | Target met |
+| --- | ---: | --- | --- |
+| [Timed out before a solution](../examples/results/timeout-no-solution.json) | none | unknown | no |
+| [Timed out with an incumbent](../examples/results/timeout-with-solution.json) | 4 | unknown | no |
+| [Timed out with a reported gap of zero](../examples/results/timeout-unproved-gap.json) | 4 | unknown, pending proof | no |
+
+These anonymized fixture results demonstrate how to interpret saved evidence. The example produces one JSON line per result. It counts an optimal target only when a checked candidate, a supported bound, a qualifying gap and a solver or Lean decision agree. An `agent_reported` bound remains outside this metric, even with `--no-verify`. Infeasibility and unboundedness are separate outcomes. Use `status` for those categories. An exit code of 0 can also mean `time_limit`.
+
+The script reads local results you already trust. It does not validate files or verify proofs. Use `rift runs show ID` to read the run with its matching manifest. It checks recorded relationships, including the session, original model, proof goal, current binding and solver dependencies. This does not authenticate the producer of a copied directory.
 
 ## Verify a feasible solution
 

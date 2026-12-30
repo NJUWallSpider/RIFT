@@ -27,6 +27,7 @@ pub(super) mod linux;
 
 mod lean;
 pub(super) use lean::AGENT_API;
+pub(crate) use lean::LeanChecks;
 
 pub const PROFILE: &str = "rift-session";
 #[cfg(test)]

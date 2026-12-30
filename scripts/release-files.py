@@ -19,6 +19,7 @@ FILES = {
         LICENSE NOTICE THIRD_PARTY_NOTICES README.md README.zh-CN.md CITATION.cff
         CHANGELOG.md CONTRIBUTING.md SECURITY.md dependencies.json pyproject.toml
         uv.lock rust-toolchain.toml .python-version prompts/*.md schemas/README.md
+        examples/read-results.py examples/results/*.json
         schemas/*.json examples/first.mps examples/demand.mps examples/ranged.mps
         docs/installation.md docs/installation.zh-CN.md docs/windows.md docs/windows.zh-CN.md
         docs/configuration.md docs/architecture.md docs/modeling.md docs/result-semantics.md
@@ -118,7 +119,8 @@ def main():
     if cli.check:
         for name in ["bin/rift", "bin/rift-solchecker", "bin/rift-worker-highs",
                      "bin/rift-worker-scip", "bin/rift-worker-gurobi", "bin/rift-worker-copt",
-                     "examples/first.mps", "schemas/report-v3.json", "schemas/result-v3.json",
+                     "examples/first.mps", "examples/read-results.py", "examples/results/timeout-unproved-gap.json",
+                     "schemas/report-v3.json", "schemas/result-v3.json", "schemas/result-v4.json",
                      "schemas/codex/JSONRPCRequest.json", "lean/setup.sh", "lean/Replay.lean",
                      "docs/installation.md", "docs/installation.zh-CN.md", "THIRD_PARTY_NOTICES"]:
             require((cli.check / name).stat().st_size, f"Missing required file: {name}")

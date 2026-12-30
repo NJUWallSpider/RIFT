@@ -10,6 +10,22 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod consistency;
+
+pub const BEST_SOLUTION: &str = "artifacts/solutions/best.sol";
+
+/// Only the Adaptive-only mode needs a new result and manifest version.
+/// The report and worker protocol stays at v3 in both modes.
+pub const ADAPTIVE_ONLY_VERSION: u32 = 4;
+
+pub const fn schema_version(no_baseline: bool) -> u32 {
+    if no_baseline {
+        ADAPTIVE_ONLY_VERSION
+    } else {
+        SCHEMA_VERSION
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SolveResult {
     pub schema_version: u32,
@@ -75,7 +91,7 @@ impl SolveResult {
         let primal = effective.primal.map(|p| p.bound);
         let dual = effective.dual;
         Some(Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: schema_version(snapshot.baseline.status == LaneStatus::Disabled),
             session_id: snapshot.session_id,
             model_id: snapshot.model_id,
             status: termination.reason,
@@ -93,7 +109,7 @@ impl SolveResult {
             dual_source: dual.map(|d| d.source),
             primal_trust: primal.map(|p| p.trust),
             dual_trust: dual.map(|d| d.trust),
-            solution_artifact: primal.map(|_| "artifacts/solutions/best.sol".into()),
+            solution_artifact: primal.map(|_| BEST_SOLUTION.into()),
             solution_hash: effective.primal.map(|p| p.solution.artifact_id),
             baseline: (&snapshot.baseline).into(),
             adaptive: (&snapshot.adaptive).into(),

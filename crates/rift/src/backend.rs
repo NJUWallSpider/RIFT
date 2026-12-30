@@ -87,7 +87,7 @@ impl Worker {
     }
 }
 
-fn worker_path(backend: Backend) -> Result<PathBuf> {
+pub(crate) fn worker_path(backend: Backend) -> Result<PathBuf> {
     let name = format!("rift-worker-{}", backend.name());
     let preferred = [
         std::env::var_os("RIFT_WORKER_DIR").map(PathBuf::from),

@@ -52,12 +52,15 @@ pub struct RunOutcome {
 
 pub async fn solve(
     config: SolveConfig,
-    mut worker: Worker,
+    worker: Option<Worker>,
     codex: Installation,
     python: crate::package::Python,
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
     let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
@@ -71,6 +74,10 @@ pub async fn solve(
             .extension()
             .is_some_and(|extension| extension == "gz"),
     )?;
+    // A reader can distinguish a live solve from an interrupted directory.
+    // Kernel locks are released even on SIGKILL. A committed result wins.
+    let active = std::fs::File::create_new(paths.root.join("run.lock"))?;
+    active.lock()?;
     let staged = crate::runs::Staged::new(&paths, config.settings.solver.keep_input);
     let (mut socket, bindings) = ReportSocket::bind()?;
     let solves = socket.enable_solves();
@@ -99,7 +106,13 @@ pub async fn solve(
         tasks.shutdown().await;
     }
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
-    let mut manifest = Manifest::new(id, &model, &config, worker.manifest.clone());
+    let mut manifest = Manifest::new(
+        id,
+        started,
+        &model,
+        &config,
+        worker.as_ref().map(|w| w.manifest.clone()),
+    );
     manifest.adaptive = Some(session::AdaptiveManifest {
         codex_version: codex.version.clone(),
         model: None,
@@ -160,21 +173,23 @@ pub async fn solve(
         view.clone(),
         cancel.clone(),
     ));
-    let baseline_version = worker.manifest.version.clone();
-    let solver = &config.settings.solver;
-    if solver.backend == Backend::Highs && solver.inject_solutions {
-        worker.injections = Some(view.clone());
+    let baseline_version = manifest.baseline.as_ref().map(|b| b.version.clone());
+    if let Some(mut worker) = worker {
+        let solver = &config.settings.solver;
+        if solver.backend == Backend::Highs && solver.inject_solutions {
+            worker.injections = Some(view.clone());
+        }
+        worker.display = history.clone();
+        tasks.spawn(backend::run(
+            worker,
+            paths.clone(),
+            config.budget,
+            Arc::clone(&artifacts),
+            sink.clone(),
+            Arc::clone(&resources),
+            cancel.clone(),
+        ));
     }
-    worker.display = history.clone();
-    tasks.spawn(backend::run(
-        worker,
-        paths.clone(),
-        config.budget,
-        Arc::clone(&artifacts),
-        sink.clone(),
-        Arc::clone(&resources),
-        cancel.clone(),
-    ));
     tasks.spawn(write_status(paths.status(), view.clone(), cancel.clone()));
     if config.settings.observer.enabled {
         tasks.spawn(
@@ -288,7 +303,7 @@ pub async fn solve(
         .controller
         .result()
         .context("controller finished without a result")?;
-    result.baseline.backend = Some(manifest.baseline.name.clone());
+    result.baseline.backend = manifest.baseline.as_ref().map(|b| b.name.clone());
     if let Some(adaptive) = &mut manifest.adaptive {
         adaptive.model = run.controller.snapshot().adaptive_model.clone();
         adaptive.environment = std::fs::File::open(paths.adaptive.join("environment.json"))

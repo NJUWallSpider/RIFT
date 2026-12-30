@@ -214,7 +214,12 @@ impl App {
         Self {
             info: Info {
                 model,
-                baseline: config.settings.solver.backend.name().into(),
+                baseline: if config.settings.solver.no_baseline {
+                    "–"
+                } else {
+                    config.settings.solver.backend.name()
+                }
+                .into(),
                 agent: config.settings.adaptive.model.clone(),
                 observer: config.settings.observer.enabled,
                 time_limit_ms: config.budget.time_limit.as_millis() as u64,

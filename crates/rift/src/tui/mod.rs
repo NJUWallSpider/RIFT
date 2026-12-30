@@ -9,7 +9,7 @@ mod theme;
 
 pub use app::History;
 pub(crate) use outcome::write_outcome;
-pub(crate) use render::gap_text;
+pub(crate) use render::{format::percent, gap_text};
 pub(crate) use text::Lang;
 
 /// Resolve display preferences once, before entering a prompt or switching threads.
@@ -55,6 +55,22 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+/// An early reader exit is normal for short reports piped to tools such as head.
+/// Solver output, active terminals and persistence have separate error policies.
+pub(crate) fn write_report(render: impl FnOnce(&mut dyn io::Write) -> Result<()>) -> Result<()> {
+    let mut out = io::stdout().lock();
+    let result = render(&mut out).and_then(|_| Ok(io::Write::flush(&mut out)?));
+    match result {
+        Err(e)
+            if e.downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
 /// Keep the archive's copyable commands usable before users add bin/ to PATH.
 pub(crate) fn command_name() -> &'static str {
     if std::env::args_os()
@@ -80,6 +96,13 @@ pub fn welcome() {
             lang.pick("Watch a real solve offline", "离线回放真实案例"),
         ),
         (
+            "start --plan",
+            lang.pick(
+                "Preview downloads and settings offline",
+                "离线查看下载与配置",
+            ),
+        ),
+        (
             "start [model.mps]",
             lang.pick(
                 "Set up and solve, or try the bundled example",
@@ -94,6 +117,14 @@ pub fn welcome() {
         (
             "solve model.mps",
             lang.pick("Solve your model", "求解自己的模型"),
+        ),
+        ("doctor", lang.pick("Check local readiness", "检查本地环境")),
+        (
+            "runs list",
+            lang.pick(
+                "Find and verify saved solutions",
+                "查找记录并复核已保存的解",
+            ),
         ),
     ] {
         println!("  {exe} {cmd:<20}{description}");

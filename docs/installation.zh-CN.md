@@ -6,7 +6,7 @@
 
 ## 安装
 
-已经解压了 **0.6.2**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
+已经解压了 **0.7.0**，或者已经准备好 [源码编译环境](#从源码编译) 时，在含有 `install.sh` 的目录运行一次即可。
 
 ```bash
 source ./install.sh
@@ -25,12 +25,12 @@ rift demo --language zh
 
 ### 使用本地安装包
 
-在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.6.2 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.2)。
+在存放安装包和配套 `SHA256SUMS` 的目录中，按平台选择一组命令。请确认校验通过后再安装。[下载 v0.7.0 安装包及校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0)。
 
 **macOS · Apple Silicon**
 
 ```bash
-pkg=rift-v0.6.2-aarch64-apple-darwin
+pkg=rift-v0.7.0-aarch64-apple-darwin
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -38,7 +38,7 @@ grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
 **Ubuntu · x86-64，包括 WSL 2**
 
 ```bash
-pkg=rift-v0.6.2-x86_64-unknown-linux-gnu
+pkg=rift-v0.7.0-x86_64-unknown-linux-gnu
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -84,6 +84,22 @@ rift solve "/path/to/My model.mps.gz" --format json --output result.json
 
 首次运行也可用 `rift start model.mps` 直接求解自己的模型。要分步操作，可依次运行 `rift setup`、`rift login` 和 `rift doctor`，再用 `rift solve`。
 
+## 本地预检
+
+```bash
+rift start "My model.mps.gz" --time-limit 300 --plan --language zh
+rift doctor --language zh
+rift doctor --strict --format json
+```
+
+`--plan` 与实际启动共用配置和下载清单。它只检查路径和本地组件，不解析模型、不下载、不登录、不创建运行目录。去掉 `--plan` 后再按提示确认下载。`--yes` 仅批准下载。等待确认期间若缓存变化，新增下载会再次请求确认。中断后重跑原命令可以复用已完成的组件。
+
+预检区分求解 Worker 和 Adaptive 工具。`--no-baseline` 关闭基线，默认工具策略仍允许 Adaptive 调用 HiGHS 命令行。`start --no-verify` 跳过 Lean 准备，允许未证明的全局主张参与终止，仅适合对照实验。`setup` 始终准备默认的核验环境。
+
+`doctor` 按配置检查 Worker、MIPLIB 检查器、Python、Codex、本地登录、Lean 工具链、导出器、RIFT 库与 Mathlib 入口。Linux 上只读检查 CPU 和 cgroup 条件，实际启动时才强制执行资源限制。本地就绪无法保证远端服务、账户额度或商业许可证可用。缺少可选的商业求解器不影响默认配置。
+
+普通检查正常输出报告时返回 0。`--strict` 在配置无效或必需检查失败时返回 1，参数错误返回 2。JSON 第 1 版包含 `schema_version`、`platform`、`ready` 与 `checks`。脚本应读取检查项的 `id`、`required` 和 `status`（`ready`、`unavailable`、`invalid`）。`detail` 是诊断，`remedy` 给出修复建议或为空。
+
 ## 运行记录与存储
 
 RIFT 在求解期间为求解器、Agent 和核验器保留同一份只读输入快照。核验结束后，默认清理快照、绑定比较时生成的线性数据，以及本次运行临时复制的程序和 Lean 库编译文件。原始文件不变。`input/model.meta.json` 记录模型名、BLAKE3 摘要、文件大小、目标信息和矩阵规模。复核候选解时，请使用原始 MPS 文件。
@@ -91,6 +107,43 @@ RIFT 在求解期间为求解器、Agent 和核验器保留同一份只读输入
 需要归档算例和完整列信息时，使用 `rift solve model.mps --keep-input` 或 `rift start model.mps.gz --keep-input`。也可以在配置文件的 `[solver]` 下设置 `keep_input = true`。
 
 默认运行目录在 macOS 上是 `~/Library/Application Support/rift/runs/`，在 Linux 上是 `~/.local/share/rift/runs/`。结果、解、日志、Agent 工作区、证明和求解器记录都会保留，其中可能包含模型数据。强制终止进程可能留下临时文件。
+
+用相同的 `RIFT_DATA_DIR` 就能在新终端读取已有记录。把下方 `76938b23` 换成列表里的短 ID。也可以用完整 UUID、至少 4 个字符的唯一前缀或 `./saved-run` 这样的目录路径。
+
+```bash
+rift runs list --limit 10 --language zh
+rift runs show 76938b23 --language zh
+rift runs show 76938b23 --format json > copy.json
+rift verify "My model.mps.gz" --run 76938b23
+```
+
+列表只读取清单和结果等小文件。按 UTC 启动时间排序，旧记录标出结果修改时间。没有结果的目录，按启动或目录修改时间排序。进程持有运行锁时显示“运行中”，缺少结果且未持锁时显示“记录不完整”。损坏或不支持的条目会给出诊断。查看历史不会重新执行 Agent、求解器或证明，也无需登录。
+
+`runs list --format json` 返回第 1 版清单，包含 `runs` 数组。`state` 表示记录状态，`status` 表示求解结论。`timestamp_ms` 以 Unix 毫秒计，来源见 `timestamp_source`。`runs show ID --format json` 直接输出原始 v3 或 v4 结果字节。重定向时请用新文件，避免覆盖原件。
+
+`verify MODEL --run ID` 先核对原始模型和解的 BLAKE3 摘要，再用 MIPLIB 对同一份字节复核可行性与目标值。压缩文件重新打包可能改变摘要。使用 `--keep-input` 时，详情页会给出带归档输入路径的命令。已有普通解文件也可直接运行 `rift verify MODEL SOL`。核验可行解不会重新证明最优性。
+
+`rift storage` 只读统计当前数据目录中的下载、工具和运行证据。在源码目录运行 `rift storage --source .` 还会统计 `target/`、`lean/.lake/`、`dist/` 与 `reports/`。可加 `--format json`。按文件逻辑大小计数，跳过软链接，同一硬链接文件只计算一次。不会清理或修改任何记录。
+
+## 结果速查
+
+| 看到的字段 | 可以得出的结论 |
+| --- | --- |
+| `status = time_limit` | 已到时限。进程可以返回 0。单看退出码无法判断是否有解或达标 |
+| `primal_trust = miplib_verified` | 候选解通过 MIPLIB 检查，目标值见 `primal_bound`。用 `verify` 可复核 |
+| `dual_trust = agent_reported` | 全局界来自 Agent 报告。即使 `relative_gap` 是 0，也不能按已证达标统计 |
+| `termination.trust = solver_reported` | 终止依据来自原生求解器，适用该求解器的容差 |
+| `termination.trust = lean_replayed` | 控制器采纳了核验过的证明。还应查看绑定、证明目标、原生公理和求解器前提 |
+| `no_verify = true` | 对照模式，可因未证明的报告终止。结合 `termination.trust` 判断实际来源 |
+| `schema_version = 4` | `--no-baseline` 关闭了基线。默认双路线继续使用 v3 |
+
+在解压目录或源码目录运行以下示例。目标参数是比例，0.0001 表示 0.01%。分析自己的数据时，按 `manifest.json` 的 `controller.relative_gap_limit` 分组，再给出对应目标。
+
+```bash
+python3 examples/read-results.py --target-gap 0.0001 examples/results/*.json
+```
+
+[标准库示例](../examples/read-results.py)逐行输出结论。三份脱敏样本均超时，其中两份已有目标值为 4 的可行解，一份同时存在未证明的零间隙。三份的 `target_met` 都是 `false`。脚本用于读取可信的历史记录。它不执行求解、证明核验或身份认证。[结果格式与依据](result-semantics.md#batch-analysis)
 
 ## 升级
 
@@ -114,6 +167,15 @@ rift uninstall
 卸载只移除本安装器管理的程序和写入的 PATH 配置，保留登录状态、配置、依赖缓存、求解记录和用户文件。重新打开终端后用 `type -a rift` 检查。如果还有其他版本，终端可能会重新找到它们。旧版手动安装的文件或软链接需按原安装方式管理。
 
 ## 常见问题
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 提示下载需要确认 | 在终端核对 `start --plan` 后运行 `start`，批处理可加 `--yes`。这不会替你登录 |
+| `AUTH_REQUIRED` | 使用同一 `RIFT_DATA_DIR` 运行 `rift login`。SSH 或 WSL 可用 `rift login --device-auth` |
+| 缺少 Python、Lean 或 Mathlib | 检查可用空间后运行 `rift setup`。若下载中断，保留缓存并重试 |
+| Linux 无法使用 Bubblewrap | 确认包已安装并允许创建用户命名空间。受管主机请联系管理员 |
+| 内存上限或非对称线程检查失败 | 使用默认线程并取消显式内存上限，或按[资源配置](configuration.md#cpu-and-memory-limits)委派 cgroup v2 |
+| 找不到模型或输出路径 | 用引号包住含空格路径，先创建输出目录。WSL 下使用 Linux 路径 |
 
 - **安装位置**为 `~/.local/opt/rift/bin`。Zsh 使用 `~/.zshrc`，设置了绝对路径 `ZDOTDIR` 时使用该目录下的 `.zshrc`。Bash 使用 `~/.bashrc` 和已有的登录配置，缺省为 `~/.profile`。重复安装不会反复追加同一段配置。
 - **手动管理 PATH** 时运行 `bash ./install.sh --no-modify-path`，然后在所用 Shell 中自行将安装目录加入 PATH。手动添加的配置也由用户自行移除。

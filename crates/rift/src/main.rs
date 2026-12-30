@@ -23,12 +23,8 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
-use rift_core::{
-    ModelId, dependencies,
-    miplib::{self, SolutionChecker},
-    state::TerminationReason,
-};
-use std::{fs::File, path::Path, process::ExitCode};
+use rift_core::state::TerminationReason;
+use std::{fs::File, process::ExitCode};
 use tokio_util::sync::CancellationToken;
 use tui::{Lang, Preferences};
 
@@ -62,7 +58,10 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Some(Command::Start {
+            plan,
             mps,
+            no_baseline,
+            no_verify,
             keep_input,
             yes,
             device_auth,
@@ -72,6 +71,8 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }) => {
             let args = SolveArgs {
                 mps,
+                no_baseline,
+                no_verify,
                 keep_input,
                 yes,
                 no_tui,
@@ -79,7 +80,7 @@ async fn dispatch(cli: Cli) -> Result<u8> {
                 time_limit,
                 ..Default::default()
             };
-            start(args, device_auth).await
+            start(args, device_auth, plan).await
         }
         Some(Command::Solve { args }) => solve(*args).await,
         Some(Command::Proof {
@@ -131,14 +132,23 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             agent::auth::Installation::locate().await?.logout().await?;
             Ok(0)
         }
+        Some(Command::Runs { command }) => runs::read(command),
+        Some(Command::Storage { source, display }) => runs::storage(source.as_deref(), display),
         Some(Command::Verify {
+            run,
             model,
             solution,
             yes,
             language,
         }) => {
-            bootstrap::checker(yes, Preferences::load(language)).await?;
-            verify_solution(&model, &solution)
+            runs::verify(
+                &model,
+                solution.as_deref(),
+                run.as_deref(),
+                yes,
+                Preferences::load(language),
+            )
+            .await
         }
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {
@@ -149,60 +159,11 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             print_backends().await;
             Ok(0)
         }
-        Some(Command::Doctor) => {
-            println!("RIFT Environment Check\n");
-            println!("Platform       {}", session::target());
-            println!("Dependencies   {}", dependencies::root()?.display());
-            match agent::auth::Installation::locate().await {
-                Ok(codex) => {
-                    println!("Codex          {}", codex.version);
-                    let auth = codex.authenticated().await.unwrap_or(false);
-                    println!(
-                        "Authentication {}",
-                        if auth { "authenticated" } else { "required" }
-                    );
-                }
-                Err(error) => println!("Codex          {error:#}"),
-            }
-            match miplib::version() {
-                Ok(version) => println!("Checker        {version}"),
-                Err(error) => println!("Checker        {error}"),
-            }
-            print_backends().await;
-            for (label, name) in [("GMP", "gmp"), ("Python", "python")] {
-                let installed = dependencies::installed(name).is_some();
-                println!(
-                    "{label:14} {}{}",
-                    dependencies::version(name),
-                    if installed { "" } else { " is not installed" }
-                );
-            }
-            match bootstrap::local_uv().await {
-                Ok(uv) => {
-                    println!(
-                        "uv             {} ({})",
-                        bootstrap::uv_version(&uv).await?,
-                        uv.display()
-                    );
-                    match package::Python::installed(uv) {
-                        Ok(_) => println!("Python env     ready"),
-                        Err(error) => println!("Python env     {error:#}"),
-                    }
-                }
-                Err(error) => println!("uv             {error:#}"),
-            }
-            let compiler = ["c++", "clang++", "g++"]
-                .into_iter()
-                .any(|command| backend::find_executable(command, std::iter::empty()).is_some());
-            println!(
-                "C++ compiler   {}",
-                if compiler { "available" } else { "unavailable" }
-            );
-            for (label, description) in runtime::resources::diagnose() {
-                println!("{label:14} {description}");
-            }
-            Ok(0)
-        }
+        Some(Command::Doctor {
+            strict,
+            format,
+            language,
+        }) => bootstrap::doctor(strict, format, language).await,
         Some(Command::Config {
             command: ConfigCommand::Show,
         }) => {
@@ -245,13 +206,25 @@ async fn dispatch(cli: Cli) -> Result<u8> {
     }
 }
 
-async fn start(mut args: SolveArgs, device_auth: bool) -> Result<u8> {
+async fn start(mut args: SolveArgs, device_auth: bool, plan: bool) -> Result<u8> {
     // Keep the example available from any working directory. Never use a file
     // named first.mps in the caller's directory unless explicitly requested.
     let settings = Settings::load()?;
     let lang = Lang::from_setting(args.language.as_deref().unwrap_or(&settings.ui.language));
+    let bundled = args.mps.is_none();
+    if plan {
+        if bundled {
+            args.mps = Some("first.mps".into());
+        }
+        let config = settings.resolve(args)?;
+        if !bundled {
+            check_input(&config, lang)?;
+        }
+        bootstrap::preview(&config, bundled, device_auth).await?;
+        return Ok(0);
+    }
     let example;
-    if args.mps.is_none() {
+    if bundled {
         example = tempfile::tempdir()?;
         let path = example.path().join("first.mps");
         std::fs::write(&path, include_bytes!("../../../examples/first.mps"))?;
@@ -275,9 +248,7 @@ async fn solve(args: SolveArgs) -> Result<u8> {
     launch(Settings::load()?.resolve(args)?, yes, None).await
 }
 
-async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>) -> Result<u8> {
-    let ui = Preferences::from_ui(&config.settings.ui);
-    let lang = ui.lang;
+fn check_input(config: &config::SolveConfig, lang: Lang) -> Result<()> {
     let metadata = std::fs::metadata(&config.mps).with_context(|| {
         format!(
             "{} {}",
@@ -299,21 +270,32 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
             "请检查输出路径，确保目录存在且输出文件与模型不同",
         ))?;
     }
+    Ok(())
+}
+
+async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>) -> Result<u8> {
+    let ui = Preferences::from_ui(&config.settings.ui);
+    let lang = ui.lang;
+    check_input(&config, lang)?;
     if start.is_some() {
-        eprintln!("{}", lang.pick("Live solve · remote inference may use account quota. Model data and tool output may enter the agent context.", "真实求解将使用远端推理，可能消耗账户额度。模型数据和工具输出可能进入 Agent 上下文。"));
+        bootstrap::describe(&config, lang, &mut std::io::stderr().lock())?;
         eprintln!(
             "[1/3] {}",
-            lang.pick(
-                "Checking the solver, Python and Lean",
-                "正在检查求解器、Python 和 Lean"
-            )
+            lang.pick("Checking local requirements", "正在检查本地依赖")
         );
-        bootstrap::quick_setup(yes, ui).await?;
     }
-    let python = bootstrap::prepare_solve(&mut config, yes, ui).await?;
+    let python = bootstrap::prepare_solve(&mut config, yes, ui, start.is_some()).await?;
     let backend = config.settings.solver.backend;
     let (worker, codex) = tokio::try_join!(
-        backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())),
+        async {
+            if config.settings.solver.no_baseline {
+                Ok(None)
+            } else {
+                backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name()))
+                    .await
+                    .map(Some)
+            }
+        },
         agent::auth::Installation::locate(),
     )
     .context(lang.pick(
@@ -336,11 +318,7 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
                 )
             );
             codex
-                .login(
-                    false,
-                    device_auth || std::env::var_os("SSH_CONNECTION").is_some(),
-                    lang,
-                )
+                .login(false, bootstrap::device_login(device_auth), lang)
                 .await?;
         }
         eprintln!("[3/3] {}", lang.pick("Starting the solve", "开始求解"));
@@ -416,37 +394,6 @@ async fn cancel_on_signal(cancel: CancellationToken) {
         _ = terminate.recv() => {},
     }
     cancel.cancel();
-}
-
-fn verify_solution(model: &Path, path: &Path) -> Result<u8> {
-    let metadata = model
-        .metadata()
-        .with_context(|| format!("open {}", model.display()))?;
-    ensure!(metadata.is_file(), "MPS input must be a regular file");
-    let file = File::open(model).with_context(|| format!("open {}", model.display()))?;
-    let model_id = ModelId(blake3::Hasher::new().update_reader(file)?.finalize());
-    let checker = SolutionChecker::new(model)?;
-    match checker.check(path, || false) {
-        Ok(checked) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "accepted": true,
-                    "model_id": model_id,
-                    "trust": "miplib_verified",
-                    "quality": checked.quality,
-                })
-            );
-            Ok(0)
-        }
-        Err(diagnostic) => {
-            println!(
-                "{}",
-                serde_json::json!({ "accepted": false, "diagnostic": diagnostic })
-            );
-            Ok(1)
-        }
-    }
 }
 
 async fn print_backends() {

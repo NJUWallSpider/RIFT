@@ -17,11 +17,21 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
 ```
 
+After building the test fixtures, run `uv run --no-project --python 3.12 scripts/check-results.py target/debug`. This isolates the test-only JSON Schema validator from the solver environment. It checks v3/v4 compatibility, the [batch example](examples/read-results.py), persisted bytes, exports and final JSONL objects. The controller tests also check cross-field relationships that schema validation alone cannot establish.
+
 Build a package from the checkout with `bash scripts/package.sh`. With the package's dependencies installed, use its matching Workers for the native integration test.
 
 ```sh
 RIFT_TEST_BACKENDS=highs RIFT_WORKER_DIR=/absolute/path/to/rift/bin \
   cargo test --locked -p rift --test native -- --ignored --nocapture
+```
+
+Exercise fixed and free MPS round trips in separate processes. SCIP and HiGHS can ship incompatible C++ runtimes on Linux. Select one SDK at a time, matching the installed Workers.
+
+```sh
+for sdk in highs scip; do
+  cargo test --locked -p rift-workers --lib --features scip "differential::${sdk}_mps" -- --ignored --exact
+done
 ```
 
 For the full MIPLIB parser regression, extract the official Benchmark v2 archive and use its test list. [MIPLIB downloads](https://miplib.zib.de/download.html)

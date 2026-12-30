@@ -34,7 +34,7 @@ impl Placement {
         memory_bytes: Option<u64>,
     ) -> Result<Self> {
         let total = u64::from(baseline) + u64::from(adaptive);
-        if baseline != adaptive {
+        if baseline != 0 && baseline != adaptive {
             let cores = physical_lane_cores(baseline, adaptive)?;
             let parent = cgroup_root()?;
             ensure!(
@@ -50,7 +50,7 @@ impl Placement {
             });
         }
 
-        let cores = lane_cores(baseline).ok();
+        let cores = lane_cores(baseline, adaptive).ok();
         let create = || Cgroup::create(&cgroup_root()?, id, total, memory_bytes, None);
         let cgroup = if memory_bytes.is_some() {
             Some(create().context(
@@ -112,18 +112,19 @@ impl Placement {
 
 /// Split the cores this process may use: Baseline takes the first
 /// `threads`, the agents the next `threads`. Short machines wrap around.
-fn lane_cores(threads: u32) -> Result<[CpuSet; 2]> {
+fn lane_cores(baseline: u32, adaptive: u32) -> Result<[CpuSet; 2]> {
     let allowed = rustix::thread::sched_getaffinity(None)?;
     let available: Vec<usize> = (0..CpuSet::MAX_CPU)
         .filter(|&cpu| allowed.is_set(cpu))
         .collect();
     ensure!(!available.is_empty(), "no CPUs in the affinity mask");
-    let threads = threads as usize;
     let mut lanes = [CpuSet::new(), CpuSet::new()];
-    for (lane, set) in lanes.iter_mut().enumerate() {
-        for offset in 0..threads.min(available.len()) {
-            set.set(available[(lane * threads + offset) % available.len()]);
+    let mut start = 0;
+    for (set, count) in lanes.iter_mut().zip([baseline, adaptive]) {
+        for offset in 0..(count as usize).min(available.len()) {
+            set.set(available[(start + offset) % available.len()]);
         }
+        start += count as usize;
     }
     Ok(lanes)
 }
@@ -446,38 +447,80 @@ fn ranges(set: &CpuSet) -> String {
     parts.join(",")
 }
 
-pub fn diagnose() -> Vec<(&'static str, String)> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() as u32 / 2).max(1));
-    let affinity = match lane_cores(threads) {
-        Ok([baseline, agents]) => format!(
-            "Baseline {}, Adaptive {} (default --threads {threads})",
-            ranges(&baseline),
-            ranges(&agents)
-        ),
-        Err(error) => format!("unavailable ({error:#})"),
-    };
-    let source = if std::env::var_os("RIFT_CGROUP_ROOT").is_some() {
-        "RIFT_CGROUP_ROOT"
+fn check_delegation(asymmetric: bool, memory: bool, lang: crate::tui::Lang) -> Result<String> {
+    use rustix::fs::{Access, access};
+    let root = cgroup_root()?;
+    let launcher = current()?;
+    if asymmetric {
+        ensure!(
+            launcher.starts_with(&root),
+            "the delegated cgroup must contain the solve launcher"
+        );
+        let pids = fs::read_to_string(root.join("cgroup.procs"))?;
+        let own = std::process::id().to_string();
+        ensure!(
+            pids.split_whitespace().all(|pid| pid == own),
+            "the asymmetric cgroup root contains another process"
+        );
+    }
+    let available = fs::read_to_string(root.join("cgroup.controllers"))?;
+    for (controller, needed) in [("cpu", true), ("cpuset", asymmetric), ("memory", memory)] {
+        ensure!(
+            !needed || available.split_whitespace().any(|c| c == controller),
+            "the {controller} controller is not delegated to {}",
+            root.display()
+        );
+    }
+    for path in [
+        &root,
+        &root.join("cgroup.subtree_control"),
+        &launcher.join("cgroup.procs"),
+    ] {
+        access(path, Access::WRITE_OK)
+            .with_context(|| format!("no write access to {}", path.display()))?;
+    }
+    Ok(format!(
+        "{} · {} ({})",
+        root.display(),
+        available.trim(),
+        lang.pick(
+            "read-only check, enforced at launch",
+            "只读检查，启动时执行限制"
+        )
+    ))
+}
+
+pub fn diagnose(
+    budget: crate::config::ResourceBudget,
+    lang: crate::tui::Lang,
+) -> Vec<super::resources::ResourceCheck> {
+    let baseline = budget.baseline_threads;
+    let adaptive = budget.adaptive_threads;
+    let asymmetric = baseline != 0 && baseline != adaptive;
+    let memory = budget.memory_limit_mib.is_some();
+    let affinity = if asymmetric {
+        physical_lane_cores(baseline, adaptive)
     } else {
-        "current cgroup"
+        lane_cores(baseline, adaptive)
     };
-    let cgroup = match cgroup_root() {
-        Err(error) => format!("unavailable ({error:#}); only CPU affinity applies"),
-        Ok(root) => {
-            let id = rift_core::SessionId(uuid::Uuid::new_v4());
-            match Cgroup::create(&root, id, u64::from(threads) * 2, None, None) {
-                Ok(group) => {
-                    drop(group);
-                    format!("writable, cpu.max enabled ({source} {})", root.display())
+    vec![
+        (
+            "resources.affinity",
+            asymmetric,
+            affinity.map(|[b, a]| {
+                if baseline == 0 {
+                    format!("Adaptive {}", ranges(&a))
+                } else {
+                    format!("Baseline {}, Adaptive {}", ranges(&b), ranges(&a))
                 }
-                Err(error) => format!(
-                    "not writable ({error:#}); only CPU affinity applies ({source} {})",
-                    root.display()
-                ),
-            }
-        }
-    };
-    vec![("CPU affinity", affinity), ("cgroup", cgroup)]
+            }),
+        ),
+        (
+            "resources.cgroup",
+            asymmetric || memory,
+            check_delegation(asymmetric, memory, lang),
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -510,6 +553,15 @@ mod tests {
         let [baseline, adaptive] = select_cores(2, 6, small.chain(full))?;
         assert_eq!(ranges(&baseline), "8,10");
         assert_eq!(ranges(&adaptive), "12,14,16,18,20,22");
+        Ok(())
+    }
+
+    #[test]
+    fn adaptive_only_reserves_no_baseline_cores() -> Result<()> {
+        let [disabled, agents] = lane_cores(0, 1)?;
+        let [first, _] = lane_cores(1, 1)?;
+        assert!(ranges(&disabled).is_empty());
+        assert_eq!(ranges(&agents), ranges(&first));
         Ok(())
     }
 

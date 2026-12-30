@@ -66,7 +66,7 @@ pub struct Adaptive {
     pub environment: Environment,
     pub paths: SessionPaths,
     pub config: Arc<SolveConfig>,
-    pub baseline_version: String,
+    pub baseline_version: Option<String>,
     pub sink: EventSink,
     pub snapshots: watch::Receiver<SolveSnapshot>,
     pub feedback: watch::Receiver<Option<AdaptiveFeedback>>,
@@ -507,11 +507,11 @@ impl Adaptive {
                 "objective_sense": snapshot.objective_sense,
             },
             "workspace": ".",
-            "baseline": {
+            "baseline": self.baseline_version.as_ref().map(|version| json!({
                 "backend": self.config.settings.solver.backend,
-                "version": self.baseline_version,
+                "version": version,
                 "log_path": path(&self.paths.input.join("baseline.log")),
-            },
+            })),
             "status": {
                 "snapshot_path": path(&self.paths.status()),
                 "command": ["rift", "status", "--json"],

@@ -2,7 +2,7 @@
 
 [简体中文](installation.zh-CN.md) · [Uninstall](#uninstall) · [Windows with WSL 2](windows.md) · [Windows 中文教程](windows.zh-CN.md) · [Configuration](configuration.md) · [Troubleshooting](#troubleshooting)
 
-In Bash or Zsh, run this once from an unpacked **0.6.2** archive or a [checkout with build tools](#build-from-source).
+In Bash or Zsh, run this once from an unpacked **0.7.0** archive or a [checkout with build tools](#build-from-source).
 
 ```bash
 source ./install.sh
@@ -17,14 +17,14 @@ rift --version
 rift demo
 ```
 
-Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.6.2 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.2) or build from source.
+Expect the program under `~/.local/opt/rift/bin/rift`. Get the [v0.7.0 binaries and SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.7.0) or build from source.
 
 ## Use a local archive
 
 | Host | Archive |
 | --- | --- |
-| macOS 15+ on Apple Silicon | [`rift-v0.6.2-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/rift-v0.6.2-aarch64-apple-darwin.tar.gz) |
-| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.6.2-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/rift-v0.6.2-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS 15+ on Apple Silicon | [`rift-v0.7.0-aarch64-apple-darwin.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-aarch64-apple-darwin.tar.gz) |
+| Ubuntu 24.04 on x86-64, including the WSL 2 route | [`rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/NJUWallSpider/RIFT/releases/download/v0.7.0/rift-v0.7.0-x86_64-unknown-linux-gnu.tar.gz) |
 
 Open a terminal in the folder with your archive and matching `SHA256SUMS`. This block checks the selected file before extracting it. It needs no administrator privileges.
 
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
   *) echo "No native archive for this platform" ;;
 esac
-pkg="rift-v0.6.2-$target"
+pkg="rift-v0.7.0-$target"
 grep -F "  $pkg.tar.gz" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$pkg.tar.gz" && cd "$pkg" && source ./install.sh
 ```
@@ -95,10 +95,45 @@ rift start
 ```
 
 1. Review required downloads and approve them in the terminal. RIFT prepares the native runtime, Python and Lean. A first installation can take several minutes. A retry reuses completed downloads.
-2. Sign in if prompted. On SSH, RIFT selects device login for a new sign-in. Use `rift start --device-auth` to request the same flow locally.
+2. Sign in if prompted. On SSH and WSL, RIFT selects device login for a new sign-in. Use `rift start --device-auth` to request the same flow locally.
 3. RIFT solves the bundled [first.mps](../examples/first.mps), whose optimum is **4**. On the finished dashboard, press Q to display the path to `result.json`. Use `rift start --no-tui` for a text summary.
 
 To solve your own file from the first launch, run `rift start "path/to/problem.mps.gz"`. Once ready, `rift solve` offers [all configuration options](configuration.md). Plain `rift` prints the available entry points. It performs no installation.
+
+## Local preflight
+
+```bash
+rift start "My model.mps.gz" --time-limit 300 --plan
+rift doctor
+rift doctor --strict --format json
+```
+
+`--plan` and `start` use the same effective settings and download list. The preview checks paths and local installations without downloading files, touching the login profile or creating a run. It does not parse the model or test a remote service. Remove `--plan` to continue. `--yes` approves downloads only. If the cache changes while you review a prompt, RIFT asks before fetching additional components. After an interruption, rerun the original command to reuse completed components.
+
+The default checks include the worker, MIPLIB checker, shared Python environment, Codex CLI, login, Lean compiler, exporter, RIFT library and Mathlib roots. The Baseline worker and the commands available to Adaptive are independent. `--no-baseline` omits the worker. An open tool policy still enables the HiGHS CLI. Comparison runs with `--no-verify` skip Lean setup on `start` and can stop on unproved claims. `setup` always prepares the standard verified environment.
+
+`doctor` reads the active configuration. It checks local login status without starting a login. It cannot establish quota, service availability or commercial license validity. Linux affinity and cgroup checks are read-only. RIFT enforces requested limits at launch. A missing optional solver has no effect on default readiness.
+
+The report normally exits 0. `--strict` returns 1 when a required check fails, including an invalid configuration. Invalid CLI usage returns 2. JSON version 1 contains `schema_version`, `platform`, `ready` and `checks`. Each check has a stable `id`, `required` flag, `status` (`ready`, `unavailable` or `invalid`), descriptive `detail` and a nullable `remedy`. Match IDs and statuses in scripts. Human text and paths can vary by system and language.
+
+## Recover a run
+
+Use the same `RIFT_DATA_DIR` from any terminal. Replace `76938b23` with an ID from the list. A unique prefix of at least four characters, a full UUID or a path like `./saved-run` works. The displayed prefix grows when two IDs collide.
+
+```bash
+rift runs list --limit 10
+rift runs show 76938b23
+rift runs show 76938b23 --format json > copy.json
+rift verify "My model.mps.gz" --run 76938b23
+```
+
+The list reads `manifest.json` and `result.json`, never the event history. It sorts by UTC start time. Older runs use the labeled result modification time. Directories without a result use the available start or directory modification time. A held run lock means the process is active. With no result or lock, RIFT reports an incomplete record. Corrupt or unsupported records keep their own diagnostic. Listing and viewing are offline and read-only. They display saved decisions without rerunning any agent, solver or proof.
+
+`runs list --format json` returns a version 1 object with `runs`, each including `state`, `timestamp_ms` (Unix milliseconds), `timestamp_source`, `session_id`, `model_name`, `status`, `primal_bound`, `trust` and `diagnostic`. `runs show ID --format json` emits the original result bytes for v3 or v4. Redirect to a new file, never to the source. Details include the saved configuration, token counts and proof evidence when available.
+
+`verify MODEL --run ID` matches the raw model and solution BLAKE3 digests before asking MIPLIB to check the same bytes. Recompressing a gzip file can change its identity. Use the original file, or the retained `input/model.mps[.gz]` if you chose `--keep-input`. The command checks only feasibility and objective. The separate `rift verify MODEL SOL` form also remains available. A first verification may request a GMP download. [Trust levels](result-semantics.md#trust-levels)
+
+`rift storage` reports logical file sizes under the active data directory. `rift storage --source .` in a checkout also covers `target/`, `lean/.lake/`, `dist/` and `reports/`. Both accept `--format json`. The scan skips symlinks, counts a hard-linked file once and leaves profiles and files unchanged. Run evidence and workspace logs may contain model data. Uninstalling keeps these directories.
 
 ## Set up runtime dependencies
 

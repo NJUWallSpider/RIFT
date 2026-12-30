@@ -64,6 +64,41 @@ fn running(controller: &mut Controller, id: SessionId) -> SolveSnapshot {
 }
 
 #[test]
+fn disabled_baseline_explains_why_the_solver_log_is_empty() -> anyhow::Result<()> {
+    let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps", "--no-baseline"])?;
+    let config = Settings::default().resolve(args.solve)?;
+    let temp = tempfile::tempdir()?;
+    let id = SessionId(uuid::Uuid::new_v4());
+    let paths = SessionPaths::create(temp.path(), id, false)?;
+    let mut controller = Controller::new(
+        id,
+        ControllerConfig {
+            no_baseline: true,
+            no_verify: false,
+            model_id: ModelId::of(b"fixture"),
+            objective_sense: ObjectiveSense::Minimize,
+            relative_gap_limit: Finite::ZERO,
+            time_limit_ms: 10_000,
+        },
+    )?;
+    controller.apply(controller.envelope(Event::SessionStarted, 0))?;
+    let mut app = App::new(&paths, &config, Mode::Dark);
+    for lang in [Lang::Zh, Lang::En] {
+        app.lang = lang;
+        for view in [View::Overview, View::Baseline] {
+            app.view = view;
+            let (screen, _) = screen(&app, controller.snapshot(), 100, 32);
+            assert!(
+                screen.contains("--no-baseline")
+                    && screen.contains(lang.pick("disabled", "已关闭")),
+                "{screen}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
     let args = crate::cli::Cli::try_parse_from([
         "rift",
@@ -80,6 +115,7 @@ fn every_layout_renders_in_both_themes_and_languages() -> anyhow::Result<()> {
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_baseline: false,
             no_verify: false,
             model_id: ModelId::of(b"fixture"),
             objective_sense: ObjectiveSense::Minimize,
@@ -160,6 +196,7 @@ fn blocked_goal_is_visible_without_overwriting_lane_or_proof_status() -> anyhow:
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_baseline: false,
             no_verify: false,
             model_id: ModelId::of(b"fixture"),
             objective_sense: ObjectiveSense::Minimize,
@@ -335,6 +372,7 @@ pub fn scenario(app: &mut App) -> (SolveSnapshot, Vec<Point>) {
     let mut controller = Controller::new(
         id,
         ControllerConfig {
+            no_baseline: false,
             no_verify: false,
             model_id,
             objective_sense: ObjectiveSense::Minimize,

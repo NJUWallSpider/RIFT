@@ -10,6 +10,8 @@ RIFT_CONFIG_FILE="$PWD/rift.toml" rift solve model.mps
 
 ## Run storage
 
+Use `rift runs list` to find a session, `rift runs show ID` to read the saved decision and `rift verify MODEL --run ID` to recheck a candidate. Use `rift storage` to inspect space without deleting records. [Examples and formats](installation.md#recover-a-run)
+
 Each run freezes a read-only copy of its input for the solver, agent and checkers. After they stop, RIFT removes that copy, the exact comparison data and the per-run copies of the CLI and compiled RIFT library. The original file you supplied stays in place. `input/model.meta.json` keeps the model name, BLAKE3 hash, byte count, objective metadata and dimensions. Results, solutions, logs, proof goals, proofs and solver receipts remain available.
 
 To archive the original input and full column metadata, use `rift solve model.mps --keep-input` or `rift start model.mps.gz --keep-input`. Set `keep_input = true` under `[solver]` to retain them on every run. A forced kill can leave temporary files behind. Logs, agent workspaces and proof artifacts can also contain model data.
@@ -26,6 +28,7 @@ Linux honors `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. Use `RIFT_DATA_DIR` for the 
 ```toml
 [solver]
 backend = "highs"
+no_baseline = false
 time_limit = 3600.0
 relative_gap = 0.0001
 inject_solutions = true
@@ -68,6 +71,7 @@ Each lane-specific flag overrides only its own setting. Use `--threads` alone to
 | Flag | Effect |
 | --- | --- |
 | `--backend highs` | Selects the Baseline solver. The native choices are `highs`, `scip`, `gurobi`, and `copt`. |
+| `--no-baseline` | Skip the Baseline worker and solution injection. Adaptive keeps the selected solver access policy. |
 | `--no-verify` | Allows Adaptive mathematical reports to end the run without Lean. MIPLIB candidate checks remain mandatory. Set `no_verify = true` under `[solver]` to use this mode by default. [Result semantics](result-semantics.md#completion-and-trust) |
 | `--no-inject-solutions` | Disables live solution injection for this run. Set `inject_solutions = false` under `[solver]` to disable it by default. |
 | `--time-limit 600` | Sets the solve budget in seconds, including model preparation, Adaptive work, and online checking. Installation and login take place before the clock starts. |
@@ -82,6 +86,14 @@ Each lane-specific flag overrides only its own setting. Use `--threads` alone to
 | `--output result.json` | Writes an additional JSON copy in an existing directory. [Recovery and exit codes](result-semantics.md#read-a-result). |
 
 Run `rift solve --help` for the full CLI reference. Both `.mps` and `.mps.gz` inputs are supported. `rift problem.mps` is shorthand for `rift solve problem.mps`.
+
+### Adaptive only
+
+Use `rift start examples/first.mps --no-baseline` or `rift solve model.mps --no-baseline` to omit the parallel native worker. Candidate solutions still go through the MIPLIB Checker. The default verification requirement still applies. You can also set `solver.no_baseline = true`. A checked solution and an unproved report at the same objective can coexist at timeout. Only `--no-verify` allows a consistent unproved report to end the run.
+
+`--threads` or `--adaptive-threads` sets the remaining lane's budget. An explicit `--baseline-threads` conflicts with this mode. Saved Baseline thread settings and solution injection are inactive. On Linux the remaining lane uses the normal affinity and shared quota policy, including any requested memory cap. Adaptive can still use permitted solver tools. `--agent-backends baseline-only` names the solver selected with `--backend` even when its separate worker is off.
+
+Use a [v4-aware reader](../schemas/README.md) for these runs. The manifest sets `baseline` to null, `controller.no_baseline` to true, `resources.baseline_threads` to zero and both `resources.threads` and `resources.adaptive_threads` to the active budget. Two-lane results retain v3.
 
 ### HiGHS solution injection
 
