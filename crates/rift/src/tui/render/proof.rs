@@ -93,9 +93,14 @@ pub(super) fn decision(cx: &Ctx<'_>) -> (&'static str, Color) {
         if cx.state.adaptive.dual.is_some() || cx.state.adaptive.conclusion.is_some() {
             return (cx.t("Provisional claim", "暂定结论"), cx.p.warning);
         }
-        let (label, color) = binding(cx);
-        if cx.state.binding.is_some() {
-            return (label, color);
+        if let Some(b) = &cx.state.binding {
+            let label = match b.status {
+                BindingStatus::Checking => cx.t("Checking model", "正在核对模型"),
+                BindingStatus::Passed => cx.t("Model matched", "模型绑定一致"),
+                BindingStatus::Failed => cx.t("Binding failed", "模型绑定未通过"),
+                BindingStatus::Interrupted => cx.t("Binding interrupted", "模型绑定中断"),
+            };
+            return (label, binding(cx).1);
         }
     }
     proof_status(cx)

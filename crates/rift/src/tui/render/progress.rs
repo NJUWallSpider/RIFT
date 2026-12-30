@@ -106,14 +106,14 @@ fn goal_progress(cx: &Ctx<'_>, compact: bool) -> Option<String> {
 
 fn search(cx: &Ctx<'_>, compact: bool) -> String {
     let changes = [
-        (app::PRIMAL, cx.t("Best solution changed", "最佳解变化")),
+        (app::PRIMAL, cx.t("Best solution updated", "最佳解更新")),
         (
             app::BASELINE_DUAL,
-            cx.t("Baseline bound changed", "基线界变化"),
+            cx.t("Baseline bound updated", "基线界更新"),
         ),
         (
             app::ADAPTIVE_DUAL,
-            cx.t("Agent report changed", "Agent 报告变化"),
+            cx.t("Agent report updated", "Agent 报告更新"),
         ),
     ];
     let latest = changes
@@ -121,15 +121,16 @@ fn search(cx: &Ctx<'_>, compact: bool) -> String {
         .filter_map(|(series, label)| app::last_change(cx.points, series).map(|ms| (ms, label)))
         .max_by_key(|(ms, _)| *ms);
     if let Some((ms, label)) = latest {
-        let age = format::clock(cx.elapsed.saturating_sub(ms));
+        let elapsed = cx.elapsed.saturating_sub(ms);
+        let age = if elapsed < 1_000 {
+            cx.t("just now", "刚刚").to_string()
+        } else {
+            format!("{} {}", format::clock(elapsed), cx.t("ago", "前"))
+        };
         if compact {
-            return format!("{label} · {age} {}", cx.t("ago", "前"));
+            return format!("{label} · {age}");
         }
-        return format!(
-            "{}  {label} · {} {age}",
-            format::clock(ms),
-            cx.t("unchanged", "此后无变化")
-        );
+        return format!("{}  {label} · {age}", format::clock(ms));
     }
     if let Some(b) = &cx.state.binding {
         if b.detail.is_empty() {
@@ -197,12 +198,13 @@ fn reason(cx: &Ctx<'_>, compact: bool) -> String {
         return first_line(err, 110);
     }
     if let Some(b) = &cx.state.binding {
-        return format!(
-            "{} #{} · {}",
-            cx.t("Binding", "模型绑定"),
-            b.revision,
-            b.declaration
-        );
+        let detail = if b.status == rift_core::event::BindingStatus::Failed && !b.detail.is_empty()
+        {
+            first_line(&b.detail, 120)
+        } else {
+            b.declaration.clone()
+        };
+        return format!("#{} · {}", b.revision, detail);
     }
     String::new()
 }

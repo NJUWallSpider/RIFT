@@ -201,7 +201,10 @@ fn export_demo_frames() -> Result<()> {
         let mut app = app(lang, mode);
         let mut recording = Recording::load(&app.info)?;
         let mut terminal = Terminal::new(TestBackend::new(w, h))?;
-        let positions = (0..35700).step_by(step).chain([35700]);
+        let positions = (0..35700)
+            .step_by(step)
+            .chain(CHAPTERS.iter().map(|c| c.show))
+            .collect::<std::collections::BTreeSet<_>>();
         for position in positions {
             let play = Playback {
                 position,
