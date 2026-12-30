@@ -20,6 +20,30 @@ struct Check {
     remedy: Option<String>,
 }
 
+impl Check {
+    fn description_zh(&self) -> Option<&'static str> {
+        if self.status == "ready" {
+            return None;
+        }
+        Some(match self.id.as_str() {
+            "uv" => "缺少可用的 uv",
+            "codex" => "无法使用 Codex CLI",
+            "config" => "配置无效",
+            "python" => "共享 Python 环境不可用",
+            "gmp" => "需要安装 GMP",
+            "checker" => "解检查器不可用",
+            "lean" => "Lean 工具链不可用",
+            "exporter" => "缺少可用的模型导出器",
+            "mathlib" => "Mathlib 缓存未就绪",
+            "lean.library" => "RIFT 证明库未就绪",
+            "bubblewrap" => "无法启动隔离环境",
+            "resources.affinity" => "无法分配处理器核心",
+            "resources.cgroup" => "无法确认资源控制权限",
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Default)]
 struct Report(Vec<Check>);
 
@@ -188,7 +212,7 @@ impl Report {
             check_bubblewrap().await,
             "sudo apt install bubblewrap",
         );
-        for (key, required, result) in resources::diagnose(config.budget) {
+        for (key, required, result) in resources::diagnose(config.budget, lang) {
             self.push(key,required,result,lang.pick("Use equal thread counts with no memory cap, or delegate Linux cgroup v2 controllers","使用相同线程数并移除内存上限，或在 Linux 上委派 cgroup v2 控制器"));
         }
         let compiler = ["c++", "clang++", "g++"]
@@ -252,7 +276,13 @@ impl Report {
                         writeln!(out, "\n{title}")?;
                         heading = true;
                     }
-                    write!(out, "  {:<20} {}", check.id, check.detail)?;
+                    write!(out, "  {:<20} ", check.id)?;
+                    if lang == Lang::Zh
+                        && let Some(label) = check.description_zh()
+                    {
+                        write!(out, "{label} · ")?;
+                    }
+                    write!(out, "{}", check.detail)?;
                     if let Some(repair) = &check.remedy {
                         write!(out, " → {repair}")?;
                     }

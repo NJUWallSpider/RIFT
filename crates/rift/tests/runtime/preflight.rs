@@ -48,6 +48,8 @@ fn start_plan_uses_the_real_download_set_without_writing_or_signing_in() {
     ] {
         assert!(text.contains(label), "{text}");
     }
+    #[cfg(target_os = "macos")]
+    assert!(text.contains("不强制限制 CPU 或内存"), "{text}");
     assert!(!data.exists() && !trace.exists());
     let actual = start().stdin(Stdio::null()).output().unwrap();
     assert_eq!(actual.status.code(), Some(1));
@@ -147,7 +149,13 @@ fn doctor_strict_reports_required_and_optional_failures_without_creating_a_profi
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
-        text.starts_with("尚未就绪") && text.contains("必须修复") && text.contains("按需安装"),
+        text.starts_with("尚未就绪")
+            && text.contains("必须修复")
+            && text.contains("按需安装")
+            && text.contains("无法使用 Codex CLI")
+            && text.contains("共享 Python 环境不可用")
+            && text.contains("RIFT 证明库未就绪")
+            && text.contains("rift setup"),
         "{text}"
     );
     assert!(!data.exists());

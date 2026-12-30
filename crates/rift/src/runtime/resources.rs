@@ -85,10 +85,13 @@ impl Resources {
 
 /// Local probes only. The launcher enforces the limits when the run starts.
 pub type ResourceCheck = (&'static str, bool, Result<String>);
-pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<ResourceCheck> {
+pub fn diagnose(
+    budget: crate::config::ResourceBudget,
+    lang: crate::tui::Lang,
+) -> Vec<ResourceCheck> {
     #[cfg(target_os = "linux")]
     {
-        super::linux::diagnose(budget)
+        super::linux::diagnose(budget, lang)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -98,11 +101,15 @@ pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<ResourceCheck> {
             memory,
             if memory {
                 Err(anyhow::anyhow!(
-                    "a memory limit requires Linux with delegated cgroup v2"
+                    "{}",
+                    lang.pick(
+                        "a memory limit requires Linux with delegated cgroup v2",
+                        "内存限制需要在 Linux 上委派 cgroup v2 控制器"
+                    )
                 ))
             } else {
                 Ok(
-                    "macOS passes thread counts to solvers without enforcing CPU or memory limits"
+                    lang.pick("macOS passes thread counts to solvers without enforcing CPU or memory limits","macOS 向求解器传递线程数，不强制限制 CPU 或内存")
                         .into(),
                 )
             },

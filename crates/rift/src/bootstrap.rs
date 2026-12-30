@@ -155,7 +155,7 @@ impl Downloads {
         let mut labels: Vec<_> = self
             .archives
             .iter()
-            .map(|&name| download_label(name))
+            .map(|&name| download_label(name, lang))
             .collect();
         if !self.wheels.is_empty() {
             labels.push(format!(
@@ -254,28 +254,36 @@ async fn survey() -> [(Backend, SolverStatus); 4] {
 }
 
 fn archive_label(name: &str) -> String {
-    match name {
-        "uv" => format!("uv {} (RIFT only)", dependencies::version("uv_fallback")),
-        "elan" => format!("elan {} (RIFT only)", dependencies::version("elan")),
-        "highs-cli" => format!("HiGHS {} command line", dependencies::version("highs")),
-        _ => {
-            let label = match name {
-                "gmp" => "GMP",
-                "highs" => "HiGHS",
-                "scip" => "SCIP",
-                "gurobi" => "Gurobi",
-                "copt" => "COPT",
-                "python" => "Python",
-                "codex" => "Codex CLI",
-                _ => name,
-            };
-            format!("{label} {}", dependencies::version(name))
-        }
-    }
+    let label = match name {
+        "gmp" => "GMP",
+        "highs" => "HiGHS",
+        "scip" => "SCIP",
+        "gurobi" => "Gurobi",
+        "copt" => "COPT",
+        "python" => "Python",
+        "codex" => "Codex CLI",
+        _ => name,
+    };
+    format!("{label} {}", dependencies::version(name))
 }
 
-fn download_label(name: &str) -> String {
-    let label = archive_label(name);
+fn download_label(name: &str, lang: Lang) -> String {
+    let label = match name {
+        "uv" | "elan" => {
+            let key = if name == "uv" { "uv_fallback" } else { "elan" };
+            format!(
+                "{name} {} ({})",
+                dependencies::version(key),
+                lang.pick("RIFT only", "仅供 RIFT 使用")
+            )
+        }
+        "highs-cli" => format!(
+            "HiGHS {} {}",
+            dependencies::version("highs"),
+            lang.pick("command line", "命令行")
+        ),
+        _ => archive_label(name),
+    };
     let companion = LOCK
         .targets
         .get(dependencies::platform())
@@ -452,7 +460,7 @@ async fn install(downloads: Downloads, lang: Lang) -> Result<()> {
             let mut done = planned
                 .into_iter()
                 .filter(|name| dependencies::installed(name).is_some())
-                .map(download_label)
+                .map(|name| download_label(name, lang))
                 .collect::<Vec<_>>();
             if !wheels.is_empty()
                 && let Ok(root) = dependencies::root()

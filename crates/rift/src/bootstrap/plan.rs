@@ -142,7 +142,7 @@ pub(crate) async fn setup(requested: Vec<Backend>, yes: bool, ui: Preferences) -
         } else if matches!(status, SolverStatus::Missing) && !backend.requires_local_installation()
         {
             choices.push(Choice {
-                label: download_label(backend.name()),
+                label: download_label(backend.name(), ui.lang),
                 selected: requested.contains(backend),
             });
             optional.push(*backend);
@@ -469,7 +469,7 @@ fn write_preview(
             reuse.push(format!("{} CLI", backend.name()));
         }
     }
-    for (key, required, item) in crate::runtime::resources::diagnose(config.budget) {
+    for (key, required, item) in crate::runtime::resources::diagnose(config.budget, lang) {
         if required || item.is_ok() {
             writeln!(out, "{key} · {}", item.unwrap_or_else(|e| format!("{e:#}")))?;
         }

@@ -447,7 +447,7 @@ fn ranges(set: &CpuSet) -> String {
     parts.join(",")
 }
 
-fn check_delegation(asymmetric: bool, memory: bool) -> Result<String> {
+fn check_delegation(asymmetric: bool, memory: bool, lang: crate::tui::Lang) -> Result<String> {
     use rustix::fs::{Access, access};
     let root = cgroup_root()?;
     let launcher = current()?;
@@ -480,13 +480,20 @@ fn check_delegation(asymmetric: bool, memory: bool) -> Result<String> {
             .with_context(|| format!("no write access to {}", path.display()))?;
     }
     Ok(format!(
-        "{} · {} (read-only check, enforced at launch)",
+        "{} · {} ({})",
         root.display(),
-        available.trim()
+        available.trim(),
+        lang.pick(
+            "read-only check, enforced at launch",
+            "只读检查，启动时执行限制"
+        )
     ))
 }
 
-pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<super::resources::ResourceCheck> {
+pub fn diagnose(
+    budget: crate::config::ResourceBudget,
+    lang: crate::tui::Lang,
+) -> Vec<super::resources::ResourceCheck> {
     let baseline = budget.baseline_threads;
     let adaptive = budget.adaptive_threads;
     let asymmetric = baseline != 0 && baseline != adaptive;
@@ -511,7 +518,7 @@ pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<super::resources::
         (
             "resources.cgroup",
             asymmetric || memory,
-            check_delegation(asymmetric, memory),
+            check_delegation(asymmetric, memory, lang),
         ),
     ]
 }
