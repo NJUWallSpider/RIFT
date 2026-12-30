@@ -13,7 +13,15 @@ Haozhen Bai, Qian Hu, Caihua Chen · [PDF](https://arxiv.org/pdf/2612.10892) · 
 
 RIFT pairs a conventional mixed-integer programming solver with an LLM agent. The agent designs algorithms for the current instance. RIFT decides which global claims would justify stopping and independently checks a Lean proof before relying on an agent's claim.
 
-**236 of 240 instances solved** on MIPLIB 2017 Benchmark v2. Agent proofs were decisive in **111** cases, including **8 of the 9** instances Gurobi-8 left unsolved. The one-hour budget per instance included remote inference, algorithm design, execution and proof checking. The target relative gap was **0.01%**.
+**The paper evaluated v0.5.0.** RIFT solved **236 of 240** MIPLIB 2017 Benchmark v2 instances. Agent proofs were decisive in **111** cases. Each run had one hour and a target relative gap of **0.01%**. [Benchmark details](#benchmark-results)
+
+Run `source ./install.sh` once from the extracted archive in Bash or Zsh, then choose a path.
+
+| Goal | Command | What to expect |
+| --- | --- | --- |
+| Follow a real case | `rift demo` | Offline replay. No login, solver downloads or inference quota |
+| Review downloads and settings | `rift start --plan` | Read-only local checks. Add a model path after `start`. No downloads, login or run directory |
+| Solve the example or your model | `rift start` | Confirm downloads and sign in. Remote inference may consume quota. The example objective is **4** |
 
 ## Watch a solve
 
@@ -45,10 +53,11 @@ rift start
 
 The first run prepares HiGHS, Python and Lean, checks your sign-in and solves [first.mps](examples/first.mps). Expect an objective of **4**. Review the downloads and sign in when prompted. [Setup](docs/installation.md#set-up-runtime-dependencies) reuses any stable `uv` in `>=0.11.23,<0.15.0` and offers a private copy otherwise.
 
-To solve your own model on the first launch, pass its path.
+Review a 300-second run before using your own model. Setup and login are outside the budget. Freezing and reading the model count toward it.
 
 ```bash
-rift start path/to/model.mps.gz
+rift start "My model.mps.gz" --time-limit 300 --plan
+rift start "My model.mps.gz" --time-limit 300
 ```
 
 Once set up, run `rift solve` in your model directory. Replace `model.mps` with your filename. Press **Q** after the solve finishes to see the path to `result.json`. During a live run **Q** requests cancellation.
@@ -58,7 +67,7 @@ rift solve model.mps --time-limit 300 --relative-gap 0.0001
 rift solve model.mps --format json --output result.json
 ```
 
-Prefer to review each step separately? Run `rift setup`, `rift login` and `rift solve model.mps`. Check the environment with `rift doctor`.
+Prefer to review each step separately? Run `rift setup`, `rift login` and `rift solve model.mps`. Use `rift doctor` for a local report or `rift doctor --strict --format json` in scripts. [Readiness checks](docs/installation.md#local-preflight)
 
 By default RIFT releases the input snapshot after the run. Use `rift solve model.mps --keep-input` to archive a copy with the result. [Run storage](docs/configuration.md#run-storage)
 
@@ -77,6 +86,8 @@ In the replay, the verified candidate has value 1. The agent rules out 0 with a 
 RIFT checks compiled proof terms and audits their dependencies. Native computation and managed solver results carry explicit trust assumptions. Inspect `termination.trust`, `dual_trust` and `proof.replay` in the result. [Result semantics](docs/result-semantics.md) · [Architecture](docs/architecture.md) · [Lean modeling](docs/modeling.md)
 
 ## Benchmark results
+
+**These measurements are from v0.5.0.** Agent proofs were decisive in 8 of the 9 cases Gurobi-8 left unsolved. The one-hour budget included remote inference, algorithm design, execution and proof checking. See [reproduction instructions](docs/reproducibility.md).
 
 All five configurations used the same anonymized, row- and column-permuted instances. RIFT used two local cores for HiGHS and six for Adaptive, plus remote inference. The suffixes give physical core counts.
 

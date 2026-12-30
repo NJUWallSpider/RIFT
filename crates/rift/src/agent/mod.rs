@@ -5,4 +5,4 @@ mod environment;
 pub mod observer;
 
 pub use environment::Environment;
-pub(crate) use environment::Startup;
+pub(crate) use environment::{LeanChecks, Startup};

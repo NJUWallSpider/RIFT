@@ -13,7 +13,15 @@ Haozhen Bai, Qian Hu, Caihua Chen · [PDF](https://arxiv.org/pdf/2612.10892) · 
 
 RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行工作。Agent 可以根据当前实例设计专用算法。若要用它提出的全局界、不可行性或无界性结论结束求解，RIFT 会指定证明目标，并独立核验 Agent 在 Lean 中构造的证明。
 
-在 MIPLIB 2017 Benchmark v2 的 240 个实例中，**RIFT 求解了 236 个**。其中 **111 个**由独立核验通过的 Agent 证明支持终止，覆盖 Gurobi-8 未解 9 例中的 **8 例**。每例限时一小时，相对最优性间隙目标为 **0.01%**。远端推理、算法设计与执行、证明构造及核验均计入时限。
+**论文实验（v0.5.0）** 在 MIPLIB 2017 Benchmark v2 的 240 个实例中求解了 **236 个**，其中 **111 个**由独立核验通过的 Agent 证明支持终止。每例限时一小时，目标间隙为 **0.01%**。[实验设置和对照](#实验结果)
+
+解压后在 Bash 或 Zsh 运行一次 `source ./install.sh`，再选择要做的事。
+
+| 想做什么 | 命令 | 会发生什么 |
+| --- | --- | --- |
+| 看懂一个真实案例 | `rift demo --language zh` | 本地回放，无需登录、求解依赖或推理额度 |
+| 先看下载和运行配置 | `rift start --plan --language zh` | 只读检查。可在 `start` 后加模型路径，不下载、不登录、不创建会话 |
+| 求解内置例子或自己的模型 | `rift start --language zh` | 确认下载后检查登录，使用远端推理，可能消耗额度。例子预期目标为 **4** |
 
 ## 真实案例回放
 
@@ -21,7 +29,7 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
-在解压后的 **0.6.2** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+在解压后的 **0.6.2** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中运行以下命令。
 
 ```bash
 source ./install.sh
@@ -45,10 +53,11 @@ rift start --language zh
 
 首次运行会准备 HiGHS、Python 和 Lean，检查登录状态，并求解内置的 [first.mps](examples/first.mps)。按提示确认下载和登录，示例的预期目标值为 **4**。[安装程序](docs/installation.md#set-up-runtime-dependencies)会优先复用 `>=0.11.23,<0.15.0` 范围内的稳定版 `uv`。如果本机没有兼容版本，RIFT 会提示下载专用副本。
 
-第一次启动也可以直接指定自己的模型。
+首次使用自己的模型前，可以先看 300 秒的运行计划。准备依赖和登录不占求解时间，冻结与读取模型计入预算。
 
 ```bash
-rift start path/to/model.mps.gz --language zh
+rift start "My model.mps.gz" --time-limit 300 --language zh --plan
+rift start "My model.mps.gz" --time-limit 300 --language zh
 ```
 
 环境就绪后，在自己的模型目录运行 `rift solve`，将 `model.mps` 替换为实际文件名。求解完成后按 **Q**，终端会显示 `result.json` 的保存路径。求解过程中按 **Q** 会请求取消当前运行。
@@ -58,7 +67,7 @@ rift solve model.mps --time-limit 300 --relative-gap 0.0001
 rift solve model.mps --format json --output result.json
 ```
 
-如果希望分步操作，依次运行 `rift setup`、`rift login` 和 `rift solve model.mps`。使用 `rift doctor` 检查环境。
+如果希望分步操作，依次运行 `rift setup`、`rift login` 和 `rift solve model.mps`。用 `rift doctor --language zh` 检查当前配置，脚本可用 `rift doctor --strict --format json`。[诊断与常见问题](docs/installation.zh-CN.md#本地预检)
 
 默认只在求解期间保留输入快照，原文件始终留在原处。需要把模型和结果一起归档时，运行 `rift solve model.mps --keep-input`。[运行记录与存储](docs/installation.zh-CN.md#运行记录与存储)
 
@@ -77,6 +86,8 @@ rift solve model.mps --format json --output result.json
 RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管求解器结论仍有各自的信任假设。可在结果中查看 `termination.trust`、`dual_trust` 和 `proof.replay`。[结果语义](docs/result-semantics.md) · [系统架构](docs/architecture.md) · [Lean 建模](docs/modeling.md)
 
 ## 实验结果
+
+**论文实验使用 v0.5.0**，其中 Agent 证明支持终止的实例覆盖 Gurobi-8 未解 9 例中的 8 例。远端推理、算法设计与执行、证明构造及核验均计入时限。新版 CLI 的日常回归与论文复现实验分开记录。
 
 五种配置使用相同的匿名化、随机行列置换实例。RIFT 在本地为 HiGHS 分配 2 个物理核，为 Adaptive 分配 6 个物理核，另使用远端推理。方法名中的数字表示物理核数。
 

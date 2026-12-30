@@ -178,7 +178,7 @@ struct Installation {
     exporter: PathBuf,
 }
 
-fn lean_installation() -> Result<Installation> {
+fn toolchain() -> Result<PathBuf> {
     let prefix = env::var_os("RIFT_LEAN_PREFIX")
         .map(PathBuf::from)
         .or_else(|| {
@@ -190,7 +190,6 @@ fn lean_installation() -> Result<Installation> {
             Some(home.join("toolchains/leanprover--lean4---v4.36.0"))
         })
         .context("set RIFT_LEAN_PREFIX to the Lean 4.36.0 installation")?;
-    let project = crate::config::data_dir()?.join("lean/4.36.0");
     let linker = if cfg!(target_os = "macos") {
         "ld64.lld"
     } else {
@@ -199,7 +198,10 @@ fn lean_installation() -> Result<Installation> {
     for tool in ["lean", "leanc", "clang", linker] {
         check_executable(&prefix.join("bin").join(tool))?;
     }
-    let exporter = installed_exporter(&project)?;
+    Ok(prefix)
+}
+
+fn mathlib_packages(project: &Path) -> Result<PathBuf> {
     let packages = project.join(".lake/packages").canonicalize()?;
     if let Some(path) = env::var_os("RIFT_MATHLIB_PACKAGES") {
         ensure!(
@@ -216,12 +218,18 @@ fn lean_installation() -> Result<Installation> {
                 .is_file()),
         "missing Mathlib imports, run rift setup"
     );
+    Ok(packages)
+}
+
+fn library(project: &Path) -> Result<()> {
     let built = project.join(".lake/build/lib/lean");
     for (name, text) in [
         ("lean-toolchain", TOOLCHAIN),
         ("lake-manifest.json", LAKE_MANIFEST),
         ("lakefile.toml", LAKEFILE),
         ("Export.lean", EXPORT),
+        ("mathlib-roots", MATHLIB_ROOTS),
+        ("solver.py", include_str!("../../../../../lean/solver.py")),
     ] {
         ensure!(
             fs::read_to_string(project.join(name)).is_ok_and(|s| s == text),
@@ -240,6 +248,43 @@ fn lean_installation() -> Result<Installation> {
             );
         }
     }
+    Ok(())
+}
+
+/// Check each component independently so a missing compiler never hides a
+/// missing exporter or an incompatible project when reporting diagnostics.
+pub(crate) struct LeanChecks {
+    pub toolchain: Result<PathBuf>,
+    pub exporter: Result<PathBuf>,
+    pub mathlib: Result<PathBuf>,
+    pub library: Result<()>,
+}
+
+impl LeanChecks {
+    pub fn inspect(project: &Path) -> Self {
+        Self {
+            toolchain: toolchain(),
+            exporter: installed_exporter(project),
+            mathlib: mathlib_packages(project),
+            library: library(project),
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.toolchain.is_ok()
+            && self.exporter.is_ok()
+            && self.mathlib.is_ok()
+            && self.library.is_ok()
+    }
+}
+
+fn lean_installation() -> Result<Installation> {
+    let project = crate::config::data_dir()?.join("lean/4.36.0");
+    let checks = LeanChecks::inspect(&project);
+    let prefix = checks.toolchain?;
+    let exporter = checks.exporter?;
+    let packages = checks.mathlib?;
+    checks.library?;
     Ok(Installation {
         prefix: prefix.canonicalize()?,
         project,

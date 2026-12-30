@@ -83,17 +83,29 @@ impl Resources {
     }
 }
 
-/// Doctor lines describing the limits a solve would get on this machine.
-pub fn diagnose() -> Vec<(&'static str, String)> {
+/// Local probes only. The launcher enforces the limits when the run starts.
+pub type ResourceCheck = (&'static str, bool, Result<String>);
+pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<ResourceCheck> {
     #[cfg(target_os = "linux")]
     {
-        super::linux::diagnose()
+        super::linux::diagnose(budget)
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let memory = budget.memory_limit_mib.is_some();
         vec![(
-            "CPU limits",
-            "none on macOS; RIFT only passes --threads to the solvers".into(),
+            "resources.memory",
+            memory,
+            if memory {
+                Err(anyhow::anyhow!(
+                    "a memory limit requires Linux with delegated cgroup v2"
+                ))
+            } else {
+                Ok(
+                    "macOS passes thread counts to solvers without enforcing CPU or memory limits"
+                        .into(),
+                )
+            },
         )]
     }
 }

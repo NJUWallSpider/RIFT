@@ -29,6 +29,15 @@ impl Installation {
     }
 
     pub async fn locate_in(home: PathBuf) -> Result<Self> {
+        Self::probe(home, true).await
+    }
+
+    /// Check the local CLI and profile without creating an empty account directory.
+    pub async fn inspect() -> Result<Self> {
+        Self::probe(data_dir()?.join("codex"), false).await
+    }
+
+    async fn probe(home: PathBuf, create: bool) -> Result<Self> {
         let executable = match env::var_os("RIFT_CODEX_PATH") {
             Some(path) => {
                 let path = PathBuf::from(path);
@@ -72,15 +81,23 @@ impl Installation {
             version == expected,
             "RIFT requires Codex CLI {expected}; installed version is {version}"
         );
-        DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&home)?;
-        let home = home.canonicalize()?;
-        ensure!(
-            home.metadata()?.permissions().mode() & 0o077 == 0,
-            "RIFT Codex home must be private"
-        );
+        if create {
+            DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&home)?;
+        }
+        let home = if create || home.try_exists()? {
+            let home = home.canonicalize()?;
+            let metadata = home.metadata()?;
+            ensure!(
+                metadata.is_dir() && metadata.permissions().mode() & 0o077 == 0,
+                "RIFT Codex home must be private"
+            );
+            home
+        } else {
+            home
+        };
         Ok(Self {
             executable,
             home,

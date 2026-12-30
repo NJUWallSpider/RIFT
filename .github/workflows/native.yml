@@ -102,6 +102,10 @@ jobs:
           grep -F 'downloads need approval for uv' "$RUNNER_TEMP/missing-uv.log"
           test ! -e "$RUNNER_TEMP/offline-profile"
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
+          "$release/bin/rift" start --plan --language en | grep -F "Downloads"
+          "$release/bin/rift" start --plan --no-verify --language en >"$RUNNER_TEMP/plan"
+          ! grep -E 'Lean|Mathlib|elan' "$RUNNER_TEMP/plan"
+          test ! -e "$RIFT_DATA_DIR"
           if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
             exit 1
           fi
@@ -125,6 +129,17 @@ jobs:
           "$release/bin/rift" setup --with scip --yes
           test "$(readlink "$dependencies/venv")" = "$generation"
           "$release/bin/rift" doctor
+          if "$release/bin/rift" doctor --strict --format json >"$RUNNER_TEMP/doctor.json"; then
+            echo "Unexpected sign-in on a fresh profile"
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/doctor.json" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          issues = {c["id"] for c in report["checks"] if c["required"] and c["status"] != "ready"}
+          assert not report["ready"] and "authentication" in issues, report
+          assert issues <= {"authentication", "bubblewrap"}, report
+          PY
           echo "RIFT_DATA_DIR=$RIFT_DATA_DIR" >> "$GITHUB_ENV"
           echo "RIFT_RELEASE=$release" >> "$GITHUB_ENV"
           echo "RIFT_TEST_DEPS=$dependencies" >> "$GITHUB_ENV"

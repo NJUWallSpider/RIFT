@@ -447,38 +447,73 @@ fn ranges(set: &CpuSet) -> String {
     parts.join(",")
 }
 
-pub fn diagnose() -> Vec<(&'static str, String)> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() as u32 / 2).max(1));
-    let affinity = match lane_cores(threads, threads) {
-        Ok([baseline, agents]) => format!(
-            "Baseline {}, Adaptive {} (default --threads {threads})",
-            ranges(&baseline),
-            ranges(&agents)
-        ),
-        Err(error) => format!("unavailable ({error:#})"),
-    };
-    let source = if std::env::var_os("RIFT_CGROUP_ROOT").is_some() {
-        "RIFT_CGROUP_ROOT"
+fn check_delegation(asymmetric: bool, memory: bool) -> Result<String> {
+    use rustix::fs::{Access, access};
+    let root = cgroup_root()?;
+    let launcher = current()?;
+    if asymmetric {
+        ensure!(
+            launcher.starts_with(&root),
+            "the delegated cgroup must contain the solve launcher"
+        );
+        let pids = fs::read_to_string(root.join("cgroup.procs"))?;
+        let own = std::process::id().to_string();
+        ensure!(
+            pids.split_whitespace().all(|pid| pid == own),
+            "the asymmetric cgroup root contains another process"
+        );
+    }
+    let available = fs::read_to_string(root.join("cgroup.controllers"))?;
+    for (controller, needed) in [("cpu", true), ("cpuset", asymmetric), ("memory", memory)] {
+        ensure!(
+            !needed || available.split_whitespace().any(|c| c == controller),
+            "the {controller} controller is not delegated to {}",
+            root.display()
+        );
+    }
+    for path in [
+        &root,
+        &root.join("cgroup.subtree_control"),
+        &launcher.join("cgroup.procs"),
+    ] {
+        access(path, Access::WRITE_OK)
+            .with_context(|| format!("no write access to {}", path.display()))?;
+    }
+    Ok(format!(
+        "{} · {} (read-only check, enforced at launch)",
+        root.display(),
+        available.trim()
+    ))
+}
+
+pub fn diagnose(budget: crate::config::ResourceBudget) -> Vec<super::resources::ResourceCheck> {
+    let baseline = budget.baseline_threads;
+    let adaptive = budget.adaptive_threads;
+    let asymmetric = baseline != 0 && baseline != adaptive;
+    let memory = budget.memory_limit_mib.is_some();
+    let affinity = if asymmetric {
+        physical_lane_cores(baseline, adaptive)
     } else {
-        "current cgroup"
+        lane_cores(baseline, adaptive)
     };
-    let cgroup = match cgroup_root() {
-        Err(error) => format!("unavailable ({error:#}); only CPU affinity applies"),
-        Ok(root) => {
-            let id = rift_core::SessionId(uuid::Uuid::new_v4());
-            match Cgroup::create(&root, id, u64::from(threads) * 2, None, None) {
-                Ok(group) => {
-                    drop(group);
-                    format!("writable, cpu.max enabled ({source} {})", root.display())
+    vec![
+        (
+            "resources.affinity",
+            asymmetric,
+            affinity.map(|[b, a]| {
+                if baseline == 0 {
+                    format!("Adaptive {}", ranges(&a))
+                } else {
+                    format!("Baseline {}, Adaptive {}", ranges(&b), ranges(&a))
                 }
-                Err(error) => format!(
-                    "not writable ({error:#}); only CPU affinity applies ({source} {})",
-                    root.display()
-                ),
-            }
-        }
-    };
-    vec![("CPU affinity", affinity), ("cgroup", cgroup)]
+            }),
+        ),
+        (
+            "resources.cgroup",
+            asymmetric || memory,
+            check_delegation(asymmetric, memory),
+        ),
+    ]
 }
 
 #[cfg(test)]

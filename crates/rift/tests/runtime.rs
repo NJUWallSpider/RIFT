@@ -17,6 +17,8 @@ use tempfile::TempDir;
 mod export;
 #[path = "runtime/language.rs"]
 mod language;
+#[path = "runtime/preflight.rs"]
+mod preflight;
 #[path = "runtime/solo.rs"]
 mod solo;
 

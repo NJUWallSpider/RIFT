@@ -9,7 +9,7 @@ mod theme;
 
 pub use app::History;
 pub(crate) use outcome::write_outcome;
-pub(crate) use render::gap_text;
+pub(crate) use render::{format::percent, gap_text};
 pub(crate) use text::Lang;
 
 /// Resolve display preferences once, before entering a prompt or switching threads.

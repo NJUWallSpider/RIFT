@@ -95,10 +95,26 @@ rift start
 ```
 
 1. Review required downloads and approve them in the terminal. RIFT prepares the native runtime, Python and Lean. A first installation can take several minutes. A retry reuses completed downloads.
-2. Sign in if prompted. On SSH, RIFT selects device login for a new sign-in. Use `rift start --device-auth` to request the same flow locally.
+2. Sign in if prompted. On SSH and WSL, RIFT selects device login for a new sign-in. Use `rift start --device-auth` to request the same flow locally.
 3. RIFT solves the bundled [first.mps](../examples/first.mps), whose optimum is **4**. On the finished dashboard, press Q to display the path to `result.json`. Use `rift start --no-tui` for a text summary.
 
 To solve your own file from the first launch, run `rift start "path/to/problem.mps.gz"`. Once ready, `rift solve` offers [all configuration options](configuration.md). Plain `rift` prints the available entry points. It performs no installation.
+
+## Local preflight
+
+```bash
+rift start "My model.mps.gz" --time-limit 300 --plan
+rift doctor
+rift doctor --strict --format json
+```
+
+`--plan` and `start` use the same effective settings and download list. The preview checks paths and local installations without downloading files, touching the login profile or creating a run. It does not parse the model or test a remote service. Remove `--plan` to continue. `--yes` approves downloads only. If the cache changes while you review a prompt, RIFT asks before fetching additional components. After an interruption, rerun the original command to reuse completed components.
+
+The default checks include the worker, MIPLIB checker, shared Python environment, Codex CLI, login, Lean compiler, exporter, RIFT library and Mathlib roots. The Baseline worker and the commands available to Adaptive are independent. `--no-baseline` omits the worker. An open tool policy still enables the HiGHS CLI. Comparison runs with `--no-verify` skip Lean setup on `start` and can stop on unproved claims. `setup` always prepares the standard verified environment.
+
+`doctor` reads the active configuration. It checks local login status without starting a login. It cannot establish quota, service availability or commercial license validity. Linux affinity and cgroup checks are read-only. RIFT enforces requested limits at launch. A missing optional solver has no effect on default readiness.
+
+The report normally exits 0. `--strict` returns 1 when a required check fails, including an invalid configuration. Invalid CLI usage returns 2. JSON version 1 contains `schema_version`, `platform`, `ready` and `checks`. Each check has a stable `id`, `required` flag, `status` (`ready`, `unavailable` or `invalid`), descriptive `detail` and a nullable `remedy`. Match IDs and statuses in scripts. Human text and paths can vary by system and language.
 
 ## Set up runtime dependencies
 

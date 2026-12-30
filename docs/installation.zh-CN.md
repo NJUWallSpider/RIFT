@@ -84,6 +84,22 @@ rift solve "/path/to/My model.mps.gz" --format json --output result.json
 
 首次运行也可用 `rift start model.mps` 直接求解自己的模型。要分步操作，可依次运行 `rift setup`、`rift login` 和 `rift doctor`，再用 `rift solve`。
 
+## 本地预检
+
+```bash
+rift start "My model.mps.gz" --time-limit 300 --plan --language zh
+rift doctor --language zh
+rift doctor --strict --format json
+```
+
+`--plan` 与实际启动共用配置和下载清单。它只检查路径和本地组件，不解析模型、不下载、不登录、不创建运行目录。去掉 `--plan` 后再按提示确认下载。`--yes` 仅批准下载。等待确认期间若缓存变化，新增下载会再次请求确认。中断后重跑原命令可以复用已完成的组件。
+
+预检区分求解 Worker 和 Adaptive 工具。`--no-baseline` 关闭基线，默认工具策略仍允许 Adaptive 调用 HiGHS 命令行。`start --no-verify` 跳过 Lean 准备，允许未证明的全局主张参与终止，仅适合对照实验。`setup` 始终准备默认的核验环境。
+
+`doctor` 按配置检查 Worker、MIPLIB 检查器、Python、Codex、本地登录、Lean 工具链、导出器、RIFT 库与 Mathlib 入口。Linux 上只读检查 CPU 和 cgroup 条件，实际启动时才强制执行资源限制。本地就绪无法保证远端服务、账户额度或商业许可证可用。缺少可选的商业求解器不影响默认配置。
+
+普通检查正常输出报告时返回 0。`--strict` 在配置无效或必需检查失败时返回 1，参数错误返回 2。JSON 第 1 版包含 `schema_version`、`platform`、`ready` 与 `checks`。脚本应读取检查项的 `id`、`required` 和 `status`（`ready`、`unavailable`、`invalid`）。`detail` 是诊断，`remedy` 给出修复建议或为空。
+
 ## 运行记录与存储
 
 RIFT 在求解期间为求解器、Agent 和核验器保留同一份只读输入快照。核验结束后，默认清理快照、绑定比较时生成的线性数据，以及本次运行临时复制的程序和 Lean 库编译文件。原始文件不变。`input/model.meta.json` 记录模型名、BLAKE3 摘要、文件大小、目标信息和矩阵规模。复核候选解时，请使用原始 MPS 文件。
@@ -114,6 +130,15 @@ rift uninstall
 卸载只移除本安装器管理的程序和写入的 PATH 配置，保留登录状态、配置、依赖缓存、求解记录和用户文件。重新打开终端后用 `type -a rift` 检查。如果还有其他版本，终端可能会重新找到它们。旧版手动安装的文件或软链接需按原安装方式管理。
 
 ## 常见问题
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 提示下载需要确认 | 在终端核对 `start --plan` 后运行 `start`，批处理可加 `--yes`。这不会替你登录 |
+| `AUTH_REQUIRED` | 使用同一 `RIFT_DATA_DIR` 运行 `rift login`。SSH 或 WSL 可用 `rift login --device-auth` |
+| 缺少 Python、Lean 或 Mathlib | 检查可用空间后运行 `rift setup`。若下载中断，保留缓存并重试 |
+| Linux 无法使用 Bubblewrap | 确认包已安装并允许创建用户命名空间。受管主机请联系管理员 |
+| 内存上限或非对称线程检查失败 | 使用默认线程并取消显式内存上限，或按[资源配置](configuration.md#cpu-and-memory-limits)委派 cgroup v2 |
+| 找不到模型或输出路径 | 用引号包住含空格路径，先创建输出目录。WSL 下使用 Linux 路径 |
 
 - **安装位置**为 `~/.local/opt/rift/bin`。Zsh 使用 `~/.zshrc`，设置了绝对路径 `ZDOTDIR` 时使用该目录下的 `.zshrc`。Bash 使用 `~/.bashrc` 和已有的登录配置，缺省为 `~/.profile`。重复安装不会反复追加同一段配置。
 - **手动管理 PATH** 时运行 `bash ./install.sh --no-modify-path`，然后在所用 Shell 中自行将安装目录加入 PATH。手动添加的配置也由用户自行移除。

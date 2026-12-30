@@ -52,6 +52,28 @@ mod tests {
     }
 
     #[test]
+    fn additions_after_a_prompt_require_a_new_approval() {
+        let approved = Downloads {
+            archives: vec!["highs", "python"],
+            ..Default::default()
+        };
+        let revised = Downloads {
+            archives: vec!["highs", "gmp"],
+            lean: true,
+            ..Default::default()
+        };
+        let other = revised.additional_to(&approved);
+        assert_eq!(other.archives, ["gmp"]);
+        assert!(other.lean);
+        assert!(
+            revised
+                .additional_to(&revised)
+                .labels(crate::tui::Lang::En)
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn highs_uses_only_prebuilt_dependencies() {
         for target in LOCK.targets.values() {
             assert!(!target.archives.contains_key("highs-source"));
@@ -92,6 +114,25 @@ impl Downloads {
     fn add(&mut self, name: &'static str) {
         if !self.archives.contains(&name) && dependencies::installed(name).is_none() {
             self.archives.push(name);
+        }
+    }
+
+    fn additional_to(&self, approved: &Self) -> Self {
+        Self {
+            archives: self
+                .archives
+                .iter()
+                .copied()
+                .filter(|name| !approved.archives.contains(name))
+                .collect(),
+            wheels: self
+                .wheels
+                .iter()
+                .copied()
+                .filter(|(name, _)| !approved.wheels.iter().any(|(other, _)| name == other))
+                .collect(),
+            lean: self.lean && !approved.lean,
+            ..Self::default()
         }
     }
 
@@ -247,17 +288,10 @@ fn download_label(name: &str) -> String {
     }
 }
 
-pub async fn setup(requested: Vec<Backend>, yes: bool, ui: Preferences) -> Result<()> {
-    provision(requested, yes, false, ui).await
-}
-
-/// Give the quick start the standard environment without suggesting optional solvers.
-pub async fn quick_setup(yes: bool, ui: Preferences) -> Result<()> {
-    if using_fixtures() {
-        return Ok(());
-    }
-    provision(Vec::new(), yes, true, ui).await
-}
+mod diagnostics;
+mod plan;
+pub(crate) use diagnostics::doctor;
+pub(crate) use plan::{describe, device_login, prepare_solve, preview, setup};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn bubblewrap() -> PathBuf {
@@ -274,175 +308,6 @@ fn needs_elan() -> Result<bool> {
 
 pub fn private_elan() -> Result<PathBuf> {
     Ok(dependencies::data_dir()?.join("tools/elan"))
-}
-
-async fn provision(requested: Vec<Backend>, yes: bool, quick: bool, ui: Preferences) -> Result<()> {
-    let solvers = survey().await;
-    let mut downloads = Downloads {
-        lean: crate::agent::Environment::check_lean().is_err(),
-        ..Default::default()
-    };
-    let uv = match local_uv().await {
-        Ok(path) => path,
-        Err(error) => {
-            ensure!(dependencies::installed("uv").is_none(), "{error:#}");
-            downloads.add("uv");
-            dependencies::root()?.join("uv/uv")
-        }
-    };
-    if !quick || crate::package::Python::installed(uv.clone()).is_err() {
-        downloads.setup_uv = Some(uv);
-    }
-    if downloads.lean && needs_elan()? {
-        downloads.install_elan = true;
-        downloads.add("elan");
-    }
-    downloads.add("gmp");
-    downloads.python()?;
-    downloads.codex();
-
-    let mut choices = Vec::new();
-    let mut optional = Vec::new();
-    for (backend, status) in &solvers {
-        if *backend == Backend::Highs {
-            status.provision(*backend, &mut downloads)?;
-            if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
-                downloads.add("highs-cli");
-            }
-        } else if !quick
-            && matches!(status, SolverStatus::Missing)
-            && !backend.requires_local_installation()
-        {
-            choices.push(Choice {
-                label: download_label(backend.name()),
-                selected: requested.contains(backend),
-            });
-            optional.push(*backend);
-        } else if requested.contains(backend) {
-            status.provision(*backend, &mut downloads)?;
-        }
-    }
-    let rows = solvers
-        .iter()
-        .map(|(backend, status)| status.row(*backend, ui.lang))
-        .collect();
-    let selected = approve(&downloads, rows, choices, yes, ui).await?;
-    for (backend, install) in optional.into_iter().zip(selected) {
-        if install {
-            downloads.add(backend.name());
-        }
-    }
-    let build_lean = downloads.lean || !quick;
-    if downloads.lean {
-        for tool in ["git", "curl", "tar"] {
-            ensure!(
-                find_executable(tool, std::iter::empty()).is_some(),
-                "{} {tool} · {}",
-                ui.lang.pick("Install", "请安装"),
-                ui.lang
-                    .pick("then rerun rift setup", "然后重新运行 rift setup")
-            );
-        }
-        #[cfg(target_os = "linux")]
-        ensure!(
-            bubblewrap().is_absolute() && bubblewrap().is_file(),
-            "{}",
-            ui.lang.pick(
-                "Install bubblewrap with sudo apt install bubblewrap, then rerun rift setup",
-                "请先运行 sudo apt install bubblewrap 安装 Bubblewrap，然后重新运行 rift setup"
-            )
-        );
-    }
-    install(downloads, ui.lang).await?;
-    if !quick {
-        eprintln!(
-            "{}",
-            ui.lang.pick("Checking the Codex CLI", "正在检查 Codex CLI")
-        );
-        Installation::locate().await?;
-    }
-    if build_lean {
-        eprintln!(
-            "{}",
-            ui.lang.pick(
-                "Preparing Lean and Mathlib. The first setup may take several minutes.",
-                "正在准备 Lean 和 Mathlib，首次配置可能需要几分钟。"
-            )
-        );
-        crate::agent::Environment::setup_lean().await?;
-    }
-    if !quick {
-        let dir = dependencies::root()?;
-        let dir = dir.display();
-        let exe = crate::tui::command_name();
-        match ui.lang {
-            Lang::En => println!(
-                "RIFT is ready in {dir}. Run {exe} start to sign in if needed and solve the example."
-            ),
-            Lang::Zh => {
-                println!("RIFT 已就绪，依赖目录为 {dir}。运行 {exe} start 登录并求解示例。")
-            }
-        }
-    }
-    Ok(())
-}
-
-pub async fn prepare_solve(
-    config: &mut SolveConfig,
-    yes: bool,
-    ui: Preferences,
-) -> Result<crate::package::Python> {
-    let help = ui.lang.pick(
-        "Check Python and uv with rift setup",
-        "请运行 rift setup 准备 Python 和 uv 环境",
-    );
-    let python =
-        crate::package::Python::installed(local_uv().await.context(help)?).context(help)?;
-    if using_fixtures() {
-        return Ok(python);
-    }
-    if !config.settings.solver.no_verify {
-        crate::agent::Environment::check_lean().context(ui.lang.pick(
-            "Run rift setup to prepare Lean",
-            "请运行 rift setup 准备 Lean 环境",
-        ))?;
-    }
-    let backend = config.settings.solver.backend;
-    let policy = &config.settings.adaptive.backends;
-    let solvers = survey().await;
-    let mut downloads = Downloads::default();
-    downloads.add("gmp");
-    downloads.codex();
-    for (item, status) in &solvers {
-        if !config.settings.solver.no_baseline && *item == backend {
-            status.provision(*item, &mut downloads)?;
-        }
-        if !policy.allows(item.name(), backend) {
-            continue;
-        }
-        if *item == Backend::Highs {
-            if !matches!(status, SolverStatus::Local(local) if local.executable.is_some()) {
-                downloads.add("highs-cli");
-            }
-        } else if matches!(policy, BackendPolicy::Allowlist(_)) {
-            status.provision(*item, &mut downloads)?;
-            if !item.requires_local_installation()
-                && matches!(status, SolverStatus::Local(local) if local.executable.is_none())
-            {
-                downloads.add(item.name());
-            }
-        }
-    }
-    approve(&downloads, Vec::new(), Vec::new(), yes, ui).await?;
-    install(downloads, ui.lang).await?;
-    config.local_solvers = solvers
-        .into_iter()
-        .filter_map(|(backend, status)| match status {
-            SolverStatus::Local(local) => Some((backend.name(), local)),
-            _ => None,
-        })
-        .collect();
-    Ok(python)
 }
 
 async fn approve(
@@ -531,18 +396,22 @@ pub async fn uv_version(path: &Path) -> Result<String> {
 }
 
 /// Prefer a compatible existing tool. Never replace a user's system installation.
-pub async fn local_uv() -> Result<PathBuf> {
+async fn inspect_uv() -> Result<(PathBuf, String)> {
     let system = find_executable("uv", std::iter::empty());
     let fallback = dependencies::executable("uv");
     for path in system.into_iter().chain(fallback) {
-        if uv_version(&path).await.is_ok() {
-            return Ok(path);
+        if let Ok(version) = uv_version(&path).await {
+            return Ok((path, version));
         }
     }
     anyhow::bail!(
         "No compatible uv ({}). Run rift setup to install a private copy",
         dependencies::version("uv")
     )
+}
+
+pub async fn local_uv() -> Result<PathBuf> {
+    Ok(inspect_uv().await?.0)
 }
 
 pub async fn checker(yes: bool, ui: Preferences) -> Result<()> {
@@ -575,7 +444,43 @@ async fn install(downloads: Downloads, lang: Lang) -> Result<()> {
     {
         return Ok(());
     }
-    tokio::task::spawn_blocking(move || install_locked(downloads, lang)).await?
+    let planned = downloads.archives.clone();
+    let wheels = downloads.wheels.clone();
+    tokio::task::spawn_blocking(move || install_locked(downloads, lang))
+        .await?
+        .with_context(|| {
+            let mut done = planned
+                .into_iter()
+                .filter(|name| dependencies::installed(name).is_some())
+                .map(download_label)
+                .collect::<Vec<_>>();
+            if !wheels.is_empty()
+                && let Ok(root) = dependencies::root()
+            {
+                let count = wheels
+                    .iter()
+                    .filter(|(_, wheel)| {
+                        root.join("wheelhouse")
+                            .join(wheel_filename(wheel))
+                            .is_file()
+                    })
+                    .count();
+                done.push(format!("Python {count}/{}", wheels.len()));
+            }
+            let list = if done.is_empty() {
+                lang.pick("none", "无").into()
+            } else {
+                done.join(", ")
+            };
+            format!(
+                "{} · {list}. {}",
+                lang.pick("Cached", "已缓存"),
+                lang.pick(
+                    "Rerun the same command to resume. Failure details follow",
+                    "重新运行原命令可继续。失败详情如下"
+                )
+            )
+        })
 }
 
 fn install_locked(downloads: Downloads, lang: Lang) -> Result<()> {

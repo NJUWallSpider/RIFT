@@ -38,6 +38,9 @@ pub enum Command {
         after_help = "Live solves use remote inference and may consume account quota. For a free offline walkthrough, run rift demo."
     )]
     Start {
+        /// Preview the local setup, costs, and data flow. No download, sign-in or solve.
+        #[arg(long)]
+        plan: bool,
         /// Your .mps or .mps.gz file. Defaults to the built-in first.mps example.
         mps: Option<PathBuf>,
         /// Archive the read-only input snapshot after the run.
@@ -152,7 +155,16 @@ pub enum Command {
     /// Inspect solver worker availability.
     Backends,
     /// Check the local execution environment.
-    Doctor,
+    Doctor {
+        /// Exit with code 1 when a required local check fails.
+        #[arg(long)]
+        strict: bool,
+        /// Print a human-readable summary or a machine-readable inventory.
+        #[arg(long, value_enum, default_value = "text")]
+        format: ReadFormat,
+        #[arg(long, value_parser = ["en", "zh", "auto"])]
+        language: Option<String>,
+    },
     /// Inspect the effective RIFT configuration.
     Config {
         #[command(subcommand)]
@@ -163,6 +175,12 @@ pub enum Command {
         #[command(subcommand)]
         probe: SandboxProbe,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ReadFormat {
+    Text,
+    Json,
 }
 
 #[derive(Subcommand)]
