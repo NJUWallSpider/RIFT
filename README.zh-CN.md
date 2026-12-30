@@ -23,6 +23,8 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 | 先看下载和运行配置 | `rift start --plan --language zh` | 只读检查。可在 `start` 后加模型路径，不下载、不登录、不创建会话 |
 | 求解内置例子或自己的模型 | `rift start --language zh` | 确认下载后检查登录，使用远端推理，可能消耗额度。例子预期目标为 **4** |
 
+首次按默认设置求解时，Lean 项目约占 2–2.3 GB，工具链另占约 3.3 GB。还需为 Python、求解器和下载临时文件预留空间。用 `rift storage` 查看已有数据的占用情况。
+
 ## 真实案例回放
 
 在 `markshare2` 上，Agent 找到了目标值为 **1** 的解。还有可能做到 **0** 吗？回放展示了为什么在证明通过之前，主屏上的下界一直是 0。
@@ -62,7 +64,7 @@ rift start "My model.mps.gz" --time-limit 300 --language zh --plan
 rift start "My model.mps.gz" --time-limit 300 --language zh
 ```
 
-环境就绪后，在自己的模型目录运行 `rift solve`，将 `model.mps` 替换为实际文件名。求解完成后按 **Q**，终端会显示 `result.json` 的保存路径。求解过程中按 **Q** 会请求取消当前运行。
+环境就绪后，在自己的模型目录运行 `rift solve`，将 `model.mps` 替换为实际文件名。结束后若仪表盘仍打开，按 **Q** 退出。终端会保留结果摘要、文件路径和可复制的 `rift runs show ID` 命令。求解中按 **Q** 打开确认框，**Enter** 停止，**Esc** 继续。**Ctrl+C** 立即请求停止。已检查的解会保留。
 
 ```bash
 rift solve model.mps --time-limit 300 --relative-gap 0.0001

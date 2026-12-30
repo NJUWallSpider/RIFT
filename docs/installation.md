@@ -164,7 +164,9 @@ Running `rift verify` on a fresh profile may prompt for GMP. Run `rift setup` fi
 
 Use precise imports such as `import Mathlib.Tactic.Linarith`. The Adaptive `lean` command and model binding ask the host to build missing Mathlib modules from pinned local sources, offline, within the solve budget. Builds share a lock and persist across runs. Importing `Mathlib` or `Mathlib.Tactic` can add thousands of modules.
 
-After publishing the result, RIFT can fetch prebuilt artifacts for interrupted or failed imports. Set `RIFT_MATHLIB_POSTFETCH=0` to disable that download. Check `tools/imports.log` in the run directory for build diagnostics.
+During the solve, the dashboard distinguishes waiting for the shared build lock from compiling a module. Both count against the time budget. See `tools/imports.log` in the run directory for build diagnostics.
+
+After saving a result, RIFT delivers the text or JSON summary or attempts the final JSONL event before fetching missing prebuilt artifacts. When modules are pending, stderr announces the refresh. Its subprocess has a 120-second timeout. A script that reads until EOF or waits for process exit may still wait for maintenance. Set `RIFT_MATHLIB_POSTFETCH=0` before the run to skip the download. Cancelled runs skip refresh. Interrupting maintenance leaves the saved decision and solve exit code intact.
 
 Run `rift setup` again after updating the Lean sources or exporter. A solve checks that the installation is complete and matches the executable before starting either lane. A missing or incompatible component stops startup. During a run, native compilation or loading errors fail the affected binding or solver request and appear in the diagnostics.
 

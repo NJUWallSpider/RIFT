@@ -195,6 +195,8 @@ jobs:
           export RIFT_LEAN_PREFIX="$(cd "$RIFT_RELEASE/lean" && lean --print-prefix)"
           export RIFT_MATHLIB_PACKAGES="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages"
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
+          # Native integration may have rebuilt the CLI without its isolated test fixtures.
+          cargo build --locked -p rift --features test-fixtures --bins
           python3 -B scripts/test-publication.py target/debug
           cargo test --locked -p rift --bin rift staged_library -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then

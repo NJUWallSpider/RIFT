@@ -23,6 +23,8 @@ Run `source ./install.sh` once from the extracted archive in Bash or Zsh, then c
 | Review downloads and settings | `rift start --plan` | Read-only local checks. Add a model path after `start`. No downloads, login or run directory |
 | Solve the example or your model | `rift start` | Confirm downloads and sign in. Remote inference may consume quota. The example objective is **4** |
 
+For a first verified solve, allow about 2–2.3 GB for the Lean project and 3.3 GB for its toolchain, plus Python, solvers and temporary downloads. Run `rift storage` to inspect existing local data.
+
 ## Watch a solve
 
 On `markshare2`, the agent finds a solution worth **1**. Could the optimum be **0**? Watch the lower bound stay at 0 while the agent builds a proof.
@@ -62,7 +64,7 @@ rift start "My model.mps.gz" --time-limit 300 --plan
 rift start "My model.mps.gz" --time-limit 300
 ```
 
-Once set up, run `rift solve` in your model directory. Replace `model.mps` with your filename. Press **Q** after the solve finishes to see the path to `result.json`. During a live run **Q** requests cancellation.
+Once set up, run `rift solve` in your model directory. Replace `model.mps` with your filename. A saved run leaves a summary, file paths and a copyable `rift runs show ID` command in the terminal. Press **Q** to leave a finished screen. During a solve, **Q** asks for confirmation. Press **Enter** to stop or **Esc** to continue. **Ctrl+C** requests an immediate stop. Checked solutions are kept.
 
 ```bash
 rift solve model.mps --time-limit 300 --relative-gap 0.0001

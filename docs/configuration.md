@@ -162,7 +162,11 @@ rift solve model.mps --threads 2
 
 `rift demo` plays a recorded case on the same dashboard as `rift start` and `rift solve`. The main bounds and gap show what can currently justify termination. In the default mode the pending Adaptive report and the Controller's proof goal appear separately. During the replay, pause at 93.040 s to compare the reported lower bound of 1 with the current lower bound of 0. The latter changes to 0.9999 when the proof passes. [Interpret a result](result-semantics.md#completion-and-trust)
 
-The history shows step changes at observed event times. Long runs use a logarithmic time scale. Wide bound ranges use a symmetric logarithmic scale that preserves sign and zero. The resource panel shows elapsed time, CPU thread budgets and token usage. Node counts follow available solver readings. The compact layout keeps bounds visible as space permits. Increase the terminal size for the full graph and source details.
+The first column shows the best checked solution. For minimization read the lower bound, and for maximization read the upper bound. With `--no-verify`, a bound based on an unproved report is marked **REPORTED**. The next two lines under the lanes explain the wait. A goal such as G45 has its own clock. Waiting starts when the goal is ready. The clock switches to replay time on submission. A resume request can leave Adaptive blocked until a new turn actually starts. Baseline can keep running.
+
+Press **5** for the current decision, exact threshold, binding, diagnostics, native computation axioms and any managed solver premises. Scroll to see full values and paths. The display reads at most 128 KiB per log per refresh. If a backlog or oversized record is skipped, the footer directs you to the full file on page 5. The original files stay intact. At 40×12 the dashboard prioritizes checks and actions. At 80×24 it also shows the budget and progress. Observer is optional for all these indicators.
+
+The history shows step changes at observed event times. Long runs use a logarithmic time scale. Wide bound ranges use a symmetric logarithmic scale that preserves sign and zero. The resource panel shows elapsed time, CPU thread budgets and reported tokens. A dash or “unknown” means there is no usable measurement. A zero counter in a saved file cannot establish the cost of a run. Node counts follow available solver readings. The compact layout keeps bounds visible as space permits. Increase the terminal size for the full graph and source details.
 
 | Key | Action |
 | --- | --- |
@@ -173,11 +177,13 @@ The history shows step changes at observed event times. Long runs use a logarith
 | ↑ / ↓, `k` / `j`, Page Up / Page Down | Scroll the active view |
 | Home / End, `f` | Jump to the start or latest entry, toggle following new entries |
 | `t`, `?` | Switch between dark and light themes, open or close help |
-| `q` or Ctrl+C | Leave a replay or completed solve. **Cancels a running live solve.** |
+| `q` | Exit a replay or saved solve. During a live solve, open the stop confirmation |
+| Enter / Esc in the confirmation | Stop and keep checked solutions / continue solving |
+| Ctrl+C | Request immediate cancellation, or exit a replay or saved solve |
 
 **Replay controls.** Space pauses or resumes playback and restarts at the end. ← and → jump between chapters and pause at the selected one. Use `+` and `-` for speeds from 0.25× through 4×, and `r` to restart. `rift demo --no-tui` prints the timestamps and outcome once.
 
-**Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. Other final states remain visible until you quit. `--no-tui` prints the result and session path. Use `rift solve` with `--format json` or `--format jsonl` for scripts.
+**Live runs.** In an interactive terminal, text output uses the dashboard when enabled. The dashboard and proof view remain available with `--no-observer`. After a verified Adaptive proof ends the solve the display closes automatically. The solve continues during confirmation. A natural decision dismisses the prompt. While saving, RIFT ignores repeated stop requests. Confirmed cancellation and SIGTERM leave a text summary after saving. Other finished screens stay open until you quit. `--no-tui` prints the summary and a command to reopen the run. Use `rift solve` with `--format json` or `--format jsonl` for scripts.
 
 Set `--language en` or `--language zh` for prompts, the dashboard, Observer reports and the final text summary. An explicit flag takes precedence over `ui.language` in the configuration file. The `auto` setting checks `LC_ALL`, `LC_MESSAGES` and `LANG` in order. The setup, login, verification and demo commands also accept a language flag. JSON field names, enumerated values and diagnostic codes are stable across languages. Adaptive always receives English instructions, including the [Lean proof guide](../lean/agent/README.md) when verification is enabled. `demo` and `solve` accept `--theme dark`, `--theme light` and `--theme auto`. Automatic detection falls back to dark.
 
