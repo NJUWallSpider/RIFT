@@ -7,7 +7,7 @@
 - The dashboard, Observer and terminal summary distinguish an unverified Agent report from the bound and gap that can support a decision. The controller and the v3 JSON fields retain their previous semantics.
 - RIFT checks `--output` before starting a solve. When the optional copy fails later, a saved primary result still reaches text, JSON and JSONL readers. Use the recovery path on stderr. Export failures return 1 unless cancellation (130) or a solver error or conflict (2) takes precedence.
 - Use `--language zh` or `--language en` for preparation, download review, sign-in and the final summary. Copy the solution and result paths directly from the terminal. The Lean guide and Adaptive instructions stay in English.
-- On Linux, shared Codex installations reached through a symlink now resolve to the executable used by the sandbox.
+- On Linux, shared Codex installations reached through a symlink now resolve to the executable used by the sandbox. An explicit library path to the managed HiGHS SDK keeps the standalone CLI available to Adaptive on macOS.
 
 Existing v3 runs and settings need no migration. To roll back, install the [v0.6.1 archive](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) for your platform. It lacks the export recovery described above.
 

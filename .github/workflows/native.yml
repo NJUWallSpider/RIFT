@@ -152,6 +152,10 @@ jobs:
           cargo build --locked -p rift --bin rift
           cargo test --locked -p rift --bin rift real_codex_enforces_filesystem_network_and_report_socket -- --ignored --nocapture
           cargo test --locked -p rift --bin rift real_codex_reuses_the_shared_python_environment -- --ignored --nocapture
+          # An override pointing back to the managed library must keep using
+          # the standalone HiGHS command in the Adaptive sandbox.
+          RIFT_HIGHS_LIBRARY="$RIFT_TEST_DEPS/highs/lib/libhighs.dylib" RIFT_WORKER_DIR="$RIFT_RELEASE/bin" \
+            cargo test --locked -p rift --bin rift real_codex_reuses_the_shared_python_environment -- --ignored --nocapture
       - name: Probe Linux sandbox and report relay
         if: runner.os == 'Linux'
         run: |
