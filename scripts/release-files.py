@@ -105,7 +105,15 @@ def main():
         if cli.check:
             dest = cli.check / name
             require(dest.is_file() and not dest.is_symlink(), f"Missing from package: {name}")
-            require(dest.read_bytes() == source.read_bytes(), f"Content mismatch: {name}")
+            original, packaged = source.read_bytes(), dest.read_bytes()
+            if name == Path("THIRD_PARTY_NOTICES"):
+                # third-party-notices.py appends the target's linked Rust dependencies.
+                require(packaged.startswith(original), "Missing RIFT third-party notices")
+                appended = packaged[len(original):]
+                for crate in (b"clap", b"tokio"):
+                    require(b"\n## " + crate + b" " in appended, f"Missing notice for {crate.decode()}")
+            else:
+                require(packaged == original, f"Content mismatch: {name}")
             require(dest.stat().st_mode & 0o777 == mode, f"Mode mismatch: {name}")
     if cli.check:
         for name in ["bin/rift", "bin/rift-solchecker", "bin/rift-worker-highs",
