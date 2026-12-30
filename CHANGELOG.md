@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.7.0]
+
+- Preview effective settings and downloads with `rift start --plan`. Check local readiness in English or Chinese with `rift doctor`. For scripts, `rift doctor --strict --format json` returns 1 when required components are unavailable. The check does not establish remote quota.
+- `rift start --no-baseline` and `rift solve MODEL --no-baseline` run Adaptive without starting a Baseline worker or injecting solutions. Candidate checks and default Lean verification still apply. The backend policy independently controls Adaptive's tools. Use `--no-verify` only for unproved comparisons.
+- Find results offline with `rift runs list` and `rift runs show ID`. Recheck a candidate with `rift verify MODEL --run ID`, using the exact original model bytes. This checks feasibility and objective only. Inspect local files with `rift storage`. All these readers leave saved evidence unchanged.
+- The packaged [batch example](https://github.com/NJUWallSpider/RIFT/blob/v0.7.0/examples/read-results.py) distinguishes timeouts with and without a checked solution and excludes unproved gaps from target counts.
+
+**Compatibility.** Two-lane results remain v3. Adaptive-only results and manifests use v4, with a disabled Baseline and no native exit. The worker and report protocols remain v3. [Schema and migration notes](https://github.com/NJUWallSpider/RIFT/blob/v0.7.0/schemas/README.md). Existing runs need no conversion. To roll back, remove `solver.no_baseline` from your config, keep v4 records for a compatible reader, and reinstall [v0.6.2](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.2).
+
+[Install or upgrade RIFT](https://github.com/NJUWallSpider/RIFT/blob/v0.7.0/docs/installation.md) · [Windows via WSL 2](https://github.com/NJUWallSpider/RIFT/blob/v0.7.0/docs/windows.md) · [中文安装指南](https://github.com/NJUWallSpider/RIFT/blob/v0.7.0/docs/installation.zh-CN.md)
+
 ## [0.6.2]
 
 - The dashboard, Observer and terminal summary distinguish an unverified Agent report from the bound and gap that can support a decision. The controller and the v3 JSON fields retain their previous semantics.
