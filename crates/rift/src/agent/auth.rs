@@ -210,6 +210,11 @@ impl Installation {
 
 #[cfg(target_os = "linux")]
 fn native_linux_executable(executable: PathBuf) -> Result<PathBuf> {
+    // Bubblewrap re-enters Codex by its real path. Managed installations can
+    // be shared through a symlink, including a symlink to the npm launcher.
+    let executable = executable
+        .canonicalize()
+        .context("resolve the Codex sandbox executable")?;
     if executable.file_name().is_none_or(|name| name != "codex.js") {
         return Ok(executable);
     }
@@ -236,4 +241,20 @@ fn native_linux_executable(executable: PathBuf) -> Result<PathBuf> {
         }
     }
     bail!("native Codex binary is missing; set RIFT_CODEX_PATH to an installed Codex executable")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_shared_codex_installation_uses_the_real_executable() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let shared = temp.path().join("shared");
+    std::fs::create_dir(&shared)?;
+    std::fs::write(shared.join("codex"), b"")?;
+    let link = temp.path().join("dependencies");
+    std::os::unix::fs::symlink(&shared, &link)?;
+    assert_eq!(
+        native_linux_executable(link.join("codex"))?,
+        shared.canonicalize()?.join("codex")
+    );
+    Ok(())
 }
