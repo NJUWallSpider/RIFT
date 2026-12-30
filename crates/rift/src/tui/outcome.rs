@@ -190,5 +190,6 @@ pub(crate) fn write_outcome(
         "{} {}",
         t("Result", "完整结果"),
         root.join("result.json").display()
-    )
+    )?;
+    writeln!(out, "{} runs show {}", super::command_name(), r.session_id)
 }

@@ -121,7 +121,7 @@ pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
                     } else if w >= 16 {
                         cx.t("RELATIVE GAP", "相对间隙")
                     } else {
-                        "GAP"
+                        cx.t("GAP", "间隙")
                     },
                     value,
                     goal,

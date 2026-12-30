@@ -292,6 +292,7 @@ fn text_tour(lang: Lang, mut out: impl Write) -> io::Result<()> {
 
 fn app(lang: Lang, mode: Mode) -> App {
     App {
+        interaction: Default::default(),
         info: Info {
             model: "markshare2".into(),
             baseline: "HiGHS".into(),

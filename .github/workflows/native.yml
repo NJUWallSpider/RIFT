@@ -58,6 +58,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           cargo test --locked --workspace --all-features
+          python3 -B scripts/test-live.py target/debug
       - name: Compare saved results, JSON, JSONL and v3/v4 schemas
         run: uv run --no-project --python 3.12 scripts/check-results.py target/debug
       - name: Build release archive

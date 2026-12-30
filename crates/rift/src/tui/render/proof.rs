@@ -300,6 +300,13 @@ pub fn draw(f: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         }
     }
     if let Some(root) = &cx.app.feeds.root {
+        if cx.app.interaction == super::Interaction::Saved {
+            item(
+                cx.t("Saved result", "已保存结果"),
+                root.join("result.json").display().to_string(),
+                p.ok,
+            );
+        }
         item(
             cx.t("Run directory", "运行目录"),
             root.display().to_string(),

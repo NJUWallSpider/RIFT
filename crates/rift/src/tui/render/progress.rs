@@ -215,11 +215,14 @@ fn activity(cx: &Ctx<'_>, compact: bool) -> String {
                 "回放已记录终止判定 · Q 退出",
             )
             .into()
-        } else if cx.state.phase == SessionPhase::Finalizing {
+        } else if cx.app.interaction != super::Interaction::Saved {
             cx.t("Saving results…", "正在保存结果…").into()
         } else {
-            cx.t("Q to see the result summary", "按 Q 查看结果摘要")
-                .into()
+            cx.t(
+                "Saved · Q to see the result summary",
+                "已保存 · 按 Q 查看结果摘要",
+            )
+            .into()
         };
     }
     if let Some(phase) = import(cx).or_else(|| blocked(cx)) {

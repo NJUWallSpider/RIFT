@@ -220,11 +220,13 @@ pub async fn solve(
     // The display is not part of the solve: it outlives it until the user closes it.
     let close_display = CancellationToken::new();
     let _close_display = close_display.clone().drop_guard();
+    let (saved, ready) = watch::channel(false);
     let display = history.map(|history| {
         let live = crate::tui::Live {
             paths: paths.clone(),
             config: Arc::clone(&config),
             snapshots: view.clone(),
+            saved: ready,
             history,
             clock,
             stop: close_display.clone(),
@@ -337,6 +339,8 @@ pub async fn solve(
         let result_path = paths.root.join("result.json");
         session::write_json(&result_path, &result)
             .with_context(|| format!("save primary result {}", result_path.display()))?;
+        // A completed Controller snapshot alone does not mean this file exists.
+        saved.send_replace(true);
         // An optional copy must never suppress a committed result, including
         // the terminal event on an otherwise healthy JSONL stream.
         let export_error = output.filter(|path| *path != result_path).and_then(|path| {

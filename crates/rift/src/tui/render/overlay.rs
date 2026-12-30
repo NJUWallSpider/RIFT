@@ -88,6 +88,48 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     frame.render_widget(Paragraph::new(lines), middle);
 }
 
+pub fn confirm(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
+    let title = cx.t("Stop this solve?", "停止本次求解？");
+    let choices = cx.t("Enter Stop  ·  Esc Continue", "Enter 停止  ·  Esc 继续");
+    if area.width < 36 || area.height < 5 {
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::styled(
+                    cx.t("Enter stop / Esc back", "Enter 停止 / Esc 继续"),
+                    cx.label(),
+                ),
+                Line::styled(title, cx.fg()),
+            ]),
+            area,
+        );
+        return;
+    }
+    let w = area.width.min(48);
+    let panel = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - 5) / 2,
+        w,
+        5,
+    );
+    frame.render_widget(Clear, panel);
+    let border = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(cx.p.warning));
+    let body = Paragraph::new(vec![
+        Line::styled(title, cx.fg().add_modifier(Modifier::BOLD)).centered(),
+        Line::styled(
+            cx.t("Checked solutions will be kept.", "已检查的解将保留。"),
+            cx.muted(),
+        )
+        .centered(),
+        Line::styled(choices, Style::new().fg(cx.p.warning)).centered(),
+    ])
+    .block(border)
+    .style(Style::new().bg(cx.p.surface));
+    frame.render_widget(body, panel);
+}
+
 pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     let replay = cx.app.replay.is_some();
     let mut rows = Vec::new();
@@ -129,7 +171,9 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
         ("Home End", cx.t("Start or end", "开头或末尾")),
         if replay {
             ("Q  Ctrl+C", cx.t("Exit offline replay", "退出离线回放"))
-        } else if cx.state.phase == rift_core::state::SessionPhase::Finished {
+        } else if let Some(message) = super::action_hint(cx) {
+            ("", message)
+        } else if cx.app.interaction == super::Interaction::Saved {
             (
                 "Q  Ctrl+C",
                 cx.t("Close (results are saved)", "退出（结果已保存）"),
@@ -138,8 +182,8 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
             (
                 "Q  Ctrl+C",
                 cx.t(
-                    "Cancel the solve (results are kept)",
-                    "取消求解（保留已有结果）",
+                    "Q asks first. Ctrl+C stops immediately.",
+                    "Q 先确认，Ctrl+C 立即停止求解。",
                 ),
             )
         },

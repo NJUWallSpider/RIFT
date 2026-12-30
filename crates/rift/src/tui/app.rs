@@ -222,6 +222,7 @@ impl Feeds {
 }
 
 pub struct App {
+    pub interaction: super::interaction::Interaction,
     pub info: Info,
     pub lang: Lang,
     pub mode: Mode,
@@ -247,6 +248,7 @@ impl App {
             .to_string_lossy()
             .into_owned();
         Self {
+            interaction: Default::default(),
             info: Info {
                 model,
                 baseline: if config.settings.solver.no_baseline {
