@@ -1,12 +1,17 @@
 # Contributing to RIFT
 
-For a usage question or bug report, include the RIFT version or commit, operating system and architecture, solver backend, command, and the relevant lines from `rift doctor`. A small MPS file and a checked solution or result JSON are especially helpful. Review models and logs for sensitive material before attaching them. [Open an issue](https://github.com/NJUWallSpider/RIFT/issues/new) · [Report a security issue privately](SECURITY.md)
+For a bug report, use the English or Chinese [issue form](https://github.com/NJUWallSpider/RIFT/issues/new/choose). Give the version, platform, backend, a redacted command, what you expected and what happened. If useful, include a tiny synthetic model you can share. Remove model data, paths, credentials and conversation content from diagnostics. Keep private models, complete sessions and logs off public issues. [Report a security issue privately](SECURITY.md)
+
+Maintainers review new reports and failed checks first, prioritizing incorrect conclusions, lost data and broken default installations. Link duplicates and turn confirmed regressions into tests with both language paths where relevant. Review slow tests, package size and dependency updates weekly. Validate solver, Codex protocol, Python and Lean changes separately.
+
+报告问题时请说明版本、平台、后端、脱敏命令、预期和实际结果。可附可公开的最小合成示例。请勿上传私有模型、完整日志、对话、令牌或登录信息。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## Develop locally
 
 Use the repository's Rust toolchain and install the shared GMP and zlib development libraries. Integration tests use a stable `uv >=0.11.23,<0.15.0` on `PATH`. [Build prerequisites](docs/installation.md#build-from-source)
 
 ```sh
+python3 scripts/release-files.py
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-features
@@ -31,6 +36,6 @@ A pull request should explain the behavior it changes and how you checked it. Fo
 
 ## Prepare a release
 
-Keep the Cargo workspace version, software citation, and release documentation in sync. Add an entry for that version to the changelog. A manual run of the Release workflow builds and checks both targets. Pushing the matching `v<version>` tag creates a draft release with the two archives and `SHA256SUMS`. Review the notes, files, and checksums before publishing the draft. [Changelog](CHANGELOG.md) · [Release workflow](https://github.com/NJUWallSpider/RIFT/actions/workflows/release.yml)
+Keep the Cargo workspace, Python project, lockfiles, software citation, and release documentation in sync. Run `python3 scripts/release-files.py` to check the manifest, local links and versions. Run `python3 scripts/release-files.py --check DIR` on both unpacked archives. Exercise installation, upgrade, removal, offline demo, a fresh profile, an existing cache, actual workers and Lean Replay. When a hosted Linux runner skips unprivileged isolation, run those tests on a compatible host before publishing. Add an entry for that version to the changelog. A manual run of the Release workflow builds and checks both targets. Pushing the matching `v<version>` tag creates a draft release with the two archives and `SHA256SUMS`. Review the notes, files, and checksums before publishing the draft. Record any migration, limitations and rollback steps. After publication download the public assets and recheck their digests. [Changelog](CHANGELOG.md) · [Release workflow](https://github.com/NJUWallSpider/RIFT/actions/workflows/release.yml)
 
 At public launch, enable private vulnerability reporting and verify that the reporting form is available. [Security policy](SECURITY.md)

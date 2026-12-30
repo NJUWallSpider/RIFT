@@ -38,6 +38,12 @@ After `binding.status` reaches `passed` for `baseModel`, `rift proof finish ./ol
 
 Only a global bound supports a bound premise. A minimum requires `B ≥ L` and a maximum requires `−B ≥ L`, including offsets. RIFT compares exact fractions. For an optimal continuous LP it uses HiGHS row multipliers with the original rational rows and variable bounds, and declines a bound if a required endpoint is infinite. MIP and CP-SAT bounds rely on the pinned solver, adapter, numerical conversions and their tolerances. Exact storage of a binary64 result preserves those limitations. Qualitative claims require an explicit infeasible or unbounded result. A time limit alone proves neither.
 
+## A report can survive a timeout
+
+Read `termination.reason` and `termination.trust` first. The raw `dual_bound` and `relative_gap` in a v3 result can include a provisional claim. For example, a minimization run can time out with a checked objective of 4, `dual_bound = 3.2`, `dual_trust = "agent_reported"` and `relative_gap = 0.2`. The solution is usable. With `no_verify = false`, the 20% describes the report alone. Use the available `baseline.dual_bound` for the displayed gap, or show an unknown gap when the bound is absent, the evidence is incomplete or a conflict is unresolved. In `--no-verify` mode explicitly label the reported gap as unverified.
+
+A `verified` proof with a null `proof_finished_ms` is awaiting a controller decision. During the demo, the Agent reports 1 against a checked objective of 1. The current lower bound stays at 0 until the controller accepts the proof of 0.9999. The certified gap is then 0.01%. Use the stored certified gap to avoid rounding errors.
+
 ## Read a result
 
 | Field | Meaning |
@@ -90,6 +96,8 @@ rift solve examples/first.mps --no-tui --format jsonl > first-events.jsonl
 ```
 
 A completed JSONL stream ends with a `session_finished` event containing the final result. The session directory holds the full journal and result if a reader stops consuming stdout early. For a completed solve, exit code 0 includes outcomes such as `optimal` and `time_limit`. Cancellation returns 130, and a result of `inconsistent` or `error` returns 2. Launch and usage errors can also exit with a nonzero code. Use the JSON status to make decisions in scripts.
+
+`--output` requests an extra copy. Its parent directory must exist, and the destination must differ from the input, including links to it. RIFT checks this before preparing dependencies. An existing regular copy can be replaced. If the destination becomes unavailable during the solve, stderr gives the session ID, failure and path to the primary `result.json`. Read that file or the normal JSON or JSONL output. Copy the saved file after fixing the destination to avoid another solve. An export failure returns 1, with 130 and 2 taking precedence. Failure to save the primary result returns an error and emits no `session_finished` event.
 
 RIFT stores each run under `runs/<session_id>/` in its [data directory](configuration.md#paths-and-defaults). In text mode the CLI prints the path to `result.json` after you leave the TUI. The result provides `session_id`, and `solution_artifact` points to the best solution when present. For the example above, locate the session and verify the solution with these commands.
 

@@ -25,6 +25,7 @@ const fn command(backend: Backend) -> &'static str {
 }
 
 pub(crate) async fn discover(backend: Backend) -> Result<Option<LocalSolver>> {
+    let managed = dependencies::library(backend.name()).and_then(|path| path.canonicalize().ok());
     let variable = dependencies::library_override(backend.name());
     if let Some(path) = env::var_os(&variable) {
         let path = PathBuf::from(path);
@@ -39,6 +40,12 @@ pub(crate) async fn discover(backend: Backend) -> Result<Option<LocalSolver>> {
         probe_library(backend, &worker, Some(&library), true)
             .await
             .with_context(|| format!("check {variable} at {}", library.display()))?;
+        // An explicit path to RIFT's own library is still a managed install.
+        // In particular HiGHS uses the separate, self-contained highs-cli
+        // archive inside the sandbox, even when the native SDK has a bin/.
+        if managed.as_ref() == Some(&library) {
+            return Ok(None);
+        }
         return Ok(Some(installation(backend, library, &path).await));
     }
 
@@ -47,7 +54,6 @@ pub(crate) async fn discover(backend: Backend) -> Result<Option<LocalSolver>> {
         return Ok(None);
     }
     let worker = worker_path(backend)?;
-    let managed = dependencies::library(backend.name()).and_then(|path| path.canonicalize().ok());
     let mut checked = HashSet::new();
     for path in candidates {
         let Ok(library) = path.canonicalize() else {

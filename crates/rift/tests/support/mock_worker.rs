@@ -38,6 +38,18 @@ fn main() -> anyhow::Result<()> {
     )?;
     let scenario = std::env::var("RIFT_TEST_SCENARIO").unwrap_or_default();
     let (status, bound) = match scenario.as_str() {
+        "first" => {
+            submit(&mut stdout, "=obj= 4\nX 2\nY 1\n")?;
+            (WorkerStatus::Optimal, Some(4.0))
+        }
+        "export_gate" => {
+            std::fs::write("ready", "")?;
+            while !std::path::Path::new("continue").is_file() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Optimal, Some(4.0))
+        }
         "inject" => {
             incumbent(&mut stdout, 8.0)?;
             let mut args = std::env::args_os();
@@ -154,7 +166,10 @@ fn send(output: &mut impl Write, message: WorkerMessage) -> anyhow::Result<()> {
 }
 
 fn incumbent(output: &mut impl Write, value: f64) -> anyhow::Result<()> {
-    let solution = format!("=obj= {value:e}\nx {value:e}\n");
+    submit(output, &format!("=obj= {value:e}\nx {value:e}\n"))
+}
+
+fn submit(output: &mut impl Write, solution: &str) -> anyhow::Result<()> {
     send(
         output,
         WorkerMessage::Incumbent {

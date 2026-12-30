@@ -6,7 +6,7 @@
 
 ## Reproduce the paper
 
-The [paper-v2 release](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) provides two archives of the v0.5.0 experiments. Both include measurements, scripts and case evidence. The [full archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip) (11.5 MB) also includes agent conversations and programs. The [compact archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) (2.0 MB) suffices to reproduce the tables and figures. The [software release](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) provides the current CLI.
+The [paper-v2 release](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) provides two archives of the v0.5.0 experiments. Both include measurements, scripts and case evidence. The [full archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip) (11.5 MB) also includes agent conversations and programs. The [compact archive](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip) (2.0 MB) suffices to reproduce the tables and figures. The [software release](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.2) provides the current CLI.
 
 ### Read the agent conversations
 

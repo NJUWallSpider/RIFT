@@ -148,6 +148,7 @@ impl Observer {
                     "bindings": self.paths.bindings,
                 },
                 "log_excerpts": excerpts,
+                "display_bounds": snapshot.display_bounds(),
                 "snapshot": snapshot,
                 "notable_events": notable_events(previous_snapshot.as_ref(), &snapshot),
             });
@@ -512,15 +513,22 @@ fn notable_events(previous: Option<&SolveSnapshot>, current: &SolveSnapshot) -> 
             primal.bound.source
         ));
     }
-    if current.effective.dual != previous.effective.dual
-        && let Some(dual) = current.effective.dual
+    let bounds = current.display_bounds();
+    let old = previous.display_bounds();
+    if bounds.dual != old.dual
+        && let Some(dual) = bounds.dual
     {
         events.push(format!(
-            "effective_dual:{} ({:?}, {:?})",
+            "display_dual:{} ({:?}, {:?})",
             dual.value.get(),
             dual.source,
             dual.trust
         ));
+    }
+    if bounds.provisional != old.provisional
+        && let Some(report) = bounds.provisional
+    {
+        events.push(format!("provisional_dual:{}", report.dual.get()));
     }
     if current.statistics.conflicts > previous.statistics.conflicts {
         events.push(format!(
@@ -573,32 +581,83 @@ pub(crate) fn language(config: &str) -> String {
     }
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
-        .find_map(|key| std::env::var(key).ok())
+        .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()))
         .unwrap_or_default();
-    if locale.starts_with("zh") {
+    if is_chinese(&locale) {
         "Chinese".into()
     } else {
         "English".into()
     }
 }
 
-fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String {
-    let primal = snapshot
-        .effective
+pub(crate) fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String {
+    let bounds = snapshot.display_bounds();
+    let primal = bounds
         .primal
-        .map_or("—".into(), |p| p.bound.value.get().to_string());
-    let dual = snapshot
-        .effective
+        .map_or("—".into(), |p| p.value.get().to_string());
+    let dual = bounds
         .dual
         .map_or("—".into(), |d| d.value.get().to_string());
     let seconds = elapsed_ms / 1_000;
     let zh = is_chinese(language);
     let pick = |en, cn| if zh { cn } else { en };
+    let reported = bounds
+        .dual
+        .is_some_and(|d| d.trust == rift_core::claim::TrustLevel::AgentReported);
     let mut text = if zh {
-        format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，对偶界 {dual}。")
+        let label = if reported {
+            "未证报告"
+        } else {
+            "对偶界"
+        };
+        format!("已用时 {seconds} 秒。已核验可行解目标 {primal}，{label} {dual}。")
     } else {
-        format!("{seconds} s elapsed. Verified primal {primal}. Effective dual {dual}.")
+        let label = if reported {
+            "Unverified Agent report"
+        } else {
+            "Effective dual"
+        };
+        format!("{seconds} s elapsed. Verified primal {primal}. {label} {dual}.")
     };
+    let gap = crate::tui::gap_text(bounds.gap);
+    if zh {
+        text.push_str(&format!(
+            "{} {gap}。",
+            if reported { "报告间隙" } else { "间隙" }
+        ));
+    } else {
+        text.push_str(&format!(
+            " {} {gap}.",
+            if reported { "Reported gap" } else { "Gap" }
+        ));
+    }
+    if let Some(report) = bounds.provisional {
+        let value = report.dual.get();
+        let report_gap = crate::tui::gap_text(report.gap);
+        if zh {
+            text.push_str(&format!(
+                "Agent 报告 {value}，报告间隙 {report_gap}，尚未证明。"
+            ));
+        } else {
+            text.push_str(&format!(
+                " Agent reported {value} (gap {report_gap}), still unverified."
+            ));
+        }
+    }
+    if snapshot.proof_finished_ms.is_none()
+        && let Some(target) = snapshot.proof.goal.as_ref().and_then(|g| g.dual)
+    {
+        let sign = match snapshot.objective_sense {
+            rift_core::bounds::ObjectiveSense::Minimize => "≥",
+            rift_core::bounds::ObjectiveSense::Maximize => "≤",
+        };
+        let target = target.get();
+        if zh {
+            text.push_str(&format!("证明目标 {sign} {target}。"));
+        } else {
+            text.push_str(&format!(" Proof target {sign} {target}."));
+        }
+    }
     if let Some(binding) = &snapshot.binding {
         let status = match binding.status {
             BindingStatus::Checking => pick("in progress", "核对中"),
@@ -619,6 +678,10 @@ fn summary(snapshot: &SolveSnapshot, language: &str, elapsed_ms: u64) -> String 
         ProofStatus::AwaitingProof => pick(" Awaiting a proof.", "已派发证明目标。"),
         ProofStatus::Replaying => pick(" Lean Replay in progress.", "正在独立重放证明。"),
         ProofStatus::Rejected => pick(" Proof check failed.", "证明未通过验收。"),
+        ProofStatus::Verified if snapshot.proof_finished_ms.is_none() => pick(
+            " Proof check passed. Waiting for the controller decision.",
+            "核验通过，等待终止判定。",
+        ),
         ProofStatus::Verified
             if snapshot
                 .proof

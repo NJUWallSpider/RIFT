@@ -9,7 +9,7 @@
 
 Haozhen Bai, Qian Hu, Caihua Chen · [PDF](https://arxiv.org/pdf/2612.10892) · [BibTeX](#论文引用)
 
-[下载 v0.6.1](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) · [论文复现包](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
+[下载 v0.6.2](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.2) · [论文复现包](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
 
 RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行工作。Agent 可以根据当前实例设计专用算法。若要用它提出的全局界、不可行性或无界性结论结束求解，RIFT 会指定证明目标，并独立核验 Agent 在 Lean 中构造的证明。
 
@@ -21,7 +21,7 @@ RIFT 让通用混合整数规划求解器和一个大语言模型 Agent 并行�
 
 [![markshare2 案例回放。Agent 报告下界 1，独立证明核验通过后，仪表盘上的下界才从 0 更新为 0.9999。](docs/assets/markshare2-zh.gif)](docs/reproducibility.md#the-markshare2-run)
 
-在解压后的 **0.6.1** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
+在解压后的 **0.6.2** 安装包目录，或[已准备编译环境的源码目录](docs/installation.zh-CN.md#从源码编译)中，用 Bash 或 Zsh 安装一次。
 
 ```bash
 source ./install.sh
@@ -62,6 +62,8 @@ rift solve model.mps --format json --output result.json
 
 默认只在求解期间保留输入快照，原文件始终留在原处。需要把模型和结果一起归档时，运行 `rift solve model.mps --keep-input`。[运行记录与存储](docs/installation.zh-CN.md#运行记录与存储)
 
+启动、下载确认和结果摘要使用 `--language zh` 指定的语言。也可以在配置文件的 `[ui]` 段设置 `language = "zh"`。`--output` 用于另存一份结果，目标目录需要事先创建。若求解中途无法写入副本，按终端提示取回主 `result.json`，无需重新求解。副本失败时退出码为 1，取消和求解错误仍优先返回 130 和 2。
+
 ## 什么时候可以结束求解
 
 | 证据 | Controller 如何使用 |
@@ -92,7 +94,7 @@ RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管
 
 下载[完整版复现包](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-full.zip)（11.5 MB，含 Agent 对话与程序）或[精简版](https://github.com/NJUWallSpider/RIFT/releases/download/paper-v2/RIFT-experiments-core.zip)（2.0 MB）。两版均包含论文使用的 v0.5.0 实验结果。[校验文件](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [读取对话与生成匿名算例](docs/reproducibility.md#reproduce-the-paper)
 
-解压后进入 `RIFT-experiments`，使用 Python 3.11 或更高版本运行 `python3 reproduce.py --metrics-only` 即可离线复算。当前软件版本为 v0.6.1。
+解压后进入 `RIFT-experiments`，使用 Python 3.11 或更高版本运行 `python3 reproduce.py --metrics-only` 即可离线复算。当前软件版本为 v0.6.2。
 
 [实验设置与案例](docs/reproducibility.md) · [累计曲线数据](docs/assets/benchmark-cumulative.csv) · [实验分支 v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
 

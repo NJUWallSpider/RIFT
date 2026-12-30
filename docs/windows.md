@@ -41,11 +41,11 @@ git clone https://github.com/NJUWallSpider/RIFT.git
 cd RIFT
 ```
 
-**From a Linux archive**, download the [x86-64 package](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/rift-v0.6.1-x86_64-unknown-linux-gnu.tar.gz) and [SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.1/SHA256SUMS). Replace `Alice` with your Windows profile folder. Copy the archive and its checksums to Ubuntu, then extract it there. Skip the build tools.
+**From a Linux archive**, download the [x86-64 package](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/rift-v0.6.2-x86_64-unknown-linux-gnu.tar.gz) and [SHA256SUMS](https://github.com/NJUWallSpider/RIFT/releases/download/v0.6.2/SHA256SUMS). Replace `Alice` with your Windows profile folder. Copy the archive and its checksums to Ubuntu, then extract it there. Skip the build tools.
 
 ```bash
 downloads="/mnt/c/Users/Alice/Downloads"
-pkg=rift-v0.6.1-x86_64-unknown-linux-gnu
+pkg=rift-v0.6.2-x86_64-unknown-linux-gnu
 mkdir -p ~/rift-install
 cd ~/rift-install
 cp "$downloads/$pkg.tar.gz" "$downloads/SHA256SUMS" .

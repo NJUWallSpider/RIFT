@@ -1,5 +1,5 @@
 use super::theme::{Mode, Palette};
-use crate::config::Settings;
+use super::{Lang, Preferences};
 use anyhow::{Context, Result, bail};
 use crossterm::{
     cursor::Show,
@@ -25,11 +25,15 @@ pub(crate) enum SolverRow {
 }
 
 impl SolverRow {
-    pub(crate) fn summary(&self) -> String {
+    pub(crate) fn summary(&self, zh: bool) -> String {
         match self {
             Self::Ready(label, source) => format!("{label} · {source}"),
-            Self::Missing(label) => format!("{label} · available to install"),
-            Self::LocalRequired(label) => format!("{label} · install from vendor"),
+            Self::Missing(label) => {
+                format!("{label} · {}", t(zh, "available to install", "可安装"))
+            }
+            Self::LocalRequired(label) => {
+                format!("{label} · {}", t(zh, "install from vendor", "请从厂商安装"))
+            }
             Self::Invalid(label, reason) => format!("{label} · {reason}"),
         }
     }
@@ -47,9 +51,8 @@ pub(crate) struct Review {
     pub choices: Vec<Choice>,
 }
 
-pub(crate) fn confirm(mut review: Review) -> Result<Vec<bool>> {
-    let ui = Settings::load().unwrap_or_default().ui;
-    let zh = crate::agent::observer::is_chinese(&crate::agent::observer::language(&ui.language));
+pub(crate) fn confirm(mut review: Review, ui: Preferences) -> Result<Vec<bool>> {
+    let zh = ui.lang == Lang::Zh;
     let (width, height) = terminal::size().unwrap_or((0, 0));
     if width < 68 || height < 22 || std::env::var_os("TERM").is_none_or(|term| term == "dumb") {
         return confirm_plain(review, zh);
@@ -66,9 +69,9 @@ pub(crate) fn confirm(mut review: Review) -> Result<Vec<bool>> {
         match event::read()? {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 match key.code {
-                    KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => return decline(&review),
+                    KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => return decline(&review, zh),
                     KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        return decline(&review);
+                        return decline(&review, zh);
                     }
                     KeyCode::Char('y' | 'Y') if show_packages && !review.choices.is_empty() => {
                         show_packages = false;
@@ -102,18 +105,18 @@ fn selection(review: Review) -> Vec<bool> {
         .collect()
 }
 
-fn decline(review: &Review) -> Result<Vec<bool>> {
+fn decline(review: &Review, zh: bool) -> Result<Vec<bool>> {
     if review.required.is_empty() {
         return Ok(vec![false; review.choices.len()]);
     }
-    bail!("download cancelled");
+    bail!("{}", t(zh, "download cancelled", "已取消下载"));
 }
 
 fn confirm_plain(mut review: Review, zh: bool) -> Result<Vec<bool>> {
     let mut output = io::stderr().lock();
     writeln!(output, "RIFT  /  {}", t(zh, "Setup", "初始化"))?;
     for solver in &review.solvers {
-        writeln!(output, "  {}", solver.summary())?;
+        writeln!(output, "  {}", solver.summary(zh))?;
     }
     for choice in &mut review.choices {
         let hint = if choice.selected { "[Y/n]" } else { "[y/N]" };
@@ -166,7 +169,7 @@ fn confirm_plain(mut review: Review, zh: bool) -> Result<Vec<bool>> {
     if affirmative(&read_line()?) {
         Ok(selection(review))
     } else {
-        decline(&review)
+        decline(&review, zh)
     }
 }
 

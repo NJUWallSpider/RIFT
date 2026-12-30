@@ -1,0 +1,42 @@
+name: 问题反馈（中文）
+description: 用最小示例描述安装、求解或结果问题。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全问题请通过[私密渠道](https://github.com/NJUWallSpider/RIFT/security/advisories/new)报告。
+        请删除登录信息、个人路径和私有数据，避免上传完整日志、运行目录或对话。
+  - type: input
+    id: version
+    attributes:
+      label: RIFT 版本或提交号
+      description: 可运行 `rift --version` 查询。
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 操作系统、处理器架构与求解器
+      placeholder: Apple Silicon，macOS 15，HiGHS
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤和脱敏命令
+      description: 优先使用内置示例或可公开的最小合成模型。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附上相关状态、判停依据或简短的脱敏提示。
+    validations:
+      required: true

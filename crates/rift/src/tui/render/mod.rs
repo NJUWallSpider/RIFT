@@ -7,7 +7,7 @@ mod overlay;
 mod plot;
 mod proof;
 mod rift;
-pub(super) use rift::gap_text;
+pub(crate) use rift::gap_text;
 mod streams;
 
 use super::{
@@ -30,7 +30,7 @@ pub struct Ctx<'a> {
     pub points: &'a [Point],
     pub elapsed: u64,
     pub p: Palette,
-    pub bounds: rift_core::state::EffectiveBounds,
+    pub bounds: rift_core::display::DisplayBounds,
 }
 
 impl Ctx<'_> {
@@ -72,7 +72,7 @@ pub fn draw(
         state,
         points,
         elapsed,
-        bounds: super::app::display_bounds(state),
+        bounds: state.display_bounds(),
         p,
     };
     let area = frame.area();
