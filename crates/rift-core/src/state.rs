@@ -13,6 +13,8 @@ pub struct ControllerConfig {
     pub objective_sense: ObjectiveSense,
     #[serde(default)]
     pub no_verify: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_baseline: bool,
     pub relative_gap_limit: Finite,
     pub time_limit_ms: u64,
 }
@@ -32,6 +34,7 @@ pub enum SessionPhase {
 pub enum LaneStatus {
     #[default]
     Starting,
+    Disabled,
     Running,
     Completed,
     Failed,

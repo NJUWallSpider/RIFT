@@ -91,7 +91,7 @@ pub struct Manifest {
     #[serde(default)]
     pub model_name: Option<String>,
     pub controller: ControllerConfig,
-    pub baseline: BaselineManifest,
+    pub baseline: Option<BaselineManifest>,
     pub resources: ResourceManifest,
     #[serde(default)]
     pub adaptive: Option<AdaptiveManifest>,
@@ -150,15 +150,16 @@ impl Manifest {
         session: SessionId,
         model: &PreparedModel,
         config: &SolveConfig,
-        baseline: BaselineManifest,
+        baseline: Option<BaselineManifest>,
     ) -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: rift_core::result::schema_version(config.settings.solver.no_baseline),
             rift_version: env!("CARGO_PKG_VERSION").into(),
             target: target(),
             session_id: session,
             model_name: Some(model.name.to_string()),
             controller: ControllerConfig {
+                no_baseline: config.settings.solver.no_baseline,
                 no_verify: config.settings.solver.no_verify,
                 model_id: model.id,
                 objective_sense: model.sense,
@@ -167,9 +168,17 @@ impl Manifest {
             },
             baseline,
             resources: ResourceManifest {
-                threads: config.budget.baseline_threads,
-                baseline_threads: config.settings.resources.baseline_threads,
-                adaptive_threads: config.settings.resources.adaptive_threads,
+                threads: if config.settings.solver.no_baseline {
+                    config.budget.adaptive_threads
+                } else {
+                    config.budget.baseline_threads
+                },
+                baseline_threads: (config.budget.baseline_threads
+                    != config.budget.adaptive_threads)
+                    .then_some(config.budget.baseline_threads),
+                adaptive_threads: (config.budget.baseline_threads
+                    != config.budget.adaptive_threads)
+                    .then_some(config.budget.adaptive_threads),
                 lane_cgroups: None,
                 memory_limit_mib: config.budget.memory_limit_mib,
                 enforcement: "none".into(),

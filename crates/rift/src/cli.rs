@@ -46,6 +46,12 @@ pub enum Command {
         /// Approve the required dependency downloads.
         #[arg(short, long)]
         yes: bool,
+        /// Run Adaptive without the parallel Baseline worker.
+        #[arg(long)]
+        no_baseline: bool,
+        /// Allow unverified Agent conclusions. Candidate solutions are still checked.
+        #[arg(long)]
+        no_verify: bool,
         /// Use a device code when signing in on a headless machine.
         #[arg(long)]
         device_auth: bool,
@@ -213,6 +219,9 @@ pub struct SolveArgs {
     /// Approve the downloads required for this solve.
     #[arg(short, long)]
     pub yes: bool,
+    /// Run Adaptive without starting the Baseline solver.
+    #[arg(long, conflicts_with = "baseline_threads")]
+    pub no_baseline: bool,
     /// Native solver for Baseline (default HiGHS).
     #[arg(long, value_enum)]
     pub backend: Option<Backend>,

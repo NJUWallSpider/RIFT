@@ -118,7 +118,7 @@ def main():
     if cli.check:
         for name in ["bin/rift", "bin/rift-solchecker", "bin/rift-worker-highs",
                      "bin/rift-worker-scip", "bin/rift-worker-gurobi", "bin/rift-worker-copt",
-                     "examples/first.mps", "schemas/report-v3.json", "schemas/result-v3.json",
+                     "examples/first.mps", "schemas/report-v3.json", "schemas/result-v3.json", "schemas/result-v4.json",
                      "schemas/codex/JSONRPCRequest.json", "lean/setup.sh", "lean/Replay.lean",
                      "docs/installation.md", "docs/installation.zh-CN.md", "THIRD_PARTY_NOTICES"]:
             require((cli.check / name).stat().st_size, f"Missing required file: {name}")

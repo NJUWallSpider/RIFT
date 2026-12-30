@@ -1,6 +1,6 @@
 # Result semantics
 
-A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Result schema v3](../schemas/result-v3.json)
+A RIFT result records the Controller's conclusion and the evidence available when it stopped. For any decision that depends on a global bound, optimality, infeasibility, or unboundedness, read the source and trust fields together with the status. [Two-lane schema v3](../schemas/result-v3.json) · [Adaptive-only schema v4](../schemas/result-v4.json)
 
 ## Trust levels
 
@@ -15,6 +15,8 @@ A RIFT result records the Controller's conclusion and the evidence available whe
 The Checker uses a linear feasibility tolerance of `1e-6` and an integrality tolerance of `1e-5`, following the 2026 Land–Doig MIP Competition protocol. It verifies variable bounds, row constraints, integrality, and the recomputed objective. A feasible solution supplies a primal bound. A global dual bound or an infeasibility or unboundedness claim requires separate reasoning. [Checker and tolerances](https://www.mixedinteger.org/2026/competition/#solution-checker)
 
 ## Completion and trust
+
+**Adaptive alone.** Results and session manifests use version 4 only in this mode. The report protocol remains at v3. With `--no-baseline`, `baseline.status` is `disabled`, its backend and bounds are null, and no Baseline worker contributes to the result. Adaptive can still invoke solvers under its backend policy. With verification enabled, a reported bound in `adaptive.dual_bound` can remain provisional even when the checked objective matches a known optimum. A top-level `dual_bound` with `dual_trust = "agent_reported"` is also provisional. Check `termination.trust` and `proof.status` before counting a solve.
 
 **Baseline can finish independently.** When its own dual meets the configured tolerance against the best MIPLIB-checked solution from either lane, the controller stops immediately. The existing native optimality rule and consistent infeasibility or unboundedness reports also take priority over any pending proof. In the default mode, the dashboard separates a pending Adaptive claim from the dual bound used to display the gap. View `5` shows the current goal and evidence. Baseline termination uses its own bound and `solver_reported` trust.
 

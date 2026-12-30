@@ -414,7 +414,7 @@ pub async fn prepare_solve(
     downloads.add("gmp");
     downloads.codex();
     for (item, status) in &solvers {
-        if *item == backend {
+        if !config.settings.solver.no_baseline && *item == backend {
             status.provision(*item, &mut downloads)?;
         }
         if !policy.allows(item.name(), backend) {

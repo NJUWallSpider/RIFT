@@ -200,8 +200,14 @@ fn serve(
                 }
                 let update_json = extract_fenced_json(prompt)?;
                 let readable = &update_json["readable_paths"];
+                let solo = update_json["snapshot"]["baseline"]["status"] == "disabled";
+                let has_baseline = |v: &Value| if solo { v.is_null() } else { v.is_string() };
                 ensure!(
-                    readable["baseline_log"].is_string()
+                    update_json["display_bounds"].is_object(),
+                    "missing decision bounds"
+                );
+                ensure!(
+                    has_baseline(&readable["baseline_log"])
                         && readable["adaptive_workspace"].is_string()
                         && readable["adaptive_transcript"].is_string()
                         && readable["bindings"]
@@ -214,8 +220,11 @@ fn serve(
                 );
                 let excerpts = &update_json["log_excerpts"];
                 ensure!(
-                    excerpts["baseline_log"]["text"] == "Baseline log fixture"
-                        && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture"
+                    (if solo {
+                        excerpts["baseline_log"].is_null()
+                    } else {
+                        excerpts["baseline_log"]["text"] == "Baseline log fixture"
+                    }) && excerpts["adaptive_transcript"]["text"] == "Adaptive log fixture"
                         && excerpts.get("proof_transcript").is_none()
                         && prompt.contains("snapshot.binding"),
                     "observer update missing log excerpts: {update_json}"
@@ -450,6 +459,21 @@ fn serve(
                     }
                     blocked_turn(&mut output, &environment, "turn-1", 1)?;
                     adaptive_turn = None;
+                } else if scenario == "solo_bound" {
+                    std::fs::write("valid.sol", b"=obj= 4\nx 4\n")?;
+                    run_report(
+                        cli,
+                        &environment,
+                        &["report", "solution", "valid.sol"],
+                        true,
+                    )?;
+                    wait_for_primal(cli, &environment)?;
+                    run_report(
+                        cli,
+                        &environment,
+                        &["report", "bound", "--value", "4"],
+                        true,
+                    )?;
                 } else if scenario == "no_goal" || scenario == "open_gap" {
                     if scenario == "open_gap" {
                         wait_for_primal(cli, &environment)?;

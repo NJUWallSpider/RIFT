@@ -53,6 +53,7 @@ impl Recording {
         let mut controller = Controller::new(
             SessionId(uuid::Uuid::nil()),
             ControllerConfig {
+                no_baseline: false,
                 no_verify: false,
                 model_id,
                 objective_sense: ObjectiveSense::Minimize,

@@ -17,6 +17,8 @@ use tempfile::TempDir;
 mod export;
 #[path = "runtime/language.rs"]
 mod language;
+#[path = "runtime/solo.rs"]
+mod solo;
 
 const MPS: &str =
     "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n";
@@ -210,6 +212,7 @@ fn solves_frozen_input_and_persists_the_verified_result_and_events() {
             .unwrap(),
         0,
     );
+    assert_eq!(solved.schema_version, 3);
     assert_eq!(solved.status, TerminationReason::Optimal);
     assert_eq!(solved.primal_bound.unwrap().get(), 4.0);
     assert_eq!(solved.dual_bound.unwrap().get(), 4.0);

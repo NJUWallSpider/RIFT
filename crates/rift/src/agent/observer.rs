@@ -121,12 +121,14 @@ impl Observer {
         let mut trigger = "initial";
         let min = Duration::from_secs(observer.min_interval_seconds);
         let max = Duration::from_secs(observer.max_interval_seconds);
+        let baseline_log = (!self.config.settings.solver.no_baseline)
+            .then(|| self.paths.input.join("baseline.log"));
         while self.running() {
             let read_at = Instant::now();
             let excerpts = match &conversation {
                 Some(active) => tokio::select! {
                     _ = self.cancel.cancelled() => break,
-                    excerpts = log_excerpts(&active.client, &self.paths) => excerpts,
+                    excerpts = log_excerpts(&active.client, &self.paths, baseline_log.as_deref()) => excerpts,
                 },
                 None => Value::Null,
             };
@@ -142,7 +144,7 @@ impl Observer {
                     "status": self.paths.status(),
                     "events": self.paths.root.join("events.jsonl"),
                     "manifest": self.paths.root.join("manifest.json"),
-                    "baseline_log": self.paths.input.join("baseline.log"),
+                    "baseline_log": baseline_log,
                     "adaptive_workspace": self.paths.workspace,
                     "adaptive_transcript": self.paths.adaptive.join("transcript.jsonl"),
                     "bindings": self.paths.bindings,
@@ -248,7 +250,7 @@ impl Observer {
                 _ = logs.tick() => {
                     min_elapsed = true;
                     if log_modified(&self.paths.adaptive.join("transcript.jsonl"), read_at)
-                        || log_modified(&self.paths.input.join("baseline.log"), read_at)
+                        || (!self.config.settings.solver.no_baseline && log_modified(&self.paths.input.join("baseline.log"), read_at))
                     {
                         return Ok(Some("progress"));
                     }
@@ -384,12 +386,16 @@ fn observer_command(
     Ok(command)
 }
 
-async fn log_excerpts(client: &Client, paths: &SessionPaths) -> Value {
+async fn log_excerpts(client: &Client, paths: &SessionPaths, baseline: Option<&Path>) -> Value {
     let cwd = paths.observer.join("work");
-    let baseline = paths.input.join("baseline.log");
     let adaptive = paths.adaptive.join("transcript.jsonl");
     let (baseline, adaptive) = tokio::join!(
-        read_log(client, &cwd, &baseline),
+        async {
+            match baseline {
+                Some(path) => read_log(client, &cwd, path).await,
+                None => Value::Null,
+            }
+        },
         read_log(client, &cwd, &adaptive),
     );
     json!({"baseline_log": baseline, "adaptive_transcript": adaptive})
@@ -821,7 +827,7 @@ mod tests {
         )
         .await?;
         client.initialize().await?;
-        let excerpts = log_excerpts(&client, &paths).await;
+        let excerpts = log_excerpts(&client, &paths, Some(&baseline)).await;
         let workspace = read_log(&client, &cwd, &workspace).await;
         let binding = read_log(&client, &cwd, &receipt).await;
         let denied = read_log(&client, &cwd, &private).await;

@@ -38,6 +38,16 @@ pub(crate) fn write_outcome(
         r.elapsed_seconds,
         t("s", "秒")
     )?;
+    if r.baseline.status == LaneStatus::Disabled {
+        writeln!(
+            out,
+            "--no-baseline · {}",
+            t(
+                "Adaptive only, Baseline disabled",
+                "仅运行自适应路线，基线已关闭"
+            )
+        )?;
+    }
     if r.no_verify {
         writeln!(
             out,

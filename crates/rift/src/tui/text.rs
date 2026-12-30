@@ -36,6 +36,7 @@ impl Lang {
 
     pub fn lane_status(self, status: LaneStatus) -> &'static str {
         match status {
+            LaneStatus::Disabled => self.pick("disabled", "已关闭"),
             LaneStatus::Starting => self.pick("starting", "启动中"),
             LaneStatus::Running => self.pick("running", "运行中"),
             LaneStatus::Completed => self.pick("completed", "已完成"),

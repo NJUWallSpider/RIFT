@@ -261,7 +261,14 @@ pub fn baseline(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     if lines.is_empty() {
         frame.render_widget(
             Paragraph::new(Line::styled(
-                cx.t("  No solver output yet.", "  尚无求解器输出。"),
+                if cx.state.baseline.status == rift_core::state::LaneStatus::Disabled {
+                    cx.t(
+                        "  Baseline disabled (--no-baseline).",
+                        "  基线已关闭（--no-baseline）。",
+                    )
+                } else {
+                    cx.t("  No solver output yet.", "  尚无求解器输出。")
+                },
                 cx.faint(),
             )),
             body,

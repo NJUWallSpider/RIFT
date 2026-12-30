@@ -34,7 +34,7 @@ impl Placement {
         memory_bytes: Option<u64>,
     ) -> Result<Self> {
         let total = u64::from(baseline) + u64::from(adaptive);
-        if baseline != adaptive {
+        if baseline != 0 && baseline != adaptive {
             let cores = physical_lane_cores(baseline, adaptive)?;
             let parent = cgroup_root()?;
             ensure!(
@@ -50,7 +50,7 @@ impl Placement {
             });
         }
 
-        let cores = lane_cores(baseline).ok();
+        let cores = lane_cores(baseline, adaptive).ok();
         let create = || Cgroup::create(&cgroup_root()?, id, total, memory_bytes, None);
         let cgroup = if memory_bytes.is_some() {
             Some(create().context(
@@ -112,18 +112,19 @@ impl Placement {
 
 /// Split the cores this process may use: Baseline takes the first
 /// `threads`, the agents the next `threads`. Short machines wrap around.
-fn lane_cores(threads: u32) -> Result<[CpuSet; 2]> {
+fn lane_cores(baseline: u32, adaptive: u32) -> Result<[CpuSet; 2]> {
     let allowed = rustix::thread::sched_getaffinity(None)?;
     let available: Vec<usize> = (0..CpuSet::MAX_CPU)
         .filter(|&cpu| allowed.is_set(cpu))
         .collect();
     ensure!(!available.is_empty(), "no CPUs in the affinity mask");
-    let threads = threads as usize;
     let mut lanes = [CpuSet::new(), CpuSet::new()];
-    for (lane, set) in lanes.iter_mut().enumerate() {
-        for offset in 0..threads.min(available.len()) {
-            set.set(available[(lane * threads + offset) % available.len()]);
+    let mut start = 0;
+    for (set, count) in lanes.iter_mut().zip([baseline, adaptive]) {
+        for offset in 0..(count as usize).min(available.len()) {
+            set.set(available[(start + offset) % available.len()]);
         }
+        start += count as usize;
     }
     Ok(lanes)
 }
@@ -448,7 +449,7 @@ fn ranges(set: &CpuSet) -> String {
 
 pub fn diagnose() -> Vec<(&'static str, String)> {
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() as u32 / 2).max(1));
-    let affinity = match lane_cores(threads) {
+    let affinity = match lane_cores(threads, threads) {
         Ok([baseline, agents]) => format!(
             "Baseline {}, Adaptive {} (default --threads {threads})",
             ranges(&baseline),
@@ -510,6 +511,15 @@ mod tests {
         let [baseline, adaptive] = select_cores(2, 6, small.chain(full))?;
         assert_eq!(ranges(&baseline), "8,10");
         assert_eq!(ranges(&adaptive), "12,14,16,18,20,22");
+        Ok(())
+    }
+
+    #[test]
+    fn adaptive_only_reserves_no_baseline_cores() -> Result<()> {
+        let [disabled, agents] = lane_cores(0, 1)?;
+        let [first, _] = lane_cores(1, 1)?;
+        assert!(ranges(&disabled).is_empty());
+        assert_eq!(ranges(&agents), ranges(&first));
         Ok(())
     }
 

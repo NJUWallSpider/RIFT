@@ -63,6 +63,8 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }
         Some(Command::Start {
             mps,
+            no_baseline,
+            no_verify,
             keep_input,
             yes,
             device_auth,
@@ -72,6 +74,8 @@ async fn dispatch(cli: Cli) -> Result<u8> {
         }) => {
             let args = SolveArgs {
                 mps,
+                no_baseline,
+                no_verify,
                 keep_input,
                 yes,
                 no_tui,
@@ -313,7 +317,15 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
     let python = bootstrap::prepare_solve(&mut config, yes, ui).await?;
     let backend = config.settings.solver.backend;
     let (worker, codex) = tokio::try_join!(
-        backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name())),
+        async {
+            if config.settings.solver.no_baseline {
+                Ok(None)
+            } else {
+                backend::Worker::probe_selected(backend, config.local_solvers.get(backend.name()))
+                    .await
+                    .map(Some)
+            }
+        },
         agent::auth::Installation::locate(),
     )
     .context(lang.pick(

@@ -1,6 +1,6 @@
 # Observer · Update
 
-Review the new Baseline and Adaptive activity, especially model binding and Lean proof progress.
+Review active lanes, especially model binding and Lean proof progress. Skip Baseline when its status is disabled and its log path is null.
 
 ```json
 {{observer_json}}

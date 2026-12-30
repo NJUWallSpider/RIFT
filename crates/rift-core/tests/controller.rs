@@ -58,6 +58,7 @@ impl Run {
 
     fn with_mode(sense: ObjectiveSense, gap: f64, no_verify: bool) -> Self {
         let config = ControllerConfig {
+            no_baseline: false,
             no_verify,
             model_id: ModelId::of(b"controller fixture"),
             objective_sense: sense,
@@ -209,6 +210,38 @@ impl Run {
         assert_eq!(self.controller.snapshot().phase, SessionPhase::Finalizing);
         self.event(Event::FinalizationCompleted);
         assert_eq!(self.controller.result().unwrap().status, reason);
+    }
+}
+
+#[test]
+fn a_disabled_baseline_is_absent_from_the_first_snapshot_and_rejects_events() {
+    let mut run = Run::min();
+    run.config.no_baseline = true;
+    let mut controller = Controller::new(run.id, run.config).unwrap();
+    let initial = controller.snapshot();
+    assert_eq!(
+        initial.baseline.status,
+        rift_core::state::LaneStatus::Disabled
+    );
+    assert!(initial.baseline.exit.is_none());
+    controller
+        .apply(controller.envelope(Event::SessionStarted, 0))
+        .unwrap();
+    let before = controller.snapshot().clone();
+    for event in [
+        Event::LaneStarted {
+            lane: Lane::Baseline,
+        },
+        Event::ClaimReceived {
+            lane: Lane::Baseline,
+            claim: agent_bound(1.),
+        },
+        Event::BaselineStatusReported {
+            native_status: "optimal".into(),
+        },
+    ] {
+        assert!(controller.apply(controller.envelope(event, 1)).is_err());
+        assert_eq!(controller.snapshot(), &before);
     }
 }
 
