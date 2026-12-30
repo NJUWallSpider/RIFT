@@ -87,6 +87,33 @@ pub struct ReplayOutcome {
     pub solver_dependencies: Vec<SolverDependency>,
 }
 
+impl ReplayOutcome {
+    /// Bind accepted evidence to the current model revision and session.
+    pub(crate) fn check_context(
+        &self,
+        binding: Option<&crate::event::ModelBinding>,
+        session: crate::SessionId,
+    ) -> Result<(), &'static str> {
+        if !crate::event::ModelBinding::for_proof(binding).is_ok_and(|b| {
+            Some(b.revision) == self.binding_revision && b.base_model_hash == self.base_model_hash
+        }) {
+            return Err(
+                "binding_mismatch: the submitted baseModel, module or dependencies differ from the passed binding. Rebuild the matching modules or bind the updated model and resubmit.",
+            );
+        }
+        if self.solver_dependencies.len() != self.solver_premise_count
+            || self
+                .solver_dependencies
+                .iter()
+                .enumerate()
+                .any(|(i, d)| d.position != i + 1 || d.session_id != session)
+        {
+            return Err("solver_premise: missing or foreign session record");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProofState {
     pub status: ProofStatus,

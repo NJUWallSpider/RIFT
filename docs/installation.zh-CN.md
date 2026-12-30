@@ -125,6 +125,26 @@ rift verify "My model.mps.gz" --run 76938b23
 
 `rift storage` 只读统计当前数据目录中的下载、工具和运行证据。在源码目录运行 `rift storage --source .` 还会统计 `target/`、`lean/.lake/`、`dist/` 与 `reports/`。可加 `--format json`。按文件逻辑大小计数，跳过软链接，同一硬链接文件只计算一次。不会清理或修改任何记录。
 
+## 结果速查
+
+| 看到的字段 | 可以得出的结论 |
+| --- | --- |
+| `status = time_limit` | 已到时限。进程可以返回 0。单看退出码无法判断是否有解或达标 |
+| `primal_trust = miplib_verified` | 候选解通过 MIPLIB 检查，目标值见 `primal_bound`。用 `verify` 可复核 |
+| `dual_trust = agent_reported` | 全局界来自 Agent 报告。即使 `relative_gap` 是 0，也不能按已证达标统计 |
+| `termination.trust = solver_reported` | 终止依据来自原生求解器，适用该求解器的容差 |
+| `termination.trust = lean_replayed` | 控制器采纳了核验过的证明。还应查看绑定、证明目标、原生公理和求解器前提 |
+| `no_verify = true` | 对照模式，可因未证明的报告终止。结合 `termination.trust` 判断实际来源 |
+| `schema_version = 4` | `--no-baseline` 关闭了基线。默认双路线继续使用 v3 |
+
+在解压目录或源码目录运行以下示例。目标参数是比例，0.0001 表示 0.01%。分析自己的数据时，按 `manifest.json` 的 `controller.relative_gap_limit` 分组，再给出对应目标。
+
+```bash
+python3 examples/read-results.py --target-gap 0.0001 examples/results/*.json
+```
+
+[标准库示例](../examples/read-results.py)逐行输出结论。三份脱敏样本均超时，其中两份已有目标值为 4 的可行解，一份同时存在未证明的零间隙。三份的 `target_met` 都是 `false`。脚本用于读取可信的历史记录。它不执行求解、证明核验或身份认证。[结果格式与依据](result-semantics.md#batch-analysis)
+
 ## 升级
 
 等正在运行的求解结束后，在新版本的解压目录或更新后的源码目录执行以下命令。无需先卸载。

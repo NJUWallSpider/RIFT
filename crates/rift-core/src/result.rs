@@ -10,6 +10,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod consistency;
+
+pub const BEST_SOLUTION: &str = "artifacts/solutions/best.sol";
+
 /// Only the Adaptive-only mode needs a new result and manifest version.
 /// The report and worker protocol stays at v3 in both modes.
 pub const ADAPTIVE_ONLY_VERSION: u32 = 4;
@@ -105,7 +109,7 @@ impl SolveResult {
             dual_source: dual.map(|d| d.source),
             primal_trust: primal.map(|p| p.trust),
             dual_trust: dual.map(|d| d.trust),
-            solution_artifact: primal.map(|_| "artifacts/solutions/best.sol".into()),
+            solution_artifact: primal.map(|_| BEST_SOLUTION.into()),
             solution_hash: effective.primal.map(|p| p.solution.artifact_id),
             baseline: (&snapshot.baseline).into(),
             adaptive: (&snapshot.adaptive).into(),

@@ -75,6 +75,8 @@ By default RIFT releases the input snapshot after the run. Use `rift solve model
 
 Use `--language en` or `--language zh` for prompts and the result summary. An explicit flag overrides `ui.language` in the configuration. `--output` writes an extra copy in an existing directory. If that fails during a solve, stderr gives the saved `result.json` path. [Recovery and exit codes](docs/result-semantics.md#read-a-result)
 
+For batch processing, use the [Python example and timeout cases](docs/result-semantics.md#batch-analysis). A time limit can return 0 with a useful feasible solution.
+
 ## What permits a stop?
 
 | Evidence | What the Controller can use |

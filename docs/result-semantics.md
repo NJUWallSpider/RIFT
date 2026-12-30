@@ -88,6 +88,24 @@ For example, the first example model ends with the following fields.
 
 When a verified Adaptive bound ends the run, `dual_source` is `"adaptive"` and both `dual_trust` and `termination.trust` are `"lean_replayed"`. The checked solution retains `"miplib_verified"` trust.
 
+## Batch analysis
+
+Run this from the extracted archive or source root with Python 3. The [example](../examples/read-results.py) uses only the standard library and accepts v3 and v4. Give it a common target as a fraction. To use the original tolerance for a run, read `controller.relative_gap_limit` in its `manifest.json`. When comparing runs with different targets, group them first.
+
+```bash
+python3 examples/read-results.py --target-gap 0.0001 examples/results/*.json
+```
+
+| Recorded case | Checked objective | Gap used for the target | Target met |
+| --- | ---: | --- | --- |
+| [Timed out before a solution](../examples/results/timeout-no-solution.json) | none | unknown | no |
+| [Timed out with an incumbent](../examples/results/timeout-with-solution.json) | 4 | unknown | no |
+| [Timed out with a reported gap of zero](../examples/results/timeout-unproved-gap.json) | 4 | unknown, pending proof | no |
+
+These anonymized fixture results demonstrate how to interpret saved evidence. The example produces one JSON line per result. It counts an optimal target only when a checked candidate, a supported bound, a qualifying gap and a solver or Lean decision agree. An `agent_reported` bound remains outside this metric, even with `--no-verify`. Infeasibility and unboundedness are separate outcomes. Use `status` for those categories. An exit code of 0 can also mean `time_limit`.
+
+The script reads local results you already trust. It does not validate files or verify proofs. Use `rift runs show ID` to read the run with its matching manifest. It checks recorded relationships, including the session, original model, proof goal, current binding and solver dependencies. This does not authenticate the producer of a copied directory.
+
 ## Verify a feasible solution
 
 A batch solve can write a final JSON file or stream events as JSON Lines.

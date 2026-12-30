@@ -2,7 +2,7 @@
 //! from historical events with the current controller.
 use crate::{config::data_dir, session::Manifest, tui::Lang};
 use anyhow::{Context, Result, bail, ensure};
-use rift_core::{SessionId, claim::TrustLevel, result::SolveResult, state::LaneStatus};
+use rift_core::{SessionId, result::BEST_SOLUTION, result::SolveResult};
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Read},
@@ -10,7 +10,6 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(super) const BEST: &str = "artifacts/solutions/best.sol";
 // Keep corrupt directories and large agent logs out of the listing path.
 const MAX_METADATA: u64 = 16 * 1024 * 1024;
 
@@ -170,44 +169,16 @@ pub(super) fn committed(
 }
 
 fn validate(r: &SolveResult, m: Option<&Manifest>) -> Result<()> {
-    let disabled = r.baseline.status == LaneStatus::Disabled;
-    ensure!(
-        r.schema_version == rift_core::result::schema_version(disabled),
-        "schema_version inconsistent with baseline.status"
-    );
-    ensure!(
-        r.status == r.termination.reason,
-        "status differs from termination.reason"
-    );
     if let Some(m) = m {
         ensure!(r.session_id == m.session_id, "manifest session_id mismatch");
         ensure!(
-            r.model_id == m.controller.model_id,
-            "manifest model_id mismatch"
-        );
-        ensure!(
-            r.objective_sense == m.controller.objective_sense
-                && r.no_verify == m.controller.no_verify
-                && disabled == m.controller.no_baseline
-                && disabled == m.baseline.is_none()
+            m.controller.no_baseline == m.baseline.is_none()
                 && r.schema_version == m.schema_version,
-            "result and manifest settings disagree"
+            "inconsistent run manifest"
         );
     }
-    match r.solution_artifact.as_deref() {
-        Some(BEST) => ensure!(
-            r.solution_hash.is_some()
-                && r.primal_trust == Some(TrustLevel::MiplibVerified)
-                && r.primal_bound.is_some(),
-            "invalid solution_hash or primal evidence"
-        ),
-        None => ensure!(
-            r.solution_hash.is_none() && r.primal_bound.is_none(),
-            "missing solution_artifact"
-        ),
-        Some(_) => bail!("unexpected solution_artifact path"),
-    }
-    Ok(())
+    r.validate_evidence(m.map(|m| &m.controller))
+        .map_err(anyhow::Error::msg)
 }
 
 impl Record {
@@ -239,7 +210,7 @@ impl Record {
     }
 
     pub fn solution(&self) -> Result<PathBuf> {
-        let path = self.root.join(BEST);
+        let path = self.root.join(BEST_SOLUTION);
         ensure!(
             path.symlink_metadata()
                 .with_context(|| format!("read {}", path.display()))?

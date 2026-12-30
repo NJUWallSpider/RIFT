@@ -361,3 +361,25 @@ fn show_reads_adaptive_only_and_labels_unproved_comparisons() {
         true
     );
 }
+
+pub(super) fn check_lean_record(f: &Fixture, result: &SolveResult) {
+    let id = result.session_id.to_string();
+    let text =
+        String::from_utf8(history(f, &["runs", "show", &id, "--language", "zh"]).stdout).unwrap();
+    for item in [
+        "绑定 #",
+        "核验",
+        "精确阈值",
+        "求解器前提",
+        "原生计算公理",
+        "支持终止的声明 ID",
+        result.proof.goal.as_ref().unwrap().target.as_ref().unwrap(),
+    ] {
+        assert!(text.contains(item), "{text}");
+    }
+    let raw = history(f, &["runs", "show", &id, "--format", "json"]);
+    assert_eq!(
+        serde_json::from_slice::<SolveResult>(&raw.stdout).unwrap(),
+        *result
+    );
+}

@@ -1,0 +1,80 @@
+{
+  "schema_version": 3,
+  "session_id": "00000000-0000-4000-8000-000000000003",
+  "model_id": "5fe1a89c25f47fee77869792351286a9d73c75254d67f94190109ecfd645f736",
+  "status": "time_limit",
+  "termination": {
+    "reason": "time_limit",
+    "elapsed_ms": 4000,
+    "trust": null,
+    "supporting_claims": []
+  },
+  "elapsed_seconds": 4.0,
+  "cleanup_seconds": 0.005,
+  "objective_sense": "minimize",
+  "no_verify": false,
+  "primal_bound": 4.0,
+  "dual_bound": 4.0,
+  "relative_gap": 0.0,
+  "gap": {
+    "kind": "finite",
+    "value": 0.0
+  },
+  "primal_source": "adaptive",
+  "dual_source": "adaptive",
+  "primal_trust": "miplib_verified",
+  "dual_trust": "agent_reported",
+  "solution_artifact": "artifacts/solutions/best.sol",
+  "solution_hash": "85c1a86c101dfcecc8e79811de4597425d9e71fb5b1eb8e9cd8cbb48a3dbdde8",
+  "baseline": {
+    "status": "cancelled",
+    "backend": "highs",
+    "primal_bound": null,
+    "dual_bound": null,
+    "native_exit": {
+      "kind": "cancelled",
+      "native_status": null,
+      "detail": null
+    },
+    "native_status": null
+  },
+  "adaptive": {
+    "status": "cancelled",
+    "backend": null,
+    "primal_bound": 4.0,
+    "dual_bound": 4.0,
+    "native_exit": {
+      "kind": "cancelled",
+      "native_status": null,
+      "detail": null
+    },
+    "native_status": null
+  },
+  "proof": {
+    "status": "interrupted",
+    "goal_id": 7,
+    "module": "RIFTGoal.G7",
+    "theorem": "solution",
+    "kind": "lower_bound",
+    "target": "9999/2500",
+    "dual": 3.9996,
+    "attempts": 0,
+    "snapshot": null,
+    "last_error": null,
+    "preload_ms": null,
+    "source_ms": null,
+    "goal_ms": null,
+    "replay": null,
+    "native_decide_recomputed": false
+  },
+  "proof_finished_ms": null,
+  "binding": null,
+  "statistics": {
+    "accepted_solutions": 1,
+    "accepted_dual_bounds": 1,
+    "revoked_claims": 0,
+    "conflicts": 0,
+    "adaptive_tokens": 0,
+    "observer_tokens": 0
+  }
+}

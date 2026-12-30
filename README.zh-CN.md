@@ -75,6 +75,8 @@ rift solve model.mps --format json --output result.json
 
 启动、下载确认和结果摘要使用 `--language zh` 指定的语言。也可以在配置文件的 `[ui]` 段设置 `language = "zh"`。`--output` 用于另存一份结果，目标目录需要事先创建。若求解中途无法写入副本，按终端提示取回主 `result.json`，无需重新求解。副本失败时退出码为 1，取消和求解错误仍优先返回 130 和 2。
 
+批量读取结果时，先看[结果速查和 Python 示例](docs/installation.zh-CN.md#结果速查)。超时也可能返回 0，同时保留有用的可行解。
+
 ## 什么时候可以结束求解
 
 | 证据 | Controller 如何使用 |

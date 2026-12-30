@@ -129,22 +129,10 @@ impl Controller {
             return;
         }
         if outcome.error.is_none()
-            && !ModelBinding::for_proof(self.snapshot.binding.as_ref()).is_ok_and(|b| {
-                Some(b.revision) == outcome.binding_revision
-                    && b.base_model_hash == outcome.base_model_hash
-            })
+            && let Err(error) =
+                outcome.check_context(self.snapshot.binding.as_ref(), self.snapshot.session_id)
         {
-            outcome.error = Some("binding_mismatch: the submitted baseModel, module or dependencies differ from the passed binding. Rebuild the matching modules or bind the updated model and resubmit.".into());
-        }
-        if outcome.error.is_none()
-            && (outcome.solver_dependencies.len() != outcome.solver_premise_count
-                || outcome
-                    .solver_dependencies
-                    .iter()
-                    .enumerate()
-                    .any(|(i, d)| d.position != i + 1 || d.session_id != self.snapshot.session_id))
-        {
-            outcome.error = Some("solver_premise: missing or foreign session record".into());
+            outcome.error = Some(error.into());
         }
         let error = outcome.error.clone();
         proof.replay = Some(outcome);

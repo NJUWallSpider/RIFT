@@ -56,6 +56,11 @@ impl Fixture {
 
     fn rift(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rift"));
+        // Keep native SDK overrides out of the deliberately unversioned
+        // worker fixture. The native integration suite exercises real SDKs.
+        for backend in ["highs", "scip", "gurobi", "copt"] {
+            command.env_remove(rift_core::dependencies::library_override(backend));
+        }
         command
             .env("LC_ALL", "C")
             .env("RIFT_WORKER_DIR", self.temp.path())
@@ -106,8 +111,10 @@ fn checked(output: Output, exit_code: i32) -> SolveResult {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
+    let result: SolveResult = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)));
+    result.validate_evidence(None).unwrap();
+    result
 }
 
 #[test]
@@ -1223,6 +1230,7 @@ fn real_lean_replay_requires_binding_and_rejects_replaced_model_dependencies() {
         "{events}\n{transcript}"
     );
     assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
+    history::check_lean_record(&f, &result);
     let binding = result.binding.as_ref().unwrap();
     assert_eq!(binding.status, rift_core::event::BindingStatus::Passed);
     assert!(binding.base_model_hash.is_some());
@@ -1394,6 +1402,7 @@ fn real_lean_solver_premises_expand_once_at_solve_and_never_during_replay() {
     let transcript = fs::read_to_string(root.join("adaptive/stderr.log")).unwrap_or_default();
     eprintln!("{transcript}");
     let result = checked(cmd, 0);
+    history::check_lean_record(&f, &result);
     let verdict = result.proof.replay.as_ref().unwrap();
     eprintln!(
         "Conditional Replay took {} ms including {} ms of solver checks",

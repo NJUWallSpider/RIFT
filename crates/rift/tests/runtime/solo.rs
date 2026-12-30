@@ -135,6 +135,7 @@ fn real_lean_adaptive_only_requires_binding_and_replay() {
     assert_eq!(result.termination.trust, Some(TrustLevel::LeanReplayed));
     assert_eq!(result.proof.status, ProofStatus::Verified);
     assert!(result.proof_finished_ms.is_some());
+    history::check_lean_record(&f, &result);
     let replay = result.proof.replay.unwrap();
     let binding = result.binding.unwrap();
     assert_eq!(replay.binding_revision, Some(binding.revision));

@@ -4,6 +4,8 @@ The [report header](report-v3.json) stays at version 3. Check `schema_version` b
 
 For v4, `baseline.status` is `disabled` and the backend, bounds and native exit are null. The manifest records `controller.no_baseline = true` and a null `baseline`. Do not map disabled to cancelled. Upgrade a v3-only reader to recognize v4 before enabling `--no-baseline`.
 
+The [batch reader](../examples/read-results.py) accepts both result versions. For older v3 results, treat missing optional fields as unknown. A present `manifest.json` ties a result to its recorded settings. Its optional `started_at_unix_ms` gives the start time in UTC. An older run without a timestamp is listed by result modification time. These manifest fields do not change the worker/report protocol.
+
 A report starts with a four-byte big-endian JSON length, followed by the header
 and exactly the declared number of artifact bytes.
 

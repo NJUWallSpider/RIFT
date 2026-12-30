@@ -209,7 +209,9 @@ impl Run {
         )));
         assert_eq!(self.controller.snapshot().phase, SessionPhase::Finalizing);
         self.event(Event::FinalizationCompleted);
-        assert_eq!(self.controller.result().unwrap().status, reason);
+        let result = self.controller.result().unwrap();
+        assert_eq!(result.status, reason);
+        result.validate_evidence(Some(&self.config)).unwrap();
     }
 }
 
@@ -1200,3 +1202,55 @@ fn baseline_can_finish_during_binding() {
 mod no_verify;
 #[path = "controller/recovery.rs"]
 mod recovery;
+
+#[test]
+fn result_evidence_rejects_stale_bindings_foreign_dependencies_and_changed_targets() {
+    use rift_core::result::SolveResult;
+    let mut run = Run::new(ObjectiveSense::Maximize, 0.0001);
+    run.primal(Lane::Baseline, 100.);
+    run.claim(Lane::Adaptive, agent_bound(100.));
+    run.finish(TerminationReason::Optimal);
+    let original = run.controller.result().unwrap();
+    let roundtrip: SolveResult =
+        serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    assert_eq!(original, roundtrip);
+    roundtrip.validate_evidence(Some(&run.config)).unwrap();
+    let reject = |change: fn(&mut SolveResult)| {
+        let mut changed = original.clone();
+        change(&mut changed);
+        assert!(
+            changed.validate_evidence(Some(&run.config)).is_err(),
+            "{changed:?}"
+        );
+    };
+    reject(|r| r.binding.as_mut().unwrap().revision += 1);
+    reject(|r| r.proof.replay.as_mut().unwrap().base_model_hash = Some(artifact()));
+    reject(|r| r.binding.as_mut().unwrap().status = BindingStatus::Failed);
+    reject(|r| r.proof.replay.as_mut().unwrap().error = Some("rejected".into()));
+    reject(|r| r.proof.goal.as_mut().unwrap().target = Some("-100".into()));
+    reject(|r| r.proof.goal.as_mut().unwrap().goal_id += 1);
+    reject(|r| r.proof.goal.as_mut().unwrap().dual = Some(number(100.)));
+    reject(|r| r.proof.replay.as_mut().unwrap().solver_premise_count += 1);
+    reject(|r| r.proof.replay.as_mut().unwrap().native_axiom_count += 1);
+    reject(|r| r.model_id = ModelId::of(b"other"));
+    reject(|r| r.no_verify = true);
+    reject(|r| r.proof_finished_ms = None);
+    reject(|r| r.termination.supporting_claims.clear());
+    reject(|r| r.dual_trust = Some(TrustLevel::AgentReported));
+    let mut foreign = original.clone();
+    let replay = foreign.proof.replay.as_mut().unwrap();
+    replay.solver_dependencies.push(
+        serde_json::from_value(serde_json::json!({
+            "position":1,"kind":"lower_bound","session_id":uuid::Uuid::new_v4(),
+            "request_id":"example","solver":"highs","solver_version":"fixture",
+            "native_status":"optimal","sense":"minimize","offset":"0","model_hash":"1",
+            "backend_model_hash":"2","adapter_hash":"3","native_hash":"4","receipt_hash":"5",
+            "model_key":"6","snapshot_hash":"7","registration_ms":1,"expansion_ms":1
+        }))
+        .unwrap(),
+    );
+    replay.solver_premise_count = 1;
+    assert!(foreign.validate_evidence(Some(&run.config)).is_err());
+    foreign.proof.replay.as_mut().unwrap().solver_dependencies[0].session_id = foreign.session_id;
+    foreign.validate_evidence(Some(&run.config)).unwrap();
+}
