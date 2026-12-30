@@ -140,30 +140,6 @@ fn comparison_and_time_limits_distinguish_feasibility_from_global_status() {
     );
     let f = Fixture::new();
     let output = f
-        .solve("incumbent_hold", 4., true, "text")
-        .args(["--language", "zh"])
-        .env("RIFT_TEST_CODEX_SCENARIO", "open_gap")
-        .output()
-        .unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    for label in [
-        "时间耗尽",
-        "最佳可行解 4",
-        "可用下界 未知",
-        "Agent 报告 3.2",
-        "20%",
-        "尚未证明",
-        "best.sol",
-    ] {
-        assert!(text.contains(label), "{text}");
-    }
-    let f = Fixture::new();
-    let output = f
         .solve("infeasible", 5., true, "text")
         .args(["--language", "zh"])
         .output()

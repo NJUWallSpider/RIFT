@@ -1119,18 +1119,39 @@ fn unfinished_run_preserves_twenty_percent_gap_with_or_without_observer() {
         let mut command = f.rift();
         command
             .arg(&f.model)
-            .args(["--no-tui", "--format", "json", "--time-limit", "8"]);
-        if !observe {
-            command.arg("--no-observer");
+            .args(["--no-tui", "--time-limit", "8"]);
+        if observe {
+            command.args(["--format", "json"]);
+        } else {
+            command.args(["--no-observer", "--language", "zh"]);
         }
-        let result = checked(
-            command
-                .env("RIFT_TEST_SCENARIO", "incumbent_hold")
-                .env("RIFT_TEST_CODEX_SCENARIO", "open_gap")
-                .output()
-                .unwrap(),
-            0,
-        );
+        let output = command
+            .env("RIFT_TEST_SCENARIO", "incumbent_hold")
+            .env("RIFT_TEST_CODEX_SCENARIO", "open_gap")
+            .output()
+            .unwrap();
+        let result = if observe {
+            checked(output, 0)
+        } else {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8(output.stdout).unwrap();
+            for label in [
+                "时间耗尽",
+                "最佳可行解 4",
+                "可用下界 未知",
+                "Agent 报告 3.2",
+                "20%",
+                "尚未证明",
+                "best.sol",
+            ] {
+                assert!(text.contains(label), "{text}");
+            }
+            serde_json::from_slice(&fs::read(f.root().join("result.json")).unwrap()).unwrap()
+        };
         assert_eq!(result.status, TerminationReason::TimeLimit);
         assert!(
             f.root()
