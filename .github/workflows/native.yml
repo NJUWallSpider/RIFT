@@ -106,7 +106,9 @@ jobs:
           export RIFT_DATA_DIR="$RUNNER_TEMP/rift-data"
           "$release/bin/rift" start --plan --language en | grep -F "Downloads"
           "$release/bin/rift" start --plan --no-verify --language en >"$RUNNER_TEMP/plan"
-          ! grep -E 'Lean|Mathlib|elan' "$RUNNER_TEMP/plan"
+          if grep -E 'Lean|Mathlib|elan' "$RUNNER_TEMP/plan"; then
+            exit 1
+          fi
           test ! -e "$RIFT_DATA_DIR"
           if "$release/bin/rift" setup </dev/null 2>"$RUNNER_TEMP/approval.log"; then
             exit 1
