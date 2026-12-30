@@ -366,28 +366,57 @@ pub(crate) async fn preview(config: &SolveConfig, bundled: bool, device_auth: bo
     let lang = Preferences::from_ui(&config.settings.ui).lang;
     let inventory = Inventory::inspect(!config.settings.solver.no_verify).await?;
     let downloads = inventory.for_solve(config, true)?;
+    crate::tui::write_report(|out| {
+        write_preview(
+            out,
+            config,
+            lang,
+            bundled,
+            device_auth,
+            &inventory,
+            &downloads,
+        )
+    })
+}
+
+fn write_preview(
+    out: &mut dyn Write,
+    config: &SolveConfig,
+    lang: Lang,
+    bundled: bool,
+    device_auth: bool,
+    inventory: &Inventory,
+    downloads: &Downloads,
+) -> Result<()> {
     if bundled {
-        println!(
+        writeln!(
+            out,
             "{}",
             lang.pick(
                 "Bundled example · expected objective 4",
                 "内置示例 · 预期目标值为 4"
             )
-        );
+        )?;
     }
-    describe(config, lang, &mut io::stdout().lock())?;
+    describe(config, lang, out)?;
     let checker = rift_core::miplib::version().unwrap_or_else(|err| format!("{err}"));
-    println!("{} · {checker}", lang.pick("Solution checker", "解检查器"));
-    println!(
+    writeln!(
+        out,
+        "{} · {checker}",
+        lang.pick("Solution checker", "解检查器")
+    )?;
+    writeln!(
+        out,
         "{} · {}",
         lang.pick("Config", "配置"),
         crate::config::config_path()?.display()
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{} · {}",
         lang.pick("Results", "结果目录"),
         dependencies::data_dir()?.join("runs").display()
-    );
+    )?;
     let mut reuse = Vec::new();
     if let Ok((_, version)) = &inventory.uv {
         reuse.push(format!("uv {version}"));
@@ -426,10 +455,11 @@ pub(crate) async fn preview(config: &SolveConfig, bundled: bool, device_auth: bo
                     backend.name(),
                     path.display()
                 )),
-                Err(err) => println!(
+                Err(err) => writeln!(
+                    out,
                     "{} · {err:#}",
                     lang.pick("Reinstall RIFT", "请重新安装 RIFT")
-                ),
+                )?,
             }
             if matches!(status, SolverStatus::Local(_) | SolverStatus::Cached) {
                 reuse.push(status.row(*backend, lang).summary(lang == Lang::Zh));
@@ -441,7 +471,7 @@ pub(crate) async fn preview(config: &SolveConfig, bundled: bool, device_auth: bo
     }
     for (key, required, item) in crate::runtime::resources::diagnose(config.budget) {
         if required || item.is_ok() {
-            println!("{key} · {}", item.unwrap_or_else(|e| format!("{e:#}")));
+            writeln!(out, "{key} · {}", item.unwrap_or_else(|e| format!("{e:#}")))?;
         }
     }
     let list = |items: Vec<String>| {
@@ -451,18 +481,19 @@ pub(crate) async fn preview(config: &SolveConfig, bundled: bool, device_auth: bo
             items.join(", ")
         }
     };
-    println!("{} · {}", lang.pick("Reuse", "将复用"), list(reuse));
-    println!(
+    writeln!(out, "{} · {}", lang.pick("Reuse", "将复用"), list(reuse))?;
+    writeln!(
+        out,
         "{} · {}",
         lang.pick("Downloads", "将下载"),
         list(downloads.labels(lang))
-    );
+    )?;
     if downloads.lean {
-        println!("{}",lang.pick("First install on disk · Lean project ~2–2.3 GB + toolchain ~3.3 GB, plus Python, solver and temporary files. Cached components are reused.", "首次安装占用 · Lean 项目约 2–2.3 GB，工具链约 3.3 GB，另需 Python、求解器和临时空间。已有缓存可复用。"));
+        writeln!(out, "{}",lang.pick("First install on disk · Lean project ~2–2.3 GB + toolchain ~3.3 GB, plus Python, solver and temporary files. Cached components are reused.", "首次安装占用 · Lean 项目约 2–2.3 GB，工具链约 3.3 GB，另需 Python、求解器和临时空间。已有缓存可复用。"))?;
         if let Err(e) = prerequisites(lang) {
-            println!("{e:#}");
+            writeln!(out, "{e:#}")?;
         }
     }
-    println!("{} · rift login{}",lang.pick("Sign-in and remote availability unknown. Remove --plan to review downloads, check sign-in and solve","登录与远端可用性未知。去掉 --plan 即可确认下载、检查登录并启动求解"),if device_login(device_auth){" --device-auth"}else{""});
+    writeln!(out, "{} · rift login{}",lang.pick("Sign-in and remote availability unknown. Remove --plan to review downloads, check sign-in and solve","登录与远端可用性未知。去掉 --plan 即可确认下载、检查登录并启动求解"),if device_login(device_auth){" --device-auth"}else{""})?;
     Ok(())
 }

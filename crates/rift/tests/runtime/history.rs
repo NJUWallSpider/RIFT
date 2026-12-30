@@ -338,6 +338,10 @@ fn show_reads_adaptive_only_and_labels_unproved_comparisons() {
         0,
     );
     let id = result.session_id.to_string();
+    for (language, warning) in [("en", "Unverified Agent report"), ("zh", "Agent 未证报告")] {
+        let out = history(&f, &["runs", "list", "--language", language]);
+        assert!(String::from_utf8(out.stdout).unwrap().contains(warning));
+    }
     let show = history(&f, &["runs", "show", &id]);
     let text = String::from_utf8(show.stdout).unwrap();
     for term in [
@@ -382,4 +386,62 @@ pub(super) fn check_lean_record(f: &Fixture, result: &SolveResult) {
         serde_json::from_slice::<SolveResult>(&raw.stdout).unwrap(),
         *result
     );
+}
+
+#[test]
+fn closing_a_read_only_pipe_is_quiet_and_preserves_the_record() {
+    let f = Fixture::new();
+    let id = result(&f);
+    let original = fs::read(f.root().join("result.json")).unwrap();
+    for args in [
+        &["runs", "list"][..],
+        &["runs", "list", "--format", "json"],
+        &["runs", "show", &id],
+        &["runs", "show", &id, "--format", "json"],
+        &["verify", "input model.mps", "--run", &id],
+        &["storage", "--format", "json"],
+        &["start", "--plan", "--no-verify"],
+        &["doctor", "--language", "zh"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = f
+            .rift()
+            .current_dir(f.temp.path())
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    // A full output device must still fail. It is not a reader closing its end.
+    #[cfg(target_os = "linux")]
+    {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let out = f
+            .rift()
+            .args(["runs", "show", &id, "--format", "json"])
+            .stdout(full)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("os error 28")
+        );
+    }
+    assert_eq!(fs::read(f.root().join("result.json")).unwrap(), original);
 }

@@ -106,32 +106,38 @@ pub(crate) fn storage(source: Option<&Path>, display: ReadOptions) -> Result<u8>
             measure("research", vec![src.join("reports")], &mut seen),
         ));
     }
-    if display.format == ReadFormat::Json {
-        println!(
-            "{}",
-            serde_json::json!({"schema_version":1,"groups":groups.iter().map(|(_,group)|group).collect::<Vec<_>>()})
-        );
-    } else {
-        println!(
-            "{}",
-            lang.pick(
-                "Logical file sizes · read only, links and inaccessible paths skipped",
-                "文件逻辑大小 · 只读，跳过软链接和不可访问项"
-            )
-        );
-        for (label, group) in groups {
-            println!(
-                "{label} · {:.2} MiB · {} {} · {} {}",
-                group.bytes as f64 / 1_048_576.,
-                group.files,
-                lang.pick("files", "个文件"),
-                lang.pick("skipped", "跳过"),
-                group.skipped
-            );
-            for dir in group.roots {
-                println!("  {}", dir.display());
+    crate::tui::write_report(|out| {
+        if display.format == ReadFormat::Json {
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"schema_version":1,"groups":groups.iter().map(|(_,group)|group).collect::<Vec<_>>()})
+            )?;
+        } else {
+            writeln!(
+                out,
+                "{}",
+                lang.pick(
+                    "Logical file sizes · read only, links and inaccessible paths skipped",
+                    "文件逻辑大小 · 只读，跳过软链接和不可访问项"
+                )
+            )?;
+            for (label, group) in groups {
+                writeln!(
+                    out,
+                    "{label} · {:.2} MiB · {} {} · {} {}",
+                    group.bytes as f64 / 1_048_576.,
+                    group.files,
+                    lang.pick("files", "个文件"),
+                    lang.pick("skipped", "跳过"),
+                    group.skipped
+                )?;
+                for dir in group.roots {
+                    writeln!(out, "  {}", dir.display())?;
+                }
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(0)
 }

@@ -211,52 +211,56 @@ impl Report {
             .0
             .iter()
             .all(|check| !check.required || check.status == "ready");
-        if format == ReadFormat::Json {
-            let json = serde_json::json!({"schema_version":1,"platform":crate::session::target(),"ready":ready,"checks":self.0});
-            println!("{json}");
-            return Ok(ready);
-        }
-        let title = if ready {
-            lang.pick("Local requirements met", "本地准备就绪")
-        } else {
-            lang.pick("Not ready", "尚未就绪")
-        };
-        println!(
-            "{title} · {} · {}",
-            crate::session::target(),
-            lang.pick("Remote service and quota unchecked", "未检查远端服务和额度")
-        );
-        for (index, title) in [
-            lang.pick("Must fix", "必须修复"),
-            lang.pick("Optional", "按需安装"),
-            lang.pick("Ready", "已就绪"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut heading = false;
-            for check in &self.0 {
-                let group = if check.status == "ready" {
-                    2
-                } else if check.required {
-                    0
-                } else {
-                    1
-                };
-                if group != index {
-                    continue;
-                }
-                if !heading {
-                    println!("\n{title}");
-                    heading = true;
-                }
-                print!("  {:<20} {}", check.id, check.detail);
-                if let Some(repair) = &check.remedy {
-                    print!(" → {repair}");
-                }
-                println!();
+        crate::tui::write_report(|out| {
+            if format == ReadFormat::Json {
+                let json = serde_json::json!({"schema_version":1,"platform":crate::session::target(),"ready":ready,"checks":self.0});
+                writeln!(out, "{json}")?;
+                return Ok(());
             }
-        }
+            let title = if ready {
+                lang.pick("Local requirements met", "本地准备就绪")
+            } else {
+                lang.pick("Not ready", "尚未就绪")
+            };
+            writeln!(
+                out,
+                "{title} · {} · {}",
+                crate::session::target(),
+                lang.pick("Remote service and quota unchecked", "未检查远端服务和额度")
+            )?;
+            for (index, title) in [
+                lang.pick("Must fix", "必须修复"),
+                lang.pick("Optional", "按需安装"),
+                lang.pick("Ready", "已就绪"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut heading = false;
+                for check in &self.0 {
+                    let group = if check.status == "ready" {
+                        2
+                    } else if check.required {
+                        0
+                    } else {
+                        1
+                    };
+                    if group != index {
+                        continue;
+                    }
+                    if !heading {
+                        writeln!(out, "\n{title}")?;
+                        heading = true;
+                    }
+                    write!(out, "  {:<20} {}", check.id, check.detail)?;
+                    if let Some(repair) = &check.remedy {
+                        write!(out, " → {repair}")?;
+                    }
+                    writeln!(out)?;
+                }
+            }
+            Ok(())
+        })?;
         Ok(ready)
     }
 }

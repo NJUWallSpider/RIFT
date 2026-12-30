@@ -55,6 +55,22 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+/// An early reader exit is normal for short reports piped to tools such as head.
+/// Solver output, active terminals and persistence have separate error policies.
+pub(crate) fn write_report(render: impl FnOnce(&mut dyn io::Write) -> Result<()>) -> Result<()> {
+    let mut out = io::stdout().lock();
+    let result = render(&mut out).and_then(|_| Ok(io::Write::flush(&mut out)?));
+    match result {
+        Err(e)
+            if e.downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
 /// Keep the archive's copyable commands usable before users add bin/ to PATH.
 pub(crate) fn command_name() -> &'static str {
     if std::env::args_os()

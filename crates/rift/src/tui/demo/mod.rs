@@ -323,12 +323,7 @@ pub fn run(plain: bool, lang: Lang, theme: Theme) -> Result<()> {
         || !io::stdout().is_terminal()
         || std::env::var_os("TERM").is_some_and(|t| t == "dumb")
     {
-        if let Err(e) = text_tour(lang, io::stdout().lock())
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
-            return Err(e.into());
-        }
-        return Ok(());
+        return super::write_report(|out| Ok(text_tour(lang, out)?));
     }
     let mut app = app(lang, Mode::resolve(theme));
     let mut recording = Recording::load(&app.info)?;

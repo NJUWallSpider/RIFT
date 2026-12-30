@@ -88,25 +88,21 @@ fn copy_frozen(source: &Path, path: &Path) -> Result<blake3::Hash> {
 
 fn verify_solution(model: &Path, path: &Path, model_id: ModelId) -> Result<u8> {
     let checker = SolutionChecker::new(model)?;
-    match checker.check(path, || false) {
-        Ok(checked) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "accepted": true,
-                    "model_id": model_id,
-                    "trust": "miplib_verified",
-                    "quality": checked.quality,
-                })
-            );
-            Ok(0)
-        }
-        Err(diagnostic) => {
-            println!(
-                "{}",
-                serde_json::json!({ "accepted": false, "diagnostic": diagnostic })
-            );
-            Ok(1)
-        }
-    }
+    let (code, report) = match checker.check(path, || false) {
+        Ok(checked) => (
+            0,
+            serde_json::json!({
+                "accepted": true,
+                "model_id": model_id,
+                "trust": "miplib_verified",
+                "quality": checked.quality,
+            }),
+        ),
+        Err(diagnostic) => (
+            1,
+            serde_json::json!({ "accepted": false, "diagnostic": diagnostic }),
+        ),
+    };
+    crate::tui::write_report(|out| Ok(writeln!(out, "{report}")?))?;
+    Ok(code)
 }
