@@ -71,9 +71,47 @@ pub struct Entry {
     pub repeats: u32,
 }
 
+/// Per-goal timing is separate from the run-wide proof submission count.
+#[derive(Debug, Default)]
+pub struct GoalProgress {
+    pub id: u64,
+    pub published_ms: Option<u64>,
+    pub ready_ms: Option<u64>,
+    pub submitted_ms: Option<u64>,
+}
+
+impl GoalProgress {
+    fn record(&mut self, event: &Value, ms: u64) {
+        let Some(id) = event["goal_id"].as_u64() else {
+            return;
+        };
+        // Goal IDs are increasing event IDs. Ignore late activity for an old goal.
+        if id < self.id {
+            return;
+        }
+        if id != self.id {
+            *self = Self {
+                id,
+                ..Self::default()
+            };
+        }
+        match event["type"].as_str() {
+            Some("proof_goal_published") => {
+                self.published_ms.get_or_insert(ms);
+            }
+            Some("proof_goal_ready") => {
+                self.ready_ms.get_or_insert(ms);
+            }
+            Some("proof_submitted") => self.submitted_ms = Some(ms),
+            _ => {}
+        }
+    }
+}
+
 /// Claim facts kept so later verification lines can name their lane and kind.
 #[derive(Default)]
 pub struct Timeline {
+    pub goal: GoalProgress,
     pub entries: VecDeque<Entry>,
     claims: BTreeMap<u64, (Who, &'static str)>,
     lang_zh: bool,
@@ -119,6 +157,7 @@ impl Timeline {
     fn parse(&mut self, event: &Value) -> Vec<Entry> {
         let id = event["id"].as_u64().unwrap_or_default();
         let ms = event["elapsed_ms"].as_u64().unwrap_or_default();
+        self.goal.record(event, ms);
         let who = match event["lane"].as_str() {
             Some("baseline") => Who::Baseline,
             Some("adaptive") => Who::Adaptive,
@@ -173,6 +212,7 @@ impl Timeline {
                 ));
             }
             "proof_goal_published"
+            | "proof_goal_ready"
             | "proof_submitted"
             | "replay_completed"
             | "proof_goal_failed" => {
@@ -181,6 +221,9 @@ impl Timeline {
                         Severity::Info,
                         self.t("Proof goal published", "已发布证明目标"),
                     ),
+                    Some("proof_goal_ready") => {
+                        (Severity::Info, self.t("Ready for proof", "证明目标已就绪"))
+                    }
                     Some("proof_submitted") => {
                         (Severity::Info, self.t("Proof submitted", "已提交证明"))
                     }
@@ -681,6 +724,26 @@ mod tests {
         assert_eq!(entries[0].severity, Severity::Warn);
         assert!(entries[1].text.contains("first block"));
         assert_eq!(entries[2].severity, Severity::Good);
+    }
+
+    #[test]
+    fn timing_resets_when_a_new_goal_replaces_a_submitted_one() {
+        let mut timeline = Timeline::new(false);
+        for line in [
+            r#"{"elapsed_ms":10,"type":"proof_goal_published","goal_id":1}"#,
+            r#"{"elapsed_ms":20,"type":"proof_goal_ready","goal_id":1}"#,
+            r#"{"elapsed_ms":22,"type":"proof_submitted","goal_id":1}"#,
+        ] {
+            timeline.push_line(line.as_bytes());
+        }
+        assert_eq!(timeline.goal.ready_ms, Some(20));
+        assert_eq!(timeline.goal.submitted_ms, Some(22));
+        timeline.push_line(br#"{"elapsed_ms":50,"type":"proof_goal_published","goal_id":7}"#);
+        timeline.push_line(br#"{"elapsed_ms":70,"type":"proof_goal_ready","goal_id":1}"#);
+        assert_eq!(timeline.goal.id, 7);
+        assert_eq!(timeline.goal.published_ms, Some(50));
+        assert_eq!(timeline.goal.ready_ms, None);
+        assert_eq!(timeline.goal.submitted_ms, None);
     }
 
     #[test]

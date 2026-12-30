@@ -19,6 +19,7 @@ jobs:
       - name: Check source and release documentation
         run: |
           python3 scripts/release-files.py
+          python3 -B scripts/test-imports.py
           cargo fmt --all -- --check
       - name: Check unit tests
         run: |

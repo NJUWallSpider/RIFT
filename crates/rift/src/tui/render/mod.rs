@@ -5,6 +5,7 @@ mod header;
 mod lanes;
 mod overlay;
 mod plot;
+mod progress;
 mod proof;
 mod rift;
 pub(crate) use rift::gap_text;
@@ -128,7 +129,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         0
     };
     let line_rows = u16::from(height >= 14);
-    let extra = height.saturating_sub(3 + lane_rows + 1 + guide_rows + line_rows);
+    let extra = height.saturating_sub(3 + lane_rows + 2 + guide_rows + line_rows);
     let graph = if extra >= 5 {
         (extra * 2 / 3).max(5).min(extra).min(16)
     } else {
@@ -139,7 +140,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         Constraint::Length(graph),
         Constraint::Length(line_rows),
         Constraint::Length(lane_rows),
-        Constraint::Length(1),
+        Constraint::Length(2),
         Constraint::Fill(1),
         Constraint::Length(guide_rows),
     ]);
@@ -164,7 +165,7 @@ fn overview(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
     }
     rule(frame, separator, cx);
     lanes::draw(frame, inset(lanes), cx);
-    proof::summary(frame, inset(proof), cx);
+    progress::draw(frame, inset(proof), cx);
     if rest.height >= 5 {
         rule(frame, rest, cx);
         rest.y += 1;

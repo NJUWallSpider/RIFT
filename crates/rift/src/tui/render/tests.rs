@@ -15,9 +15,19 @@ use rift_core::{
 };
 
 pub fn screen(app: &App, state: &SolveSnapshot, width: u16, height: u16) -> (String, Palette) {
+    screen_at(app, state, width, height, 5_000)
+}
+
+pub fn screen_at(
+    app: &App,
+    state: &SolveSnapshot,
+    width: u16,
+    height: u16,
+    ms: u64,
+) -> (String, Palette) {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal
-        .draw(|frame| draw(frame, app, state, &[], 5_000))
+        .draw(|frame| draw(frame, app, state, &[], ms))
         .expect("draw");
     let buffer = terminal.backend().buffer();
     let mut text = String::new();
@@ -269,7 +279,7 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
             ] {
                 let (text, _) = screen(&app, &state, width, height);
                 assert!(text.contains(lang.pick("matched", "一致")), "{text}");
-                app.view = View::Proof;
+                app.select(View::Proof);
                 let (detail, _) = screen(&app, &state, width, height);
                 for label in ["Demand.base", "#2", lang.pick("matched", "一致"), "PASS"] {
                     assert!(
@@ -277,14 +287,14 @@ fn binding_and_proof_finish_are_independent_of_the_observer() -> anyhow::Result<
                         "{label} in {width}x{height}\n{detail}"
                     );
                 }
-                app.view = View::Overview;
+                app.select(View::Overview);
                 if width >= 76 {
                     assert!(text.contains("SOLVING"), "{text}");
                 }
                 assert!(!text.contains(lang.pick("Proof accepted", "证明已验收")));
                 assert!(
-                    text.contains(lang.pick("PRIMAL", "原始界"))
-                        && text.contains(lang.pick("DUAL", "对偶界")),
+                    text.contains(lang.pick("BEST", "最佳可行解"))
+                        && text.contains(lang.pick("LOWER BOUND", "可用下界")),
                     "{text}"
                 );
             }
@@ -534,7 +544,7 @@ fn dump_frames() {
             (40, 12),
         ] {
             for view in View::ALL {
-                app.view = view;
+                app.select(view);
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal
                     .draw(|frame| draw(frame, &app, &state, &points, 162_000))
@@ -615,4 +625,52 @@ fn ansi_frames() {
         }
         std::fs::write(format!("{dir}/{name}.ansi"), out).unwrap();
     }
+}
+
+#[test]
+fn import_marker_and_clipped_log_are_local_and_optional() -> anyhow::Result<()> {
+    let args = crate::cli::Cli::try_parse_from(["rift", "fixture.mps", "--no-observer"])?;
+    let config = Settings::default().resolve(args.solve)?;
+    let temp = tempfile::tempdir()?;
+    let paths = SessionPaths::create(temp.path(), SessionId(uuid::Uuid::new_v4()), false)?;
+    let tools = paths.root.join("tools");
+    std::fs::create_dir(&tools)?;
+    let marker = tools.join("import-progress.json");
+    let mut app = App::new(&paths, &config, Mode::Dark);
+    app.lang = Lang::En;
+    let (mut state, _) = scenario(&mut app);
+    for (stage, label) in [("queued", "Queued"), ("building", "Building")] {
+        std::fs::write(
+            &marker,
+            serde_json::to_vec(&serde_json::json!({"stage":stage,"module":"Mathlib.Data.Finset"}))?,
+        )?;
+        assert!(app.poll()?);
+        assert!(!app.poll()?);
+        let text = screen(&app, &state, 80, 24).0;
+        assert!(
+            text.contains(label)
+                && text.contains("on the clock")
+                && text.contains("Mathlib.Data.Finset"),
+            "{text}"
+        );
+        app.select(View::Proof);
+        let detail = screen(&app, &state, 160, 45).0;
+        assert!(detail.contains("tools/imports.log"), "{detail}");
+        app.select(View::Overview);
+    }
+    std::fs::write(marker, "{")?;
+    assert!(app.poll()?);
+    state.pending_verifications = 2;
+    let text = screen(&app, &state, 80, 24).0;
+    assert!(
+        text.contains("checking candidates 2") && !text.contains("Mathlib.Data.Finset"),
+        "{text}"
+    );
+    std::fs::write(paths.input.join("baseline.log"), vec![b'x'; 200_000])?;
+    assert!(app.poll()?);
+    assert!(screen(&app, &state, 40, 12).0.contains("Clipped · 5"));
+    app.select(View::Proof);
+    let detail = screen(&app, &state, 200, 45).0;
+    assert!(detail.contains("input/baseline.log"), "{detail}");
+    Ok(())
 }

@@ -145,7 +145,32 @@ pub struct Info {
     pub memory_mib: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportStage {
+    Queued,
+    Building,
+}
+
+#[derive(Debug, Eq, PartialEq, serde::Deserialize)]
+pub struct Import {
+    pub module: String,
+    pub stage: ImportStage,
+}
+
+impl Import {
+    fn read(root: &std::path::Path) -> Option<Self> {
+        use std::io::Read;
+        let file = std::fs::File::open(root.join("tools/import-progress.json")).ok()?;
+        let mut progress: Self = serde_json::from_reader(file.take(1024)).ok()?;
+        progress.module = super::feed::first_line(&progress.module, 210);
+        Some(progress)
+    }
+}
+
 pub struct Feeds {
+    pub root: Option<std::path::PathBuf>,
+    pub import: Option<Import>,
     pub timeline: Timeline,
     pub transcript: Transcript,
     pub reports: Reports,
@@ -156,6 +181,8 @@ pub struct Feeds {
 impl Feeds {
     pub fn new(lang: Lang, paths: Option<&SessionPaths>) -> Self {
         Self {
+            root: paths.map(|p| p.root.clone()),
+            import: None,
             timeline: Timeline::new(lang == Lang::Zh),
             transcript: Transcript::default(),
             reports: Reports::default(),
@@ -183,7 +210,10 @@ impl Feeds {
         let Some([events, transcript, reports, baseline]) = &mut self.tails else {
             return Ok(false);
         };
-        let mut changed = events.poll(|line| self.timeline.push_line(line))?;
+        let import = self.root.as_deref().and_then(Import::read);
+        let mut changed = self.import != import;
+        self.import = import;
+        changed |= events.poll(|line| self.timeline.push_line(line))?;
         changed |= transcript.poll(|line| self.transcript.push_line(line))?;
         changed |= reports.poll(|line| self.reports.push_line(line))?;
         changed |= baseline.poll(|line| self.baseline.push_line(line))?;
@@ -251,11 +281,12 @@ impl App {
         self.feeds.poll()
     }
 
-    fn select(&mut self, view: View) {
+    pub(super) fn select(&mut self, view: View) {
         if self.view != view {
             self.view = view;
             self.scroll_end.set(0);
-            self.follow = true;
+            // The evidence view starts at the conclusion, unlike live log streams.
+            self.follow = view != View::Proof;
             self.scroll = 0;
         }
     }

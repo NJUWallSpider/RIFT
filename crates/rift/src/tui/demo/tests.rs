@@ -248,3 +248,60 @@ fn export_demo_frames() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn dashboard_uses_the_current_goal_clock_and_original_objective_sense() -> Result<()> {
+    use crate::tui::{app::View, render::tests::screen_at};
+    for lang in [Lang::En, Lang::Zh] {
+        let mut app = app(lang, Mode::Dark);
+        let mut r = Recording::load(&app.info)?;
+        for (ms, stage, age) in [
+            (94_000, lang.pick("no submission", "待提交"), "00:00"),
+            (331_000, lang.pick("no submission", "待提交"), "03:57"),
+            (331_163, lang.pick("submitted", "已提交"), "00:00"),
+        ] {
+            let (state, _) = r.seek(&mut app, ms);
+            for (w, h) in [(40, 12), (80, 24), (140, 38)] {
+                let frame = screen_at(&app, state, w, h, ms).0;
+                for marker in [
+                    "G45",
+                    stage,
+                    age,
+                    lang.pick("checked", "已检查"),
+                    lang.pick("LOWER BOUND", "可用下界"),
+                ] {
+                    assert!(frame.contains(marker), "missing {marker} at {ms}\n{frame}");
+                }
+                if w >= 80 {
+                    assert!(
+                        frame.contains("0.9999")
+                            && frame.contains(lang.pick("Agent claim 1", "Agent 报告 1"))
+                            && frame.contains("#2"),
+                        "{frame}"
+                    );
+                }
+            }
+        }
+        let (state, _) = r.seek(&mut app, 331_429);
+        app.select(View::Proof);
+        let frame = screen_at(&app, state, 40, 12, 331_429).0;
+        assert!(
+            frame
+                .lines()
+                .nth(3)
+                .unwrap()
+                .contains(lang.pick("SOLVED", "已达标")),
+            "{frame}"
+        );
+        app.select(View::Overview);
+        let mut state = r.seek(&mut app, 94_000).0.clone();
+        state.objective_sense = rift_core::bounds::ObjectiveSense::Maximize;
+        let frame = screen_at(&app, &state, 80, 24, 94_000).0;
+        assert!(
+            frame.contains(lang.pick("UPPER BOUND", "可用上界")) && frame.contains("≤ 0.9999"),
+            "{frame}"
+        );
+        assert!(!frame.contains("03:57"));
+    }
+    Ok(())
+}

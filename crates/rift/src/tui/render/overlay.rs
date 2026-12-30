@@ -73,10 +73,11 @@ pub fn splash(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
     lines.push(Line::default());
     lines.push(
         Line::styled(
-            cx.t(
-                "Freezing the model and starting both lanes…",
-                "正在固定模型并启动两条路线…",
-            ),
+            if cx.state.baseline.status == rift_core::state::LaneStatus::Disabled {
+                cx.t("Preparing Adaptive…", "正在准备自适应路线…")
+            } else {
+                cx.t("Starting both lanes…", "正在启动两条路线…")
+            },
             cx.faint(),
         )
         .centered(),
@@ -151,6 +152,31 @@ pub fn help(frame: &mut Frame<'_>, area: Rect, cx: &Ctx<'_>) {
                 "Space" | "←  →" | "+  -  R" | "1 – 5" | "Q  Ctrl+C" | "?"
             )
         });
+    }
+    if area.height >= rows.len() as u16 + 7 && area.width >= 62 {
+        rows.extend([
+            (
+                "Primal",
+                cx.t(
+                    "Best checked feasible objective",
+                    "通过候选检查的最佳可行解目标值",
+                ),
+            ),
+            (
+                "Dual",
+                cx.t(
+                    "Lower bound for min, upper bound for max",
+                    "最小化看下界，最大化看上界",
+                ),
+            ),
+            (
+                "Gap",
+                cx.t(
+                    "Relative distance between Primal and Dual",
+                    "原始界与对偶界之间的相对间隙",
+                ),
+            ),
+        ]);
     }
     let mut lines = vec![Line::default()];
     lines.extend(rows.into_iter().map(|(key, text)| {

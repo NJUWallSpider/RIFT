@@ -94,6 +94,17 @@ pub async fn solve(
         python,
         cancel.clone(),
     );
+    let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
+    if history.is_some() {
+        let lang = crate::tui::Preferences::from_ui(&config.settings.ui).lang;
+        eprintln!(
+            "{}",
+            lang.pick(
+                "Reading the model and preparing the solver environment…",
+                "正在读取模型并准备求解环境…"
+            )
+        );
+    }
     let prepared = {
         let paths = paths.clone();
         let source = config.mps.clone();
@@ -141,7 +152,6 @@ pub async fn solve(
     let model = Arc::new(model);
     let artifacts = Arc::new(ArtifactStore::new(&paths.artifacts)?);
     let controller = Controller::new(id, manifest.controller.clone())?;
-    let history = crate::tui::enabled(&config).then(|| Arc::new(crate::tui::History::default()));
     let (snapshots, view) = watch::channel(controller.snapshot().clone());
     let (feedback, feedback_view) = watch::channel(None);
     let (sink, mut inbox) = EventSink::channel(clock, 64);
