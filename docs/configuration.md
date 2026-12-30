@@ -10,6 +10,8 @@ RIFT_CONFIG_FILE="$PWD/rift.toml" rift solve model.mps
 
 ## Run storage
 
+Use `rift runs list` to find a session, `rift runs show ID` to read the saved decision and `rift verify MODEL --run ID` to recheck a candidate. Use `rift storage` to inspect space without deleting records. [Examples and formats](installation.md#recover-a-run)
+
 Each run freezes a read-only copy of its input for the solver, agent and checkers. After they stop, RIFT removes that copy, the exact comparison data and the per-run copies of the CLI and compiled RIFT library. The original file you supplied stays in place. `input/model.meta.json` keeps the model name, BLAKE3 hash, byte count, objective metadata and dimensions. Results, solutions, logs, proof goals, proofs and solver receipts remain available.
 
 To archive the original input and full column metadata, use `rift solve model.mps --keep-input` or `rift start model.mps.gz --keep-input`. Set `keep_input = true` under `[solver]` to retain them on every run. A forced kill can leave temporary files behind. Logs, agent workspaces and proof artifacts can also contain model data.

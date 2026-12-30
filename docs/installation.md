@@ -116,6 +116,25 @@ The default checks include the worker, MIPLIB checker, shared Python environment
 
 The report normally exits 0. `--strict` returns 1 when a required check fails, including an invalid configuration. Invalid CLI usage returns 2. JSON version 1 contains `schema_version`, `platform`, `ready` and `checks`. Each check has a stable `id`, `required` flag, `status` (`ready`, `unavailable` or `invalid`), descriptive `detail` and a nullable `remedy`. Match IDs and statuses in scripts. Human text and paths can vary by system and language.
 
+## Recover a run
+
+Use the same `RIFT_DATA_DIR` from any terminal. Replace `76938b23` with an ID from the list. A unique prefix of at least four characters, a full UUID or a path like `./saved-run` works. The displayed prefix grows when two IDs collide.
+
+```bash
+rift runs list --limit 10
+rift runs show 76938b23
+rift runs show 76938b23 --format json > copy.json
+rift verify "My model.mps.gz" --run 76938b23
+```
+
+The list reads `manifest.json` and `result.json`, never the event history. It sorts by UTC start time. Older runs use the labeled result modification time. Directories without a result use the available start or directory modification time. A held run lock means the process is active. With no result or lock, RIFT reports an incomplete record. Corrupt or unsupported records keep their own diagnostic. Listing and viewing are offline and read-only. They display saved decisions without rerunning any agent, solver or proof.
+
+`runs list --format json` returns a version 1 object with `runs`, each including `state`, `timestamp_ms` (Unix milliseconds), `timestamp_source`, `session_id`, `model_name`, `status`, `primal_bound`, `trust` and `diagnostic`. `runs show ID --format json` emits the original result bytes for v3 or v4. Redirect to a new file, never to the source. Details include the saved configuration, token counts and proof evidence when available.
+
+`verify MODEL --run ID` matches the raw model and solution BLAKE3 digests before asking MIPLIB to check the same bytes. Recompressing a gzip file can change its identity. Use the original file, or the retained `input/model.mps[.gz]` if you chose `--keep-input`. The command checks only feasibility and objective. The separate `rift verify MODEL SOL` form also remains available. A first verification may request a GMP download. [Trust levels](result-semantics.md#trust-levels)
+
+`rift storage` reports logical file sizes under the active data directory. `rift storage --source .` in a checkout also covers `target/`, `lean/.lake/`, `dist/` and `reports/`. Both accept `--format json`. The scan skips symlinks, counts a hard-linked file once and leaves profiles and files unchanged. Run evidence and workspace logs may contain model data. Uninstalling keeps these directories.
+
 ## Set up runtime dependencies
 
 To keep preparation, sign-in and solving separate, run the following in your model directory with your own filename.

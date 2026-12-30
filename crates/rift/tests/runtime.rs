@@ -15,6 +15,8 @@ use tempfile::TempDir;
 
 #[path = "runtime/export.rs"]
 mod export;
+#[path = "runtime/history.rs"]
+mod history;
 #[path = "runtime/language.rs"]
 mod language;
 #[path = "runtime/preflight.rs"]

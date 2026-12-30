@@ -7,7 +7,7 @@ use std::path::PathBuf;
 #[command(
     version,
     about = "Solve LP and MIP models with a native solver and a proof-producing agent",
-    after_help = "Start with an offline case study\n  rift demo\n\nSet up and solve in one command\n  rift start [model.mps]\n\nOr run each step separately\n  rift setup\n  rift login\n  rift solve model.mps\n\nLive solves use remote inference. Model data and tool output can enter the agent context.",
+    after_help = "Start with an offline case study\n  rift demo\n  rift start --plan\n\nSet up and solve in one command\n  rift start [model.mps]\n\nOr run each step separately\n  rift setup\n  rift login\n  rift solve model.mps\n\nFind results\n  rift runs list\n  rift runs show <ID>\n  rift verify model.mps --run <ID>\n\nLive solves use remote inference. Model data and tool output can enter the agent context.",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
     arg_required_else_help = true
@@ -129,13 +129,30 @@ pub enum Command {
     },
     /// Sign out of RIFT's Codex profile.
     Logout,
+    /// Find saved runs and read their evidence without contacting Codex.
+    Runs {
+        #[command(subcommand)]
+        command: RunsCommand,
+    },
+    /// Inspect space used by local downloads and runs without deleting files.
+    Storage {
+        /// Also include build and research files from a source checkout.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[command(flatten)]
+        display: ReadOptions,
+    },
     /// Check a MIPLIB SOL file against an original MPS or MPS.GZ model.
     Verify {
         /// Prompt language. Overrides ui.language and the terminal locale.
         #[arg(long, value_parser = ["en", "zh", "auto"])]
         language: Option<String>,
         model: PathBuf,
-        solution: PathBuf,
+        #[arg(required_unless_present = "run", conflicts_with = "run")]
+        solution: Option<PathBuf>,
+        /// Verify a run's checked solution and match the original model bytes.
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
         /// Approve downloading the pinned checker dependency if missing.
         #[arg(short, long)]
         yes: bool,
@@ -181,6 +198,31 @@ pub enum Command {
 pub enum ReadFormat {
     Text,
     Json,
+}
+
+#[derive(Args)]
+pub struct ReadOptions {
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ReadFormat,
+    #[arg(long, value_parser=["en","zh","auto"])]
+    pub language: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum RunsCommand {
+    /// List recent local runs in descending time order.
+    List {
+        #[arg(long, default_value = "10")]
+        limit: std::num::NonZeroUsize,
+        #[command(flatten)]
+        display: ReadOptions,
+    },
+    /// Read a result by UUID, unique prefix (4+ hex digits), or run directory.
+    Show {
+        id: String,
+        #[command(flatten)]
+        display: ReadOptions,
+    },
 }
 
 #[derive(Subcommand)]

@@ -53,6 +53,8 @@ rift start --language zh
 
 首次运行会准备 HiGHS、Python 和 Lean，检查登录状态，并求解内置的 [first.mps](examples/first.mps)。按提示确认下载和登录，示例的预期目标值为 **4**。[安装程序](docs/installation.md#set-up-runtime-dependencies)会优先复用 `>=0.11.23,<0.15.0` 范围内的稳定版 `uv`。如果本机没有兼容版本，RIFT 会提示下载专用副本。
 
+想完整走一遍复核流程，可以在第一次启动时运行 `rift start --keep-input --language zh`，保留内置输入。结束后若仪表盘仍打开，按 **Q**。在新终端运行 `rift runs list`，复制 ID，运行 `rift runs show ID --language zh`。找到 MIPLIB 检查过的目标值 **4**，再复制末尾的 `rift verify … --run …` 命令，复核可行性和目标值。最优性需另看判停依据。[取回记录与复核](docs/installation.zh-CN.md#运行记录与存储)
+
 首次使用自己的模型前，可以先看 300 秒的运行计划。准备依赖和登录不占求解时间，冻结与读取模型计入预算。
 
 ```bash

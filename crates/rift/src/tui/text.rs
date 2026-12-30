@@ -1,6 +1,7 @@
 use rift_core::{
     claim::TrustLevel,
-    event::Lane,
+    event::{BindingStatus, Lane},
+    proof::ProofStatus,
     state::{LaneStatus, SessionPhase, TerminationReason},
 };
 
@@ -52,6 +53,28 @@ impl Lang {
             SessionPhase::Running => self.pick("RUNNING", "求解中"),
             SessionPhase::Finalizing => self.pick("FINALIZING", "收尾中"),
             SessionPhase::Finished => self.pick("FINISHED", "已结束"),
+        }
+    }
+
+    pub fn binding(self, status: BindingStatus) -> &'static str {
+        match status {
+            BindingStatus::Checking => self.pick("checking", "核对中"),
+            BindingStatus::Passed => self.pick("matched", "一致"),
+            BindingStatus::Failed => self.pick("failed", "未通过"),
+            BindingStatus::Interrupted => self.pick("interrupted", "已中断"),
+        }
+    }
+
+    pub fn proof(self, status: ProofStatus, accepted: bool) -> &'static str {
+        match status {
+            ProofStatus::Idle => self.pick("No proof goal", "尚无证明目标"),
+            ProofStatus::Preparing => self.pick("Preparing goal", "生成证明目标"),
+            ProofStatus::AwaitingProof => self.pick("Awaiting proof", "等待证明"),
+            ProofStatus::Replaying => self.pick("Checking proof", "核验证明中"),
+            ProofStatus::Rejected => self.pick("Proof rejected", "证明被拒绝"),
+            ProofStatus::Verified if accepted => self.pick("Proof accepted", "证明已验收"),
+            ProofStatus::Verified => self.pick("Check passed", "核验通过"),
+            ProofStatus::Interrupted => self.pick("Check interrupted", "核验中断"),
         }
     }
 

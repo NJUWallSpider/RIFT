@@ -58,6 +58,9 @@ pub async fn solve(
     requested_cancel: CancellationToken,
 ) -> Result<RunOutcome> {
     let config = Arc::new(config);
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
     let clock = Clock::start(config.budget.time_limit);
     let id = SessionId(uuid::Uuid::new_v4());
     let cancel = CancellationToken::new();
@@ -71,6 +74,10 @@ pub async fn solve(
             .extension()
             .is_some_and(|extension| extension == "gz"),
     )?;
+    // A reader can distinguish a live solve from an interrupted directory.
+    // Kernel locks are released even on SIGKILL. A committed result wins.
+    let active = std::fs::File::create_new(paths.root.join("run.lock"))?;
+    active.lock()?;
     let staged = crate::runs::Staged::new(&paths, config.settings.solver.keep_input);
     let (mut socket, bindings) = ReportSocket::bind()?;
     let solves = socket.enable_solves();
@@ -101,6 +108,7 @@ pub async fn solve(
     let model = prepared.with_context(|| format!("prepare {}", paths.root.display()))?;
     let mut manifest = Manifest::new(
         id,
+        started,
         &model,
         &config,
         worker.as_ref().map(|w| w.manifest.clone()),

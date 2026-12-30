@@ -38,6 +38,7 @@ serde_json.workspace = true
 sha2 = "0.10"
 tempfile.workspace = true
 thiserror.workspace = true
+time = "0.3"
 tokio.workspace = true
 tokio-util.workspace = true
 toml = "1"

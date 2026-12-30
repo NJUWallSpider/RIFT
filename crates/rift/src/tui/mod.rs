@@ -80,6 +80,13 @@ pub fn welcome() {
             lang.pick("Watch a real solve offline", "离线回放真实案例"),
         ),
         (
+            "start --plan",
+            lang.pick(
+                "Preview downloads and settings offline",
+                "离线查看下载与配置",
+            ),
+        ),
+        (
             "start [model.mps]",
             lang.pick(
                 "Set up and solve, or try the bundled example",
@@ -94,6 +101,14 @@ pub fn welcome() {
         (
             "solve model.mps",
             lang.pick("Solve your model", "求解自己的模型"),
+        ),
+        ("doctor", lang.pick("Check local readiness", "检查本地环境")),
+        (
+            "runs list",
+            lang.pick(
+                "Find and verify saved solutions",
+                "查找记录并复核已保存的解",
+            ),
         ),
     ] {
         println!("  {exe} {cmd:<20}{description}");

@@ -108,6 +108,23 @@ RIFT 在求解期间为求解器、Agent 和核验器保留同一份只读输入
 
 默认运行目录在 macOS 上是 `~/Library/Application Support/rift/runs/`，在 Linux 上是 `~/.local/share/rift/runs/`。结果、解、日志、Agent 工作区、证明和求解器记录都会保留，其中可能包含模型数据。强制终止进程可能留下临时文件。
 
+用相同的 `RIFT_DATA_DIR` 就能在新终端读取已有记录。把下方 `76938b23` 换成列表里的短 ID。也可以用完整 UUID、至少 4 个字符的唯一前缀或 `./saved-run` 这样的目录路径。
+
+```bash
+rift runs list --limit 10 --language zh
+rift runs show 76938b23 --language zh
+rift runs show 76938b23 --format json > copy.json
+rift verify "My model.mps.gz" --run 76938b23
+```
+
+列表只读取清单和结果等小文件。按 UTC 启动时间排序，旧记录标出结果修改时间。没有结果的目录，按启动或目录修改时间排序。进程持有运行锁时显示“运行中”，缺少结果且未持锁时显示“记录不完整”。损坏或不支持的条目会给出诊断。查看历史不会重新执行 Agent、求解器或证明，也无需登录。
+
+`runs list --format json` 返回第 1 版清单，包含 `runs` 数组。`state` 表示记录状态，`status` 表示求解结论。`timestamp_ms` 以 Unix 毫秒计，来源见 `timestamp_source`。`runs show ID --format json` 直接输出原始 v3 或 v4 结果字节。重定向时请用新文件，避免覆盖原件。
+
+`verify MODEL --run ID` 先核对原始模型和解的 BLAKE3 摘要，再用 MIPLIB 对同一份字节复核可行性与目标值。压缩文件重新打包可能改变摘要。使用 `--keep-input` 时，详情页会给出带归档输入路径的命令。已有普通解文件也可直接运行 `rift verify MODEL SOL`。核验可行解不会重新证明最优性。
+
+`rift storage` 只读统计当前数据目录中的下载、工具和运行证据。在源码目录运行 `rift storage --source .` 还会统计 `target/`、`lean/.lake/`、`dist/` 与 `reports/`。可加 `--format json`。按文件逻辑大小计数，跳过软链接，同一硬链接文件只计算一次。不会清理或修改任何记录。
+
 ## 升级
 
 等正在运行的求解结束后，在新版本的解压目录或更新后的源码目录执行以下命令。无需先卸载。

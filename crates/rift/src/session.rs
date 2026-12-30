@@ -90,6 +90,8 @@ pub struct Manifest {
     pub session_id: SessionId,
     #[serde(default)]
     pub model_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_ms: Option<u64>,
     pub controller: ControllerConfig,
     pub baseline: Option<BaselineManifest>,
     pub resources: ResourceManifest,
@@ -148,6 +150,7 @@ pub struct ObserverManifest {
 impl Manifest {
     pub fn new(
         session: SessionId,
+        started_at_unix_ms: u64,
         model: &PreparedModel,
         config: &SolveConfig,
         baseline: Option<BaselineManifest>,
@@ -157,6 +160,7 @@ impl Manifest {
             rift_version: env!("CARGO_PKG_VERSION").into(),
             target: target(),
             session_id: session,
+            started_at_unix_ms: Some(started_at_unix_ms),
             model_name: Some(model.name.to_string()),
             controller: ControllerConfig {
                 no_baseline: config.settings.solver.no_baseline,

@@ -23,8 +23,8 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::{Cli, Command, ConfigCommand, Format, SolveArgs};
 use config::{Backend, Settings};
-use rift_core::{ModelId, miplib::SolutionChecker, state::TerminationReason};
-use std::{fs::File, path::Path, process::ExitCode};
+use rift_core::state::TerminationReason;
+use std::{fs::File, process::ExitCode};
 use tokio_util::sync::CancellationToken;
 use tui::{Lang, Preferences};
 
@@ -132,14 +132,23 @@ async fn dispatch(cli: Cli) -> Result<u8> {
             agent::auth::Installation::locate().await?.logout().await?;
             Ok(0)
         }
+        Some(Command::Runs { command }) => runs::read(command),
+        Some(Command::Storage { source, display }) => runs::storage(source.as_deref(), display),
         Some(Command::Verify {
+            run,
             model,
             solution,
             yes,
             language,
         }) => {
-            bootstrap::checker(yes, Preferences::load(language)).await?;
-            verify_solution(&model, &solution)
+            runs::verify(
+                &model,
+                solution.as_deref(),
+                run.as_deref(),
+                yes,
+                Preferences::load(language),
+            )
+            .await
         }
         Some(Command::Report { claim }) => Ok(if report::submit(claim).await? { 0 } else { 1 }),
         Some(Command::Status { json }) => {
@@ -385,37 +394,6 @@ async fn cancel_on_signal(cancel: CancellationToken) {
         _ = terminate.recv() => {},
     }
     cancel.cancel();
-}
-
-fn verify_solution(model: &Path, path: &Path) -> Result<u8> {
-    let metadata = model
-        .metadata()
-        .with_context(|| format!("open {}", model.display()))?;
-    ensure!(metadata.is_file(), "MPS input must be a regular file");
-    let file = File::open(model).with_context(|| format!("open {}", model.display()))?;
-    let model_id = ModelId(blake3::Hasher::new().update_reader(file)?.finalize());
-    let checker = SolutionChecker::new(model)?;
-    match checker.check(path, || false) {
-        Ok(checked) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "accepted": true,
-                    "model_id": model_id,
-                    "trust": "miplib_verified",
-                    "quality": checked.quality,
-                })
-            );
-            Ok(0)
-        }
-        Err(diagnostic) => {
-            println!(
-                "{}",
-                serde_json::json!({ "accepted": false, "diagnostic": diagnostic })
-            );
-            Ok(1)
-        }
-    }
 }
 
 async fn print_backends() {

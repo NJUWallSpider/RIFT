@@ -53,6 +53,8 @@ rift start
 
 The first run prepares HiGHS, Python and Lean, checks your sign-in and solves [first.mps](examples/first.mps). Expect an objective of **4**. Review the downloads and sign in when prompted. [Setup](docs/installation.md#set-up-runtime-dependencies) reuses any stable `uv` in `>=0.11.23,<0.15.0` and offers a private copy otherwise.
 
+To keep the bundled input for a complete walkthrough, use `rift start --keep-input` on that first run. When it finishes, press **Q** if the dashboard is open. In a new terminal, run `rift runs list`. Copy the ID into `rift runs show ID`. Look for the MIPLIB-checked objective **4** and copy the `rift verify … --run …` command shown at the end. This checks feasibility and the objective again. The global conclusion has its own evidence. [Read saved results](docs/installation.md#recover-a-run)
+
 Review a 300-second run before using your own model. Setup and login are outside the budget. Freezing and reading the model count toward it.
 
 ```bash
