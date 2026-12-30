@@ -513,7 +513,11 @@ exec "$RIFT_PYTHON" -I -B "$RIFT_API/../mathlib_cache.py" agent "$@"
     }
 
     /// Results have already been published. Cache misses cannot change the verdict.
-    pub(crate) async fn finish_imports(root: &Path, python: &Path) -> Result<()> {
+    pub(crate) async fn finish_imports(
+        root: &Path,
+        python: &Path,
+        lang: crate::tui::Lang,
+    ) -> Result<()> {
         let tools = root.join("tools");
         if std::env::var_os("RIFT_MATHLIB_POSTFETCH").as_deref() == Some("0".as_ref())
             || !tools.join("import-pending").is_dir()
@@ -521,6 +525,10 @@ exec "$RIFT_PYTHON" -I -B "$RIFT_API/../mathlib_cache.py" agent "$@"
         {
             return Ok(());
         }
+        eprintln!("{}", lang.pick(
+            "Result saved. Refreshing the Mathlib cache for pending modules (up to 120 s). Set RIFT_MATHLIB_POSTFETCH=0 to skip future downloads.",
+            "结果已保存。正在为待处理模块回填 Mathlib 缓存（最多 120 秒）。设置 RIFT_MATHLIB_POSTFETCH=0 可跳过后续下载。"
+        ));
         let installation = lean_installation()?;
         let log = fs::OpenOptions::new()
             .append(true)
@@ -537,10 +545,13 @@ exec "$RIFT_PYTHON" -I -B "$RIFT_API/../mathlib_cache.py" agent "$@"
             .stdout(log.try_clone()?)
             .stderr(log);
         let mut process = ManagedProcess::spawn(command)?;
-        let status = tokio::time::timeout(Duration::from_secs(120), process.wait()).await??;
+        let status = tokio::time::timeout(Duration::from_secs(120), process.wait())
+            .await
+            .context(lang.pick("Mathlib refresh timed out", "Mathlib 缓存回填超时"))??;
         ensure!(
             status.success(),
-            "Mathlib cache refresh failed, see tools/imports.log"
+            "{}",
+            lang.pick("See tools/imports.log", "请查看 tools/imports.log")
         );
         Ok(())
     }

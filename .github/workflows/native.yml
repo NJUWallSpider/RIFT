@@ -195,6 +195,7 @@ jobs:
           export RIFT_LEAN_PREFIX="$(cd "$RIFT_RELEASE/lean" && lean --print-prefix)"
           export RIFT_MATHLIB_PACKAGES="$RIFT_DATA_DIR/lean/4.36.0/.lake/packages"
           export RIFT_SOLCHECKER_PATH="$RIFT_RELEASE/bin/rift-solchecker"
+          python3 -B scripts/test-publication.py target/debug
           cargo test --locked -p rift --bin rift staged_library -- --ignored
           if [[ "$RUNNER_OS" == Linux ]] && ! bwrap --unshare-all --ro-bind / / /bin/true; then
             # run.py still checks replay. All real_lean_ runtime tests require isolated binding.

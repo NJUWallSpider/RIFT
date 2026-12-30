@@ -6,7 +6,6 @@
 import argparse
 import copy
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -14,10 +13,11 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from solve_fixture import fixture
+
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 SOL = "artifacts/solutions/best.sol"
-MODEL = "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n"
 
 
 def validators():
@@ -63,22 +63,10 @@ def examples(checks):
 
 def exercise(binary_dir, checks, solo, comparison, fmt):
     with tempfile.TemporaryDirectory(prefix="rift-contract-") as temp:
-        root = Path(temp)
-        model = root / "input with spaces.mps"
-        model.write_text(MODEL)
-        (root / "rift-worker-highs").symlink_to(binary_dir / "rift-test-worker")
+        root = Path(temp).resolve()
+        model, env = fixture(root, binary_dir, "limit" if comparison else "",
+                             "direct_bound" if comparison else "await_stop")
         cli = binary_dir / "rift"
-        env = {k: v for k, v in os.environ.items() if not k.startswith("RIFT_")}
-        env.update({
-            "RIFT_DATA_DIR": temp, "RIFT_CONFIG_FILE": str(root / "config.toml"),
-            "RIFT_WORKER_DIR": temp, "RIFT_TEST_FIXTURES": "1",
-            "RIFT_CODEX_PATH": str(binary_dir / "rift-test-codex"),
-            "RIFT_TEST_SCENARIO": "limit" if comparison else "",
-            "RIFT_TEST_CODEX_SCENARIO": "direct_bound" if comparison else "await_stop",
-            "RIFT_MATHLIB_POSTFETCH": "0",
-        })
-        if "RIFT_SOLCHECKER_PATH" in os.environ:
-            env["RIFT_SOLCHECKER_PATH"] = os.environ["RIFT_SOLCHECKER_PATH"]
 
         def run(*args):
             return subprocess.check_output([cli, *args], cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=45)

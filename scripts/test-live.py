@@ -15,8 +15,9 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from solve_fixture import fixture
+
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-MODEL = "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n"
 
 
 def exercise(bins, lang, action):
@@ -24,25 +25,14 @@ def exercise(bins, lang, action):
     zh = lang == "zh"
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        (root / "model.mps").write_text(MODEL)
-        (root / "rift-worker-highs").symlink_to(bins / "rift-test-worker")
-        env = {
-            "TERM": "xterm-256color", "PATH": os.environ["PATH"], "HOME": directory,
-            "LC_ALL": "C", "RIFT_DATA_DIR": directory, "RIFT_WORKER_DIR": directory,
-            "RIFT_CONFIG_FILE": str(root / "config.toml"), "RIFT_TEST_FIXTURES": "1",
-            "RIFT_CODEX_PATH": str(bins / "rift-test-codex"),
-            "RIFT_TEST_CODEX_SCENARIO": "await_stop",
-            "RIFT_TEST_SCENARIO": "export_gate" if finish else "incumbent_hold",
-            "RIFT_MATHLIB_POSTFETCH": "0",
-        }
-        if "RIFT_SOLCHECKER_PATH" in os.environ:
-            env["RIFT_SOLCHECKER_PATH"] = os.environ["RIFT_SOLCHECKER_PATH"]
+        model, env = fixture(root, bins, "export_gate" if finish else "incumbent_hold")
+        env["TERM"] = "xterm-256color"
         master, slave = pty.openpty()
         h, w = (12, 40) if zh else (24, 80)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
         original = termios.tcgetattr(slave)
         child = subprocess.Popen(
-            [bins / "rift", "solve", "model.mps", "--time-limit", "35", "--no-verify",
+            [bins / "rift", "solve", model, "--time-limit", "35", "--no-verify",
              "--language", lang, "--no-observer"],
             cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave,
         )
