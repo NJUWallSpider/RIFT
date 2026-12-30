@@ -7,6 +7,7 @@ mod text;
 mod theme;
 
 pub use app::History;
+pub(crate) use render::gap_text;
 
 use crate::{config::SolveConfig, runtime::Clock, session::SessionPaths};
 use anyhow::{Context, Result};
@@ -80,7 +81,10 @@ pub fn welcome() {
 
 pub fn print_outcome(r: &rift_core::result::SolveResult) {
     use rift_core::claim::TrustLevel;
-    let reported = r.dual_trust == Some(TrustLevel::AgentReported);
+    let bounds = r.display_bounds();
+    let reported = bounds
+        .dual
+        .is_some_and(|d| d.trust == TrustLevel::AgentReported);
     let value = |x: Option<rift_core::bounds::Finite>| {
         x.map_or_else(|| "—".to_owned(), |v| render::format::value(v.get()))
     };
@@ -89,9 +93,16 @@ pub fn print_outcome(r: &rift_core::result::SolveResult) {
     if r.primal_bound.is_some() || r.dual_bound.is_some() {
         println!(
             "Primal {}  |  {kind}Dual {}  |  {kind}Gap {}",
-            value(r.primal_bound),
-            value(r.dual_bound),
-            render::gap_text(r.gap)
+            value(bounds.primal.map(|b| b.value)),
+            value(bounds.dual.map(|b| b.value)),
+            render::gap_text(bounds.gap)
+        );
+    }
+    if let Some(report) = bounds.provisional {
+        println!(
+            "Unverified Agent report {}  |  Reported gap {}",
+            report.dual.get(),
+            render::gap_text(report.gap)
         );
     }
     match r.termination.trust {

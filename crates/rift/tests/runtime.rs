@@ -596,6 +596,10 @@ fn no_verify_solves_without_lean_and_records_the_trust_boundary() {
             assert_eq!(result.primal_bound.unwrap().get(), 4.0);
             assert_eq!(result.dual_trust, Some(TrustLevel::AgentReported));
             assert_eq!(result.dual_bound.unwrap().get(), 3.9999);
+            let view = result.display_bounds();
+            assert_eq!(view.dual.unwrap().trust, TrustLevel::AgentReported);
+            assert_eq!(view.gap, result.gap);
+            assert!(view.provisional.is_none());
         }
         let root = fixture.root();
         let read_json = |name: &str| {
@@ -1134,6 +1138,22 @@ fn unfinished_run_preserves_twenty_percent_gap_with_or_without_observer() {
         assert_eq!(result.dual_source, Some(Lane::Adaptive));
         assert_eq!(result.primal_trust, Some(TrustLevel::MiplibVerified));
         assert_eq!(result.dual_trust, Some(TrustLevel::AgentReported));
+        let view = result.display_bounds();
+        assert_eq!(view.provisional.unwrap().gap, result.gap);
+        assert_eq!(view.dual.map(|d| d.value), result.baseline.dual_bound);
+        let mut archived = result.clone();
+        archived.baseline.dual_bound = None;
+        assert_eq!(
+            archived.display_bounds().gap,
+            rift_core::bounds::Gap::Unknown
+        );
+        archived.baseline.dual_bound = Some(3.0.try_into().unwrap());
+        assert_eq!(archived.display_bounds().gap.finite().unwrap().get(), 0.25);
+        archived.primal_trust = None;
+        assert_eq!(
+            archived.display_bounds().gap,
+            rift_core::bounds::Gap::Unknown
+        );
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(f.root().join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["observer"].is_object(), observe);

@@ -6,42 +6,8 @@ use super::{
 use crate::{config::SolveConfig, session::SessionPaths};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rift_core::{
-    bounds::{Bound, Gap, relative_gap},
-    claim::TrustLevel,
-    event::Lane,
-    state::{EffectiveBounds, SolveSnapshot},
-};
-
+use rift_core::{bounds::Gap, claim::TrustLevel, event::Lane, state::SolveSnapshot};
 use std::{collections::VecDeque, sync::Mutex};
-
-/// The controller also tracks provisional claims to decide when to issue a proof goal.
-/// Plot only bounds eligible to stop the run. Preserve its exact certified gap on acceptance.
-pub fn display_bounds(state: &SolveSnapshot) -> EffectiveBounds {
-    let mut bounds = state.effective;
-    if !state.no_verify
-        && bounds
-            .dual
-            .is_some_and(|d| d.trust == TrustLevel::AgentReported)
-    {
-        bounds.dual = state
-            .baseline
-            .dual
-            .filter(|d| d.trust == TrustLevel::SolverReported);
-        let normalize = |v: Option<rift_core::bounds::Finite>| -> Bound {
-            v.and_then(|x| state.objective_sense.normalize(x.get()).try_into().ok())
-                .into()
-        };
-        if bounds.gap != Gap::Unknown {
-            bounds.gap = relative_gap(
-                normalize(bounds.primal.map(|p| p.bound.value)),
-                normalize(bounds.dual.map(|d| d.value)),
-            );
-        }
-        bounds.corrected_dual = false;
-    }
-    bounds
-}
 
 const HISTORY_POINTS: usize = 4096;
 
@@ -64,14 +30,13 @@ pub struct Point {
 
 impl From<&SolveSnapshot> for Point {
     fn from(snapshot: &SolveSnapshot) -> Self {
-        let bounds = display_bounds(snapshot);
+        let bounds = snapshot.display_bounds();
         Self {
             ms: snapshot.elapsed_ms,
-            sources: [bounds.primal.map(|p| p.bound), bounds.dual]
-                .map(|b| b.map(|v| (v.source, v.trust))),
+            sources: [bounds.primal, bounds.dual].map(|b| b.map(|v| (v.source, v.trust))),
             gap: bounds.gap,
             values: [
-                bounds.primal.map(|x| x.bound.value.get()),
+                bounds.primal.map(|x| x.value.get()),
                 bounds.dual.map(|x| x.value.get()),
                 snapshot.baseline.primal.map(|x| x.bound.value.get()),
                 snapshot.baseline.dual.map(|x| x.value.get()),

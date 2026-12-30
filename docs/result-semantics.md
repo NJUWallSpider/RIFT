@@ -38,6 +38,12 @@ After `binding.status` reaches `passed` for `baseModel`, `rift proof finish ./ol
 
 Only a global bound supports a bound premise. A minimum requires `B ≥ L` and a maximum requires `−B ≥ L`, including offsets. RIFT compares exact fractions. For an optimal continuous LP it uses HiGHS row multipliers with the original rational rows and variable bounds, and declines a bound if a required endpoint is infinite. MIP and CP-SAT bounds rely on the pinned solver, adapter, numerical conversions and their tolerances. Exact storage of a binary64 result preserves those limitations. Qualitative claims require an explicit infeasible or unbounded result. A time limit alone proves neither.
 
+## A report can survive a timeout
+
+Read `termination.reason` and `termination.trust` first. The raw `dual_bound` and `relative_gap` in a v3 result can include a provisional claim. For example, a minimization run can time out with a checked objective of 4, `dual_bound = 3.2`, `dual_trust = "agent_reported"` and `relative_gap = 0.2`. The solution is usable. With `no_verify = false`, the 20% describes the report alone. Use the available `baseline.dual_bound` for the displayed gap, or show an unknown gap when the bound is absent, the evidence is incomplete or a conflict is unresolved. In `--no-verify` mode explicitly label the reported gap as unverified.
+
+A `verified` proof with a null `proof_finished_ms` is awaiting a controller decision. During the demo, the Agent reports 1 against a checked objective of 1. The current lower bound stays at 0 until the controller accepts the proof of 0.9999. The certified gap is then 0.01%. Use the stored certified gap to avoid rounding errors.
+
 ## Read a result
 
 | Field | Meaning |

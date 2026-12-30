@@ -7,7 +7,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Paragraph},
 };
-use rift_core::{bounds::Gap, claim::TrustLevel, state::AcceptedBound};
+use rift_core::{bounds::Gap, claim::TrustLevel, display::DisplayBound};
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) fn gap_text(gap: Gap) -> String {
@@ -18,7 +18,7 @@ pub(crate) fn gap_text(gap: Gap) -> String {
     }
 }
 
-fn source(cx: &Ctx<'_>, bound: Option<AcceptedBound>, width: usize) -> String {
+fn source(cx: &Ctx<'_>, bound: Option<DisplayBound>, width: usize) -> String {
     let Some(b) = bound else {
         return cx.t("Waiting", "等待中").to_string();
     };
@@ -59,7 +59,7 @@ pub(super) fn compact_value(v: f64, width: usize) -> String {
 
 pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
     let p = cx.p;
-    let primal = cx.bounds.primal.map(|v| v.bound);
+    let primal = cx.bounds.primal;
     let dual = cx.bounds.dual;
     let count = if a.width >= 72 { 4 } else { 3 };
     let gap = gap_text(cx.bounds.gap);
@@ -72,7 +72,7 @@ pub fn draw(frame: &mut Frame<'_>, a: Rect, cx: &Ctx<'_>) {
         col.x += 1;
         col.width -= 1;
         let w = col.width as usize;
-        let number = |b: Option<AcceptedBound>| {
+        let number = |b: Option<DisplayBound>| {
             b.map_or_else(|| "—".into(), |b| compact_value(b.value.get(), w))
         };
         let (label, value, detail, color): (&str, String, String, Color) = match i {

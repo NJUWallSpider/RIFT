@@ -1,8 +1,5 @@
 use super::*;
-use crate::tui::{
-    app::display_bounds,
-    feed::{Mark, Who},
-};
+use crate::tui::feed::{Mark, Who};
 use rift_core::{claim::TrustLevel, event::BindingStatus, proof::ProofStatus, state::SessionPhase};
 
 #[test]
@@ -19,8 +16,8 @@ fn guided_tour_preserves_decision_and_rewind() -> Result<()> {
     assert_eq!(goal.statistics.accepted_solutions, 12);
     assert_eq!(goal.statistics.adaptive_tokens, 329_415);
     assert_eq!(goal.effective.dual.unwrap().value.get(), 1.0);
-    assert_eq!(display_bounds(goal).dual.unwrap().value.get(), 0.);
-    assert_eq!(display_bounds(goal).gap.finite().unwrap().get(), 1.);
+    assert_eq!(goal.display_bounds().dual.unwrap().value.get(), 0.);
+    assert_eq!(goal.display_bounds().gap.finite().unwrap().get(), 1.);
     assert!(goal.termination.is_none());
     assert_eq!(
         history.last().unwrap().values[crate::tui::app::GAP],
@@ -40,7 +37,7 @@ fn guided_tour_preserves_decision_and_rewind() -> Result<()> {
     assert_eq!(submitted.proof.status, ProofStatus::Replaying);
     assert!(submitted.termination.is_none());
     let (accepted, _) = r.seek(&mut app, 331_429);
-    let bounds = display_bounds(accepted);
+    let bounds = accepted.display_bounds();
     assert_eq!(bounds.dual.unwrap().value.get(), 0.9999);
     assert_eq!(bounds.gap.finite().unwrap().get(), 0.0001);
     assert_eq!(
@@ -62,6 +59,39 @@ fn guided_tour_preserves_decision_and_rewind() -> Result<()> {
     assert!(app.feeds.entries().all(|e| e.ms == 0));
     assert!(app.feeds.baseline.0.is_empty());
     assert!(!app.poll()?);
+    Ok(())
+}
+
+#[test]
+fn observer_uses_the_same_evidence_as_the_dashboard() -> Result<()> {
+    use crate::agent::observer::summary;
+    let mut app = app(Lang::En, Mode::Dark);
+    let mut r = Recording::load(&app.info)?;
+    for ms in [94_000, 331_163] {
+        let (state, _) = r.seek(&mut app, ms);
+        let text = summary(state, "en", ms);
+        assert!(
+            text.contains("Effective dual 0.") && text.contains("Agent reported 1"),
+            "{text}"
+        );
+        let zh = summary(state, "zh", ms);
+        assert!(
+            zh.contains("对偶界 0") && zh.contains("Agent 报告 1"),
+            "{zh}"
+        );
+        assert!(zh.contains("间隙 100%") && zh.contains("≥ 0.9999"), "{zh}");
+        let mut pending = state.clone();
+        pending.proof.status = ProofStatus::Verified;
+        assert!(summary(&pending, "zh", ms).contains("等待终止判定"));
+        pending.no_verify = true;
+        assert!(summary(&pending, "zh", ms).contains("未证报告 1"));
+    }
+    let (accepted, _) = r.seek(&mut app, 331_429);
+    let text = summary(accepted, "en", 331_429);
+    assert!(
+        text.contains("Effective dual 0.9999.") && !text.contains("Agent reported 1"),
+        "{text}"
+    );
     Ok(())
 }
 
@@ -96,16 +126,16 @@ fn provisional_projection_handles_maximization_unknown_and_unverified_cases() ->
     s.objective_sense = ObjectiveSense::Maximize;
     s.effective.primal.as_mut().unwrap().bound.value = (-2.).try_into()?;
     s.baseline.dual.as_mut().unwrap().value = (-1.).try_into()?;
-    assert_eq!(display_bounds(&s).gap.finite().unwrap().get(), 0.5);
+    assert_eq!(s.display_bounds().gap.finite().unwrap().get(), 0.5);
     s.effective.primal.as_mut().unwrap().bound.value = 0.0.try_into()?;
     s.baseline.dual.as_mut().unwrap().value = 1.0.try_into()?;
-    assert_eq!(display_bounds(&s).gap, Gap::Infinite);
+    assert_eq!(s.display_bounds().gap, Gap::Infinite);
     s.effective.gap = Gap::Unknown;
-    assert_eq!(display_bounds(&s).gap, Gap::Unknown);
+    assert_eq!(s.display_bounds().gap, Gap::Unknown);
     s.baseline.dual = None;
-    assert!(display_bounds(&s).dual.is_none());
+    assert!(s.display_bounds().dual.is_none());
     s.no_verify = true;
-    assert_eq!(display_bounds(&s).dual, s.effective.dual);
+    assert_eq!(s.display_bounds().dual, s.effective.dual.map(Into::into));
     Ok(())
 }
 
