@@ -5,7 +5,9 @@
   </picture>
 </h1>
 
-**Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design**
+**[Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design](https://arxiv.org/abs/2612.10892)**
+
+Haozhen Bai, Qian Hu, Caihua Chen · [PDF](https://arxiv.org/pdf/2612.10892) · [BibTeX](#论文引用)
 
 [下载 v0.6.1](https://github.com/NJUWallSpider/RIFT/releases/tag/v0.6.1) · [论文复现包](https://github.com/NJUWallSpider/RIFT/releases/tag/paper-v2) · [安装与卸载](docs/installation.zh-CN.md) · [真实案例回放](#真实案例回放) · [一键求解](#一键求解) · [Windows 和 WSL 2](docs/windows.zh-CN.md) · [实验结果](#实验结果) · [English](README.md)
 
@@ -93,6 +95,21 @@ RIFT 重新检查编译后的证明项并审查其依赖。原生计算和受管
 解压后进入 `RIFT-experiments`，使用 Python 3.11 或更高版本运行 `python3 reproduce.py --metrics-only` 即可离线复算。当前软件版本为 v0.6.1。
 
 [实验设置与案例](docs/reproducibility.md) · [累计曲线数据](docs/assets/benchmark-cumulative.csv) · [实验分支 v0.5.0](https://github.com/NJUWallSpider/RIFT/tree/v0.5.0)
+
+## 论文引用
+
+```bibtex
+@misc{bai2026rift,
+  title         = {{Mixed-Integer Programming with Verifiable LLM-Driven Solve-Time Algorithm Design}},
+  author        = {Haozhen Bai and Qian Hu and Caihua Chen},
+  year          = {2026},
+  eprint        = {2612.10892},
+  archivePrefix = {arXiv},
+  primaryClass  = {math.OC},
+  doi           = {10.48550/arXiv.2612.10892},
+  url           = {https://arxiv.org/abs/2612.10892}
+}
+```
 
 ## 项目资料
 
