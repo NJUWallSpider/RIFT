@@ -47,6 +47,7 @@ pub(crate) struct SessionFinalizing;
 pub struct RunOutcome {
     pub root: PathBuf,
     pub result: SolveResult,
+    pub export_error: Option<anyhow::Error>,
 }
 
 pub async fn solve(
@@ -302,20 +303,26 @@ pub async fn solve(
 
     let root = paths.root.clone();
     let output = config.output.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let (result, export_error) = tokio::task::spawn_blocking(move || {
         // All model readers and proof checks have stopped. Release snapshots
         // before publishing the result, even if the TUI remains open.
         staged.finish(&model.summary);
         session::write_json(&paths.status(), &final_status)?;
         session::write_json(&paths.root.join("manifest.json"), &manifest)?;
         let result_path = paths.root.join("result.json");
-        session::write_json(&result_path, &result)?;
-        if let Some(path) = output
-            && path != result_path
-        {
-            session::write_json(&path, &result)?;
-        }
-        Ok::<_, anyhow::Error>(result)
+        session::write_json(&result_path, &result)
+            .with_context(|| format!("save primary result {}", result_path.display()))?;
+        // An optional copy must never suppress a committed result, including
+        // the terminal event on an otherwise healthy JSONL stream.
+        let export_error = output.filter(|path| *path != result_path).and_then(|path| {
+            session::check_export(&config.mps, &path)
+                .and_then(|()| {
+                    session::write_json(&path, &result)
+                        .with_context(|| format!("write {}", path.display()))
+                })
+                .err()
+        });
+        Ok::<_, anyhow::Error>((result, export_error))
     })
     .await??;
     if let Some(jsonl) = jsonl {
@@ -330,7 +337,11 @@ pub async fn solve(
             eprintln!("terminal display: {error:#}");
         }
     }
-    Ok(RunOutcome { root, result })
+    Ok(RunOutcome {
+        root,
+        result,
+        export_error,
+    })
 }
 
 async fn write_status(

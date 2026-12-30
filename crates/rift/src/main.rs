@@ -256,8 +256,6 @@ async fn start(mut args: SolveArgs, device_auth: bool) -> Result<u8> {
     eprintln!(
         "Live solve · remote inference may use account quota. Model data and tool output may enter the agent context."
     );
-    eprintln!("[1/3] Checking the solver, Python and Lean");
-    bootstrap::quick_setup(yes).await?;
     launch(config, yes, Some(device_auth)).await
 }
 
@@ -273,6 +271,13 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
         metadata.is_file(),
         "the MPS path must refer to a regular file"
     );
+    if let Some(path) = &config.output {
+        session::check_export(&config.mps, path)?;
+    }
+    if start.is_some() {
+        eprintln!("[1/3] Checking the solver, Python and Lean");
+        bootstrap::quick_setup(yes).await?;
+    }
     let python = bootstrap::prepare_solve(&mut config, yes).await?;
     let backend = config.settings.solver.backend;
     let (worker, codex) = tokio::try_join!(
@@ -305,8 +310,20 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
     let outcome = runtime::solve(config, worker, codex, python, requested_cancel).await;
     signal.abort();
     let outcome = outcome?;
+    if let Some(error) = &outcome.export_error {
+        eprintln!(
+            "rift: --output copy failed for session {} ({error:#}). Primary result saved at {}",
+            outcome.result.session_id,
+            outcome.root.join("result.json").display()
+        );
+    }
     match format {
-        Format::Json => println!("{}", serde_json::to_string_pretty(&outcome.result)?),
+        Format::Json => {
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            serde_json::to_writer_pretty(&mut stdout, &outcome.result)?;
+            writeln!(stdout)?;
+        }
         Format::Jsonl => {}
         Format::Text => {
             let r = &outcome.result;
@@ -323,11 +340,29 @@ async fn launch(mut config: config::SolveConfig, yes: bool, start: Option<bool>)
             println!("{}", outcome.root.join("result.json").display());
         }
     }
-    Ok(match outcome.result.status {
+    Ok(solve_exit_code(
+        outcome.result.status,
+        outcome.export_error.is_some(),
+    ))
+}
+
+fn solve_exit_code(status: TerminationReason, export_failed: bool) -> u8 {
+    match status {
         TerminationReason::Cancelled => 130,
         TerminationReason::Inconsistent | TerminationReason::Error => 2,
+        _ if export_failed => 1,
         _ => 0,
-    })
+    }
+}
+
+#[test]
+fn export_failure_preserves_cancellation_and_error_codes() {
+    use TerminationReason::*;
+    assert_eq!(solve_exit_code(Cancelled, true), 130);
+    assert_eq!(solve_exit_code(Inconsistent, true), 2);
+    assert_eq!(solve_exit_code(Error, true), 2);
+    assert_eq!(solve_exit_code(Optimal, true), 1);
+    assert_eq!(solve_exit_code(TimeLimit, false), 0);
 }
 
 async fn cancel_on_signal(cancel: CancellationToken) {

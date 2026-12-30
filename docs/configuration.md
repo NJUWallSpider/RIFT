@@ -79,7 +79,7 @@ Each lane-specific flag overrides only its own setting. Use `--threads` alone to
 | `--model` and `--effort` | Select the model and reasoning effort for Adaptive. Observer has `--observer-model` and `--observer-effort`. |
 | `--no-observer` and `--no-tui` | Disable reporting by Observer or the interactive display, respectively. |
 | `--format text\|json\|jsonl` | Selects text output, a final JSON object, or streamed JSON Lines. |
-| `--output result.json` | Writes an additional copy of the final JSON result. |
+| `--output result.json` | Writes an additional JSON copy in an existing directory. [Recovery and exit codes](result-semantics.md#read-a-result). |
 
 Run `rift solve --help` for the full CLI reference. Both `.mps` and `.mps.gz` inputs are supported. `rift problem.mps` is shorthand for `rift solve problem.mps`.
 

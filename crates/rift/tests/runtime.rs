@@ -13,6 +13,9 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[path = "runtime/export.rs"]
+mod export;
+
 const MPS: &str =
     "NAME Test\nROWS\n N objective\n G row\nCOLUMNS\n x objective 1 row 1\nRHS\n r row 4\nENDATA\n";
 
@@ -194,6 +197,7 @@ fn solve_requires_shared_python_even_with_download_approval() {
 fn solves_frozen_input_and_persists_the_verified_result_and_events() {
     let fixture = Fixture::new();
     let actual = fixture.temp.path().join("explicit-result.json");
+    fs::write(&actual, "stale copy").unwrap();
     let solved = checked(
         fixture
             .solve("", 5.0, false, "json")

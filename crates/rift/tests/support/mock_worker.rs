@@ -38,6 +38,14 @@ fn main() -> anyhow::Result<()> {
     )?;
     let scenario = std::env::var("RIFT_TEST_SCENARIO").unwrap_or_default();
     let (status, bound) = match scenario.as_str() {
+        "export_gate" => {
+            std::fs::write("ready", "")?;
+            while !std::path::Path::new("continue").is_file() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            incumbent(&mut stdout, 4.0)?;
+            (WorkerStatus::Optimal, Some(4.0))
+        }
         "inject" => {
             incumbent(&mut stdout, 8.0)?;
             let mut args = std::env::args_os();

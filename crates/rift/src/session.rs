@@ -260,6 +260,42 @@ pub fn write_config(paths: &SessionPaths, config: &SolveConfig) -> Result<()> {
     })
 }
 
+/// Validate the extra copy before provisioning and again at publication time.
+/// Publication still handles I/O errors after this non-mutating check.
+pub fn check_export(model: &Path, path: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let check = || -> Result<()> {
+        ensure!(
+            path.file_name().is_some() && !path.as_os_str().as_encoded_bytes().ends_with(b"/"),
+            "expected a file name"
+        );
+        let parent = parent_directory(path);
+        ensure!(parent.metadata()?.is_dir(), "parent is not a directory");
+        use rustix::fs::{Access, access};
+        access(parent, Access::WRITE_OK | Access::EXEC_OK)?;
+        match path.metadata() {
+            Ok(dest) => {
+                ensure!(dest.is_file(), "destination is not a regular file");
+                let input = model.metadata()?;
+                ensure!(
+                    (dest.dev(), dest.ino()) != (input.dev(), input.ino()),
+                    "destination refers to the input model"
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    };
+    check().with_context(|| format!("--output {}", path.display()))
+}
+
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_write(path, |file| {
         serde_json::to_writer_pretty(&mut *file, value)?;
@@ -271,10 +307,7 @@ pub(crate) fn atomic_write(
     path: &Path,
     write: impl FnOnce(&mut BufWriter<&File>) -> std::io::Result<()>,
 ) -> Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = parent_directory(path);
     let temp =
         NamedTempFile::new_in(parent).with_context(|| format!("write {}", path.display()))?;
     let mut buffer = BufWriter::new(temp.as_file());
@@ -282,6 +315,7 @@ pub(crate) fn atomic_write(
     buffer.flush()?;
     drop(buffer);
     temp.as_file().sync_data()?;
-    temp.persist(path)?;
+    temp.persist(path)
+        .with_context(|| format!("publish {}", path.display()))?;
     Ok(())
 }

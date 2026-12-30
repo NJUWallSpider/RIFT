@@ -97,6 +97,8 @@ rift solve examples/first.mps --no-tui --format jsonl > first-events.jsonl
 
 A completed JSONL stream ends with a `session_finished` event containing the final result. The session directory holds the full journal and result if a reader stops consuming stdout early. For a completed solve, exit code 0 includes outcomes such as `optimal` and `time_limit`. Cancellation returns 130, and a result of `inconsistent` or `error` returns 2. Launch and usage errors can also exit with a nonzero code. Use the JSON status to make decisions in scripts.
 
+`--output` requests an extra copy. Its parent directory must exist, and the destination must differ from the input, including links to it. RIFT checks this before preparing dependencies. An existing regular copy can be replaced. If the destination becomes unavailable during the solve, stderr gives the session ID, failure and path to the primary `result.json`. Read that file or the normal JSON or JSONL output. Copy the saved file after fixing the destination to avoid another solve. An export failure returns 1, with 130 and 2 taking precedence. Failure to save the primary result returns an error and emits no `session_finished` event.
+
 RIFT stores each run under `runs/<session_id>/` in its [data directory](configuration.md#paths-and-defaults). In text mode the CLI prints the path to `result.json` after you leave the TUI. The result provides `session_id`, and `solution_artifact` points to the best solution when present. For the example above, locate the session and verify the solution with these commands.
 
 ```sh
