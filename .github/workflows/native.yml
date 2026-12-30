@@ -2,7 +2,7 @@ name: Native build and tests
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -11,6 +11,21 @@ permissions:
   contents: read
 
 jobs:
+  quick:
+    name: Format, source files and unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check source and release documentation
+        run: |
+          python3 scripts/release-files.py
+          cargo fmt --all -- --check
+      - name: Check unit tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev zlib1g-dev
+          cargo test --locked --workspace --all-features --lib --bin rift
+
   native:
     strategy:
       fail-fast: false
@@ -67,12 +82,8 @@ jobs:
           cmp scripts/licenses/gmp/COPYING.LESSERv3 "$release/third-party-licenses/gmp/COPYING.LESSERv3"
           cmp scripts/licenses/gmp/COPYINGv3 "$release/third-party-licenses/gmp/COPYINGv3"
           test -s "$release/third-party-licenses/Rust-stdlib.html"
-          for file in rift install.sh README*.md docs/*.md docs/plot-benchmark.py docs/assets/* \
-            examples/{first,demand,ranged}.mps schemas/*-v3.json \
-            lean/{RIFT,Export,Replay}.lean lean/{bind,solver,mathlib_cache}.py lean/mathlib-roots lean/setup.sh lean/RIFT/*.lean \
-            lean/RIFT/Solver/*.lean lean/agent/*.{md,lean} lean/tests/*.{lean,py}; do
-            cmp "$file" "$release/$file"
-          done
+          python3 scripts/release-files.py --check "$release"
+          python3 scripts/test-terminal.py "$release/bin/rift"
           bash scripts/test-install.sh "$release" "$RUNNER_TEMP/install test"
           mkdir "$RUNNER_TEMP/empty-path" "$RUNNER_TEMP/empty-home"
           offline() {

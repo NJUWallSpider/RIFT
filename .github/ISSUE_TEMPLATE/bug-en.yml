@@ -1,0 +1,42 @@
+name: Bug report
+description: Report an installation, solving or result problem with a minimal example.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use [private reporting](https://github.com/NJUWallSpider/RIFT/security/advisories/new) for security issues.
+        Remove credentials, identifying paths and private data. Please keep full logs, sessions and conversations private.
+  - type: input
+    id: version
+    attributes:
+      label: RIFT version or commit
+      description: Run `rift --version` if available.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS, architecture and solver
+      placeholder: Ubuntu 24.04 on x86-64, HiGHS
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps and redacted command
+      description: Use a bundled example or a small synthetic model if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include relevant status, trust fields or a short redacted diagnostic if available.
+    validations:
+      required: true
